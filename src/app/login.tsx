@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useRouter } from 'expo-router';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
 import { sendPasswordResetEmail, signInWithEmailPassword, signUpWithEmailPassword } from '@/lib/auth';
 import { t, useLanguage } from '@/lib/i18n';
 
@@ -56,13 +56,18 @@ export default function LoginScreen() {
 
   const submitLabel = mode === 'signUp' ? t('signUp') : mode === 'resetPassword' ? t('resetPassword') : t('signIn');
   const title = mode === 'signUp' ? t('signUp') : mode === 'resetPassword' ? t('resetPassword') : t('signIn');
+  const changeMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setError(null);
+    setMessage(null);
+  };
 
   return (
     <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
       <View style={styles.sheet}>
         <View style={styles.topRow}>
-          <Text style={styles.title}>{title}</Text>
-          <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.closeButton}>
+          <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+          <Pressable accessibilityLabel={t('close')} accessibilityRole="button" onPress={() => router.back()} style={styles.closeButton}>
             <Text style={styles.closeGlyph}>×</Text>
           </Pressable>
         </View>
@@ -76,26 +81,36 @@ export default function LoginScreen() {
         </Text>
 
         <View style={styles.form}>
-          <TextInput
-            value={email}
-            onChangeText={setEmail}
-            placeholder={t('email')}
-            placeholderTextColor={Colors.light.textTertiary}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            textContentType="emailAddress"
-            style={styles.input}
-          />
-          {mode !== 'resetPassword' ? (
+          <View style={styles.field}>
+            <Text style={styles.label}>{t('email')}</Text>
             <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder={t('password')}
+              accessibilityLabel={t('email')}
+              value={email}
+              onChangeText={setEmail}
+              placeholder={t('email')}
               placeholderTextColor={Colors.light.textTertiary}
-              secureTextEntry
-              textContentType="password"
+              autoCapitalize="none"
+              autoComplete="email"
+              keyboardType="email-address"
+              textContentType="emailAddress"
               style={styles.input}
             />
+          </View>
+          {mode !== 'resetPassword' ? (
+            <View style={styles.field}>
+              <Text style={styles.label}>{t('password')}</Text>
+              <TextInput
+                accessibilityLabel={t('password')}
+                value={password}
+                onChangeText={setPassword}
+                placeholder={t('password')}
+                placeholderTextColor={Colors.light.textTertiary}
+                autoComplete={mode === 'signUp' ? 'new-password' : 'current-password'}
+                secureTextEntry
+                textContentType={mode === 'signUp' ? 'newPassword' : 'password'}
+                style={styles.input}
+              />
+            </View>
           ) : null}
         </View>
 
@@ -110,18 +125,23 @@ export default function LoginScreen() {
         />
 
         <View style={styles.links}>
-          <Text style={styles.helper}>{t('newHere')}</Text>
-          <Pressable accessibilityRole="button" onPress={() => setMode('signUp')}>
-            <Text style={[styles.link, mode === 'signUp' && styles.linkActive]}>{t('signUp')}</Text>
-          </Pressable>
-          <Text style={styles.helper}>•</Text>
-          <Pressable accessibilityRole="button" onPress={() => setMode('resetPassword')}>
-            <Text style={[styles.link, mode === 'resetPassword' && styles.linkActive]}>{t('resetPassword')}</Text>
-          </Pressable>
-          <Text style={styles.helper}>•</Text>
-          <Pressable accessibilityRole="button" onPress={() => setMode('signIn')}>
-            <Text style={[styles.link, mode === 'signIn' && styles.linkActive]}>{t('signIn')}</Text>
-          </Pressable>
+          {mode === 'signIn' ? (
+            <>
+              <View style={styles.inlinePrompt}>
+                <Text style={styles.helper}>{t('newHere')}</Text>
+                <Pressable accessibilityRole="button" onPress={() => changeMode('signUp')} style={styles.linkButton}>
+                  <Text style={styles.link}>{t('signUp')}</Text>
+                </Pressable>
+              </View>
+              <Pressable accessibilityRole="button" onPress={() => changeMode('resetPassword')} style={styles.linkButton}>
+                <Text style={styles.link}>{t('resetPassword')}</Text>
+              </Pressable>
+            </>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => changeMode('signIn')} style={styles.linkButton}>
+              <Text style={styles.link}>{t('backToSignIn')}</Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </ScrollView>
@@ -133,16 +153,16 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.xl,
-    justifyContent: 'center',
-    backgroundColor: Colors.light.surfaceMuted,
+    justifyContent: 'flex-start',
+    backgroundColor: Colors.light.background,
   },
   sheet: {
+    width: '100%',
+    maxWidth: Layout.readingMaxWidth,
+    alignSelf: 'center',
     gap: Spacing.md,
-    padding: Spacing.lg,
-    borderRadius: Radius.lg,
+    paddingVertical: Spacing.xxl,
     backgroundColor: Colors.light.surface,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
   },
   topRow: {
     flexDirection: 'row',
@@ -157,8 +177,8 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   closeButton: {
-    width: 36,
-    height: 36,
+    width: Layout.minTouchTarget,
+    height: Layout.minTouchTarget,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: Colors.light.border,
@@ -177,7 +197,16 @@ const styles = StyleSheet.create({
     color: Colors.light.textSecondary,
   },
   form: {
-    gap: Spacing.sm,
+    gap: Spacing.md,
+  },
+  field: {
+    gap: Spacing.xs,
+  },
+  label: {
+    fontSize: 15,
+    lineHeight: 21,
+    color: Colors.light.text,
+    fontWeight: '600',
   },
   input: {
     minHeight: 50,
@@ -206,10 +235,14 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
   },
   links: {
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  inlinePrompt: {
     flexDirection: 'row',
-    alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 6,
+    alignItems: 'center',
+    gap: Spacing.xs,
   },
   helper: {
     fontSize: 13,
@@ -217,12 +250,13 @@ const styles = StyleSheet.create({
     color: Colors.light.textSecondary,
   },
   link: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 21,
     color: Colors.light.primary,
     fontWeight: '600',
   },
-  linkActive: {
-    textDecorationLine: 'underline',
+  linkButton: {
+    minHeight: Layout.minTouchTarget,
+    justifyContent: 'center',
   },
 });

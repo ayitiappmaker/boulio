@@ -21,7 +21,7 @@ export function PrimaryButton({ label, onPress, disabled, style }: PrimaryButton
         pressed && !disabled && styles.pressed,
         style,
       ]}>
-      <Text style={styles.text}>{label}</Text>
+      <Text style={[styles.text, disabled && styles.disabledText]}>{label}</Text>
     </Pressable>
   );
 }
@@ -33,7 +33,7 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingVertical: 14,
     paddingHorizontal: Spacing.lg,
-    backgroundColor: '#111111',
+    backgroundColor: Colors.light.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -44,9 +44,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   disabled: {
-    opacity: 0.42,
+    backgroundColor: Colors.light.border,
+  },
+  disabledText: {
+    color: Colors.light.textSecondary,
   },
   pressed: {
-    backgroundColor: '#2A2A2A',
+    backgroundColor: Colors.light.primaryPressed,
   },
 });
