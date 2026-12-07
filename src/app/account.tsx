@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { ChipSelector } from '@/components/ChipSelector';
 import { CompleteProfileForm, type ProfileFormValues } from '@/components/CompleteProfileForm';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
-import { Colors, Radius, Spacing } from '@/constants/theme';
-import { preferredLotteryState } from '@/lib/mockData';
+import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
 import { getCurrentSession, signOut, subscribeToSessionChanges } from '@/lib/auth';
 import { fetchMyActivity } from '@/lib/activity';
 import { deleteSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
@@ -20,10 +19,15 @@ import type { TopUpOrderRecord } from '@/lib/topupOrders';
 import type { Session } from '@supabase/supabase-js';
 import type { UserMode } from '@/lib/types';
 
+type AccountSection = 'account' | 'activity' | 'contacts' | 'information' | 'language' | 'help';
+
 export default function AccountScreen() {
   const router = useRouter();
   useLanguage();
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= Layout.desktopBreakpoint;
 
+  const [activeSection, setActiveSection] = useState<AccountSection>('account');
   const [session, setSession] = useState<Session | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
   const [signOutLoading, setSignOutLoading] = useState(false);
@@ -32,7 +36,7 @@ export default function AccountScreen() {
   const [activityLoading, setActivityLoading] = useState(false);
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(false);
-  const [savedRecipientsSource, setSavedRecipientsSource] = useState<'live' | 'unavailable'>('unavailable');
+  const [savedRecipientsSource, setSavedRecipientsSource] = useState<'live' | 'sample' | 'unavailable'>('unavailable');
   const [deletingRecipientId, setDeletingRecipientId] = useState<string | null>(null);
   const [userMode, setUserMode] = useState<UserMode>(() => getStoredUserMode());
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
@@ -119,23 +123,28 @@ export default function AccountScreen() {
     let active = true;
 
     if (!session) {
-      setProfile(null);
-      setProfileLoading(false);
-      setProfileEditing(false);
-      setProfileMessage(null);
-      setProfileError(null);
-      setProfileForm({
-        fullName: '',
-        phoneNumber: '',
-        country: '',
-        userMode: 'haiti_user',
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setProfile(null);
+        setProfileLoading(false);
+        setProfileEditing(false);
+        setProfileMessage(null);
+        setProfileError(null);
+        setProfileForm({
+          fullName: '',
+          phoneNumber: '',
+          country: '',
+          userMode: 'haiti_user',
+        });
       });
-      return undefined;
+      return () => { active = false; };
     }
 
-    setProfileLoading(true);
-
-    void fetchMyProfile()
+    void Promise.resolve()
+      .then(() => {
+        if (active) setProfileLoading(true);
+        return fetchMyProfile();
+      })
       .then((nextProfile) => {
         if (!active) {
           return;
@@ -169,8 +178,6 @@ export default function AccountScreen() {
     };
   }, [session]);
 
-  useEffect(() => refreshActivity(), [refreshActivity]);
-
   useFocusEffect(
     useCallback(() => {
       return refreshActivity();
@@ -181,19 +188,28 @@ export default function AccountScreen() {
     let active = true;
 
     if (!session) {
-      setSavedRecipients([]);
-      setSavedRecipientsSource('unavailable');
-      setSavedRecipientsLoading(false);
-      return undefined;
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setSavedRecipients([]);
+        setSavedRecipientsSource('unavailable');
+        setSavedRecipientsLoading(false);
+      });
+      return () => { active = false; };
     }
 
-    setSavedRecipientsLoading(true);
-
-    void fetchSavedRecipients()
+    void Promise.resolve()
+      .then(() => {
+        if (active) setSavedRecipientsLoading(true);
+        return fetchSavedRecipients();
+      })
       .then((nextRecipients) => {
         if (active) {
           setSavedRecipients(nextRecipients);
-          setSavedRecipientsSource('live');
+          setSavedRecipientsSource(
+            nextRecipients.some((recipient) => recipient.id.startsWith('mock-recipient-'))
+              ? 'sample'
+              : 'live'
+          );
         }
       })
       .catch(() => {
@@ -233,6 +249,7 @@ export default function AccountScreen() {
       setActivityDataRequests([]);
       setSavedRecipients([]);
       setSavedRecipientsSource('unavailable');
+      setActiveSection('account');
     } catch {
       // Keep sign-out failures quiet; the account screen remains usable.
     } finally {
@@ -293,212 +310,241 @@ export default function AccountScreen() {
     setProfileError(null);
   };
 
+  const navigation: { key: AccountSection; label: string }[] = [
+    { key: 'account', label: t('myAccount') },
+    { key: 'activity', label: t('myActivity') },
+    { key: 'contacts', label: t('myContacts') },
+    { key: 'information', label: t('myInformation') },
+    { key: 'language', label: t('language') },
+    { key: 'help', label: t('help') },
+  ];
+
   return (
     <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <View style={styles.iconWrap}>
-              <Text style={styles.iconGlyph}>◯</Text>
-            </View>
-          <View style={styles.headerCopy}>
-            <Text style={styles.title}>{t('account')}</Text>
-            <Text style={styles.subtitle}>{t('savedContactsQuickCheckout')}</Text>
-          </View>
-        </View>
+        <Text accessibilityRole="header" style={styles.title}>{t('myAccount')}</Text>
+        <Text style={styles.subtitle}>{t('accountSubtitle')}</Text>
       </View>
 
-      <SectionCard title={t('language')} subtitle={t('chooseHowYouUseBoulioToday')}>
-        <View style={styles.block}>
-          <Text style={styles.label}>{t('language')}</Text>
-          <ChipSelector
-            value={getLanguage()}
-            options={supportedLanguages.map((languageOption) => languageOption.code)}
-            onChange={setLanguage}
-            renderLabel={languageLabel}
-          />
+      <View style={[styles.workspace, isDesktop && styles.workspaceDesktop]}>
+        <View
+          style={[
+            styles.navigation,
+            isDesktop && styles.navigationDesktop,
+            isDesktop && styles.navigationContentDesktop,
+          ]}>
+          {navigation.map((item) => {
+            const selected = activeSection === item.key;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                key={item.key}
+                onPress={() => setActiveSection(item.key)}
+                style={[
+                  styles.navigationItem,
+                  isDesktop && styles.navigationItemDesktop,
+                  selected && styles.navigationItemSelected,
+                ]}>
+                <Text style={[styles.navigationLabel, selected && styles.navigationLabelSelected]}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {session ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={signOutLoading}
+              onPress={handleSignOut}
+              style={[styles.navigationItem, isDesktop && styles.navigationItemDesktop]}>
+              <Text style={styles.signOutLabel}>{t('signOut')}</Text>
+            </Pressable>
+          ) : null}
         </View>
-      </SectionCard>
 
-      {session ? (
-        <SectionCard
-          title={isProfileCompleteRecord(profile) ? t('editProfile') : t('completeProfile')}
-          subtitle={t('completeProfileToContinue')}>
-          {profileLoading ? (
-            <EmptyState title={t('completeProfile')} body={t('loadingProfile')} />
-          ) : profileEditing || !isProfileCompleteRecord(profile) ? (
-            <View style={styles.stack}>
-              {profileMessage ? <Text style={styles.successText}>{profileMessage}</Text> : null}
-              {profileError ? <Text style={styles.errorText}>{profileError}</Text> : null}
-              <CompleteProfileForm
-                values={profileForm}
-                onChange={(patch) => setProfileForm((current) => ({ ...current, ...patch }))}
-                onSave={handleProfileSave}
-                saving={profileSaving}
-                submitLabel={t('saveProfile')}
-                helper={t('profileRequiredForService')}
-              />
-              {isProfileCompleteRecord(profile) ? (
-                <Pressable onPress={() => setProfileEditing(false)} style={styles.profileCancelButton}>
-                  <Text style={styles.profileCancelText}>{t('cancel')}</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : (
-            <View style={styles.profileSummary}>
-              {profileMessage ? <Text style={styles.successText}>{profileMessage}</Text> : null}
-              <SummaryRow label={t('fullName')} value={profile?.fullName || '—'} />
-              <SummaryRow label={t('phoneNumber')} value={profile?.phoneNumber || '—'} />
-              <SummaryRow label={t('country')} value={profile?.country || '—'} />
-              <SummaryRow label={t('currentMode')} value={modeLabel(profile?.userMode ?? userMode)} />
-              <PrimaryButton label={t('editProfile')} onPress={openProfileEditor} style={styles.actionButton} />
-            </View>
-          )}
-        </SectionCard>
-      ) : null}
-
-      <SectionCard title={session ? t('signedInAs') : t('signIn')} subtitle={t('signInWillBeRequiredBeforeRealTopUp')}>
-        {loadingSession ? (
-          <View style={styles.authCard}>
-            <Text style={styles.sectionTitle}>{t('checkingSession')}</Text>
-            <Text style={styles.helper}>{t('loadingSession')}</Text>
-          </View>
-        ) : session ? (
-          <View style={styles.authCard}>
-            <Text style={styles.sectionTitle}>{t('signedInAs')}</Text>
-            <Text style={styles.email}>{session.user.email ?? t('noEmailOnFile')}</Text>
-            <Text style={styles.helper}>{t('whileSignedInBrowsePublicAndMock')}</Text>
-            <PrimaryButton label={signOutLoading ? t('signOut') : t('signOut')} onPress={handleSignOut} style={styles.actionButton} />
-          </View>
-        ) : (
-          <View style={styles.authCard}>
-            <Text style={styles.sectionTitle}>{t('signedOut')}</Text>
-            <Text style={styles.helper}>{t('signInToContinue')}</Text>
-            <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
-            <Text style={styles.helper}>{`${t('newHere')} ${t('signUp')} · ${t('resetPassword')}`}</Text>
-          </View>
-        )}
-      </SectionCard>
-
-      <SectionCard title={t('activity')} subtitle={t('recentActivity')}>
-        {!session ? (
-          <EmptyState title={t('activity')} body={t('signInToViewActivity')} />
-        ) : activityLoading ? (
-          <EmptyState title={t('activity')} body={t('loadingActivity')} />
-        ) : activityTopUpOrders.length === 0 && activityDataRequests.length === 0 ? (
-          <EmptyState title={t('activity')} body={t('noActivityYet')} />
-        ) : (
-          <View style={styles.activityList}>
-            {[...mapTopUpActivity(activityTopUpOrders), ...mapDataRequestActivity(activityDataRequests)]
-              .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-              .map((item) =>
-                item.kind === 'topup_order' ? (
-                  <View key={item.id} style={styles.orderCard}>
-                    <View style={styles.orderCardHeader}>
-                      <View style={styles.orderCardHeaderCopy}>
-                        <Text style={styles.activityType}>{item.typeLabel}</Text>
-                        <Text style={styles.orderCardProduct}>{item.productName}</Text>
-                      </View>
-                      <View style={[styles.statusChip, statusToneStyles[item.statusTone]]}>
-                        <Text style={[styles.statusChipText, statusToneTextStyles[item.statusTone]]}>{item.statusLabel}</Text>
-                      </View>
-                    </View>
-
-                    <Text style={styles.orderCardSummary}>{item.statusDetail}</Text>
-
-                    <View style={styles.orderDetailGrid}>
-                      {item.detailRows.map((detail) => (
-                        <View key={`${item.id}-${detail.label}`} style={styles.orderDetailItem}>
-                          <Text style={styles.orderDetailLabel}>{detail.label}</Text>
-                          <Text style={styles.orderDetailValue}>{detail.value}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                ) : (
-                  <View key={item.id} style={styles.activityRow}>
-                    <View style={styles.activityRowMain}>
-                      <View style={styles.activityRowTop}>
-                        <Text style={styles.activityType}>{item.typeLabel}</Text>
-                        <Text style={styles.activityAmount}>{formatMoney(item.totalUsd)}</Text>
-                      </View>
-                      <Text style={styles.activitySubtitle}>{item.recipientPhone}</Text>
-                      <Text style={styles.activityDetail}>{item.productName}</Text>
-                      <View style={styles.activityMetaRow}>
-                        <Text style={styles.activityDate}>{formatDate(item.createdAt)}</Text>
-                        <Text style={styles.activityStatus}>{item.statusLabel}</Text>
-                      </View>
-                    </View>
-                  </View>
-                )
-              )}
-          </View>
-        )}
-      </SectionCard>
-
-      <SectionCard title={t('savedRecipients')} subtitle={t('savedContactsForQuickTopUpCheckout')}>
-        {savedRecipientsLoading ? (
-          <EmptyState title={t('savedRecipients')} body={t('loadingSavedRecipients')} />
-        ) : savedRecipients.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.sectionTitle}>{t('noSavedRecipients')}</Text>
-            <Text style={styles.helper}>{session ? t('addRecipient') : t('signInToContinue')}</Text>
-            {session ? (
-              <PrimaryButton label={t('addRecipient')} onPress={() => router.push('/topup')} style={styles.actionButton} />
-            ) : (
-              <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
-            )}
-          </View>
-        ) : (
-          <View style={styles.list}>
-            {savedRecipients.map((recipient) => (
-              <View key={recipient.id} style={styles.recipientRow}>
-                <View style={styles.rowMain}>
-                  <Text style={styles.rowTitle}>{recipient.name}</Text>
-                  <Text style={styles.rowSubtitle}>
-                    {recipient.carrier} · {recipient.phoneNumber}
-                  </Text>
+        <View style={styles.panel}>
+          {activeSection === 'account' ? (
+            <SectionCard title={t('myAccount')} subtitle={t('accountOverviewDetail')}>
+              {loadingSession ? (
+                <View accessibilityLiveRegion="polite" style={styles.loadingRow}>
+                  <ActivityIndicator color={Colors.light.primary} />
+                  <Text style={styles.helper}>{t('checkingSession')}</Text>
                 </View>
-                {savedRecipientsSource === 'live' ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => handleDeleteRecipient(recipient.id)}
-                    disabled={deletingRecipientId === recipient.id}
-                    style={styles.deleteButton}>
-                    <Text style={styles.deleteButtonText}>
-                      {deletingRecipientId === recipient.id ? t('loadingSavedRecipients') : t('deleteRecipient')}
-                    </Text>
-                  </Pressable>
-                ) : null}
+              ) : session ? (
+                <View style={styles.profileSummary}>
+                  <SummaryRow label={t('email')} value={session.user.email ?? t('noEmailOnFile')} />
+                  {profile?.fullName ? <SummaryRow label={t('fullName')} value={profile.fullName} /> : null}
+                  <PrimaryButton label={t('myInformation')} onPress={() => setActiveSection('information')} style={styles.actionButton} />
+                </View>
+              ) : (
+                <View style={styles.emptyState}>
+                  <Text style={styles.sectionTitle}>{t('accountSignedOut')}</Text>
+                  <Text style={styles.helper}>{t('accountSignedOutDetail')}</Text>
+                  <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
+                </View>
+              )}
+            </SectionCard>
+          ) : null}
+
+          {activeSection === 'activity' ? (
+            <SectionCard title={t('myActivity')} subtitle={t('recentActivity')}>
+              {!session ? (
+                <EmptyState title={t('accountSignedOut')} body={t('signInToViewActivity')} />
+              ) : activityLoading ? (
+                <EmptyState title={t('myActivity')} body={t('loadingActivity')} />
+              ) : activityTopUpOrders.length === 0 && activityDataRequests.length === 0 ? (
+                <EmptyState title={t('myActivity')} body={t('noActivityYet')} />
+              ) : (
+                <View style={styles.activityList}>
+                  {[...mapTopUpActivity(activityTopUpOrders), ...mapDataRequestActivity(activityDataRequests)]
+                    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+                    .map((item) =>
+                      item.kind === 'topup_order' ? (
+                        <View key={item.id} style={styles.orderCard}>
+                          <View style={styles.orderCardHeader}>
+                            <View style={styles.orderCardHeaderCopy}>
+                              <Text style={styles.activityType}>{item.typeLabel}</Text>
+                              <Text style={styles.orderCardProduct}>{item.productName}</Text>
+                            </View>
+                            <View style={[styles.statusChip, statusToneStyles[item.statusTone]]}>
+                              <Text style={[styles.statusChipText, statusToneTextStyles[item.statusTone]]}>{item.statusLabel}</Text>
+                            </View>
+                          </View>
+                          <Text style={styles.orderCardSummary}>{item.statusDetail}</Text>
+                          <View style={styles.orderDetailGrid}>
+                            {item.detailRows.map((detail) => (
+                              <View key={`${item.id}-${detail.label}`} style={styles.orderDetailItem}>
+                                <Text style={styles.orderDetailLabel}>{detail.label}</Text>
+                                <Text style={styles.orderDetailValue}>{detail.value}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        </View>
+                      ) : (
+                        <View key={item.id} style={styles.activityRow}>
+                          <View style={styles.activityRowMain}>
+                            <View style={styles.activityRowTop}>
+                              <Text style={styles.activityType}>{item.typeLabel}</Text>
+                              <Text style={styles.activityAmount}>{formatMoney(item.totalUsd)}</Text>
+                            </View>
+                            <Text style={styles.activitySubtitle}>{item.recipientPhone}</Text>
+                            <Text style={styles.activityDetail}>{item.productName}</Text>
+                            <View style={styles.activityMetaRow}>
+                              <Text style={styles.activityDate}>{formatDate(item.createdAt)}</Text>
+                              <Text style={styles.activityStatus}>{item.statusLabel}</Text>
+                            </View>
+                          </View>
+                        </View>
+                      )
+                    )}
+                </View>
+              )}
+            </SectionCard>
+          ) : null}
+
+          {activeSection === 'contacts' ? (
+            <SectionCard title={t('myContacts')} subtitle={t('savedRecipientsDetail')}>
+              {savedRecipientsSource === 'sample' ? (
+                <Text accessibilityLiveRegion="polite" style={styles.sampleNotice}>{t('sampleSavedRecipients')}</Text>
+              ) : null}
+              {savedRecipientsLoading ? (
+                <EmptyState title={t('myContacts')} body={t('loadingSavedRecipients')} />
+              ) : savedRecipients.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Text style={styles.sectionTitle}>{t('noSavedRecipients')}</Text>
+                  <Text style={styles.helper}>{session ? t('addRecipient') : t('signInToContinue')}</Text>
+                  <PrimaryButton
+                    label={session ? t('addRecipient') : t('signIn')}
+                    onPress={() => router.push(session ? '/topup' : '/login')}
+                    style={styles.actionButton}
+                  />
+                </View>
+              ) : (
+                <View style={styles.list}>
+                  {savedRecipients.map((recipient) => (
+                    <View key={recipient.id} style={styles.recipientRow}>
+                      <View style={styles.rowMain}>
+                        <Text style={styles.rowTitle}>{recipient.name}</Text>
+                        <Text style={styles.rowSubtitle}>{recipient.carrier} · {recipient.phoneNumber}</Text>
+                      </View>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={deletingRecipientId === recipient.id}
+                        onPress={() => handleDeleteRecipient(recipient.id)}
+                        style={styles.deleteButton}>
+                        <Text style={styles.deleteButtonText}>
+                          {deletingRecipientId === recipient.id ? t('loadingSavedRecipients') : t('deleteRecipient')}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </SectionCard>
+          ) : null}
+
+          {activeSection === 'information' ? (
+            <SectionCard title={t('myInformation')} subtitle={t('completeProfileToContinue')}>
+              {!session ? (
+                <View style={styles.emptyState}>
+                  <Text style={styles.sectionTitle}>{t('accountSignedOut')}</Text>
+                  <Text style={styles.helper}>{t('signInToContinue')}</Text>
+                  <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
+                </View>
+              ) : profileLoading ? (
+                <EmptyState title={t('myInformation')} body={t('loadingProfile')} />
+              ) : profileEditing || !isProfileCompleteRecord(profile) ? (
+                <View style={styles.stack}>
+                  {profileMessage ? <Text style={styles.successText}>{profileMessage}</Text> : null}
+                  {profileError ? <Text style={styles.errorText}>{profileError}</Text> : null}
+                  <CompleteProfileForm
+                    values={profileForm}
+                    onChange={(patch) => setProfileForm((current) => ({ ...current, ...patch }))}
+                    onSave={handleProfileSave}
+                    saving={profileSaving}
+                    submitLabel={t('saveProfile')}
+                    helper={t('profileRequiredForService')}
+                  />
+                  {isProfileCompleteRecord(profile) ? (
+                    <Pressable accessibilityRole="button" onPress={() => setProfileEditing(false)} style={styles.profileCancelButton}>
+                      <Text style={styles.profileCancelText}>{t('cancel')}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : (
+                <View style={styles.profileSummary}>
+                  {profileMessage ? <Text style={styles.successText}>{profileMessage}</Text> : null}
+                  <SummaryRow label={t('fullName')} value={profile?.fullName || '—'} />
+                  <SummaryRow label={t('phoneNumber')} value={profile?.phoneNumber || '—'} />
+                  <SummaryRow label={t('country')} value={profile?.country || '—'} />
+                  <SummaryRow label={t('currentMode')} value={modeLabel(profile?.userMode ?? userMode)} />
+                  <PrimaryButton label={t('editProfile')} onPress={openProfileEditor} style={styles.actionButton} />
+                </View>
+              )}
+            </SectionCard>
+          ) : null}
+
+          {activeSection === 'language' ? (
+            <SectionCard title={t('language')} subtitle={t('languageDetail')}>
+              <ChipSelector
+                value={getLanguage()}
+                options={supportedLanguages.map((languageOption) => languageOption.code)}
+                onChange={setLanguage}
+                renderLabel={languageLabel}
+              />
+            </SectionCard>
+          ) : null}
+
+          {activeSection === 'help' ? (
+            <SectionCard title={t('help')} subtitle={t('supportQuestionsFeedback')}>
+              <View style={styles.supportCard}>
+                <Text selectable style={styles.rowTitle}>support@boulio.app</Text>
               </View>
-            ))}
-          </View>
-        )}
-      </SectionCard>
-
-      <SectionCard title={t('preferredLotteryState')} subtitle={t('preferredLotteryStateUsedToPersonalize')}>
-        <View style={styles.settingsCard}>
-          <Text style={styles.value}>{preferredLotteryState}</Text>
-          <Text style={styles.helper}>{t('settingsConnectedLater')}</Text>
+            </SectionCard>
+          ) : null}
         </View>
-      </SectionCard>
-
-      <SectionCard title={t('notifications')} subtitle={t('settingsMock')}>
-        <View style={styles.settingRow}>
-          <Text style={styles.rowTitle}>{t('lotteryReminders')}</Text>
-          <Text style={styles.rowSubtitle}>{t('on')}</Text>
-        </View>
-        <View style={styles.settingRow}>
-          <Text style={styles.rowTitle}>{t('topUpUpdates')}</Text>
-          <Text style={styles.rowSubtitle}>{t('on')}</Text>
-        </View>
-      </SectionCard>
-
-      <SectionCard title={t('support')} subtitle={t('supportQuestionsFeedback')}>
-        <View style={styles.supportCard}>
-          <Text style={styles.rowTitle}>support@boulio.app</Text>
-          <Text style={styles.rowSubtitle}>{t('supportQuestionsFeedback')}</Text>
-        </View>
-      </SectionCard>
+      </View>
     </ScrollView>
   );
 }
@@ -508,31 +554,6 @@ function EmptyState({ title, body }: { title: string; body: string }) {
     <View style={styles.emptyState}>
       <Text style={styles.sectionTitle}>{title}</Text>
       <Text style={styles.helper}>{body}</Text>
-    </View>
-  );
-}
-
-function InfoRow({
-  title,
-  subtitle,
-  badge,
-  detail,
-  badgeTone,
-}: {
-  title: string;
-  subtitle: string;
-  badge: string;
-  detail: string;
-  badgeTone: 'default' | 'success';
-}) {
-  return (
-    <View style={styles.mockRow}>
-      <View style={styles.rowMain}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={styles.rowSubtitle}>{subtitle}</Text>
-        <Text style={styles.rowDetail}>{detail}</Text>
-      </View>
-      <Text style={[styles.badge, badgeTone === 'success' && styles.successBadge]}>{badge}</Text>
     </View>
   );
 }
@@ -565,7 +586,7 @@ type ActivityRowItem = {
   statusLabel: string;
   statusDetail: string;
   statusTone: 'neutral' | 'success' | 'warning' | 'danger';
-  detailRows: Array<{ label: string; value: string }>;
+  detailRows: { label: string; value: string }[];
   createdAt: string;
 };
 
@@ -593,7 +614,7 @@ function mapTopUpActivity(orders: TopUpOrderRecord[]): ActivityRowItem[] {
         { label: t('recipientPhone'), value: order.recipientPhone },
         { label: t('amount'), value: formatMoney(order.amountUsd) },
         { label: t('serviceFee'), value: formatMoney(order.serviceFeeUsd) },
-        { label: t('totalPaid'), value: formatMoney(order.totalUsd) },
+        { label: t('total'), value: formatMoney(order.totalUsd) },
         { label: t('orderDate'), value: formatDate(order.createdAt) },
         { label: t('status'), value: summary.label },
       ],
@@ -652,52 +673,92 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
 const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
+    width: '100%',
+    maxWidth: 1120,
+    alignSelf: 'center',
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.lg,
-    paddingBottom: Spacing.xxl,
-    gap: Spacing.md,
+    paddingTop: Spacing.xl,
+    paddingBottom: 96,
+    gap: Spacing.xl,
     backgroundColor: Colors.light.background,
   },
   header: {
-    gap: 10,
-    paddingTop: Spacing.xs,
-    paddingBottom: Spacing.xs,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-  },
-  headerCopy: {
-    flex: 1,
-    gap: 4,
-  },
-  iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconGlyph: {
-    fontSize: 24,
-    lineHeight: 24,
-    color: Colors.light.text,
-    fontWeight: '500',
+    gap: Spacing.xs,
   },
   title: {
-    fontSize: 28,
-    lineHeight: 34,
-    fontWeight: '600',
+    fontSize: 32,
+    lineHeight: 39,
+    fontWeight: '700',
     color: Colors.light.text,
   },
   subtitle: {
     fontSize: 15,
     lineHeight: 22,
     color: Colors.light.textSecondary,
+  },
+  workspace: {
+    gap: Spacing.lg,
+  },
+  workspaceDesktop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.xl,
+    width: '100%',
+  },
+  navigation: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  navigationDesktop: {
+    width: 240,
+    flexShrink: 0,
+  },
+  navigationContentDesktop: {
+    flexDirection: 'column',
+  },
+  navigationItem: {
+    flexGrow: 1,
+    flexBasis: 140,
+    minHeight: Layout.minTouchTarget,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    justifyContent: 'center',
+  },
+  navigationItemSelected: {
+    backgroundColor: Colors.light.surfaceMuted,
+  },
+  navigationItemDesktop: {
+    width: '100%',
+    flexBasis: 'auto',
+    flexGrow: 0,
+  },
+  navigationLabel: {
+    fontSize: 16,
+    lineHeight: 23,
+    color: Colors.light.textSecondary,
+    fontWeight: '600',
+  },
+  navigationLabelSelected: {
+    color: Colors.light.primary,
+    fontWeight: '700',
+  },
+  signOutLabel: {
+    fontSize: 16,
+    lineHeight: 23,
+    color: Colors.light.danger,
+    fontWeight: '600',
+  },
+  panel: {
+    flex: 1,
+    minWidth: 0,
+  },
+  loadingRow: {
+    minHeight: 120,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
   },
   block: {
     gap: Spacing.sm,
@@ -741,6 +802,7 @@ const styles = StyleSheet.create({
   },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.md,
     paddingVertical: 8,
@@ -784,7 +846,7 @@ const styles = StyleSheet.create({
     width: 'auto',
     alignSelf: 'flex-start',
     minWidth: 136,
-    minHeight: 44,
+    minHeight: Layout.minTouchTarget,
     paddingVertical: 10,
     paddingHorizontal: Spacing.md,
   },
@@ -803,6 +865,7 @@ const styles = StyleSheet.create({
   },
   orderCardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.md,
@@ -856,6 +919,7 @@ const styles = StyleSheet.create({
   },
   activityRowTop: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.md,
   },
@@ -883,6 +947,7 @@ const styles = StyleSheet.create({
   },
   activityMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.md,
   },
@@ -961,6 +1026,7 @@ const styles = StyleSheet.create({
   },
   recipientRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -971,8 +1037,8 @@ const styles = StyleSheet.create({
     borderColor: Colors.light.border,
   },
   deleteButton: {
-    minHeight: 36,
-    paddingHorizontal: 0,
+    minHeight: Layout.minTouchTarget,
+    paddingHorizontal: Spacing.sm,
     justifyContent: 'center',
   },
   deleteButtonText: {
@@ -1018,6 +1084,18 @@ const styles = StyleSheet.create({
   },
   supportCard: {
     gap: 4,
+  },
+  sampleNotice: {
+    marginBottom: Spacing.sm,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.light.warning,
+    backgroundColor: Colors.light.surfaceMuted,
+    padding: Spacing.md,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.text,
+    fontWeight: '600',
   },
   profileCancelButton: {
     alignSelf: 'flex-start',
