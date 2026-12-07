@@ -68,20 +68,24 @@ export const Colors = {
 
 export type ThemeColor = keyof typeof Colors.light;
 
-export const Fonts = Platform.select({
-  ios: {
-    sans: 'system-ui',
-    mono: 'ui-monospace',
-  },
-  default: {
-    sans: 'System',
-    mono: 'monospace',
-  },
-  web: {
-    sans: 'system-ui',
-    mono: 'ui-monospace',
-  },
-});
+export const Fonts = {
+  regular: 'Inter_400Regular',
+  medium: 'Inter_500Medium',
+  semiBold: 'Inter_600SemiBold',
+  bold: 'Inter_700Bold',
+  extraBold: 'Inter_800ExtraBold',
+  fallback: Platform.select({
+    ios: 'System',
+    android: 'sans-serif',
+    web: 'system-ui',
+    default: 'System',
+  }),
+  mono: Platform.select({
+    ios: 'ui-monospace',
+    web: 'ui-monospace',
+    default: 'monospace',
+  }),
+} as const;
 
 export const Spacing = {
   xxs: 4,

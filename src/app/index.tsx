@@ -1,103 +1,97 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
-import { Colors, Layout, Radius, SHADOW, Spacing, Typography } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 import { type LanguageCode, useLanguage } from '@/lib/i18n';
 
-type ServiceKind = 'phone' | 'data';
+type HomeDestination = 'airtime' | 'results';
 
 const homeCopy: Record<
   LanguageCode,
   {
-    eyebrow: string;
-    title: string;
-    description: string;
-    services: Record<ServiceKind, { title: string; description: string; action: string }>;
+    greeting: string;
+    instruction: string;
+    destinations: Record<HomeDestination, { title: string; description: string; hint: string }>;
   }
 > = {
   ht: {
-    eyebrow: 'Rete konekte',
-    title: 'Kredi ak done,\nfèt senp.',
-    description: 'Chwazi sa ou bezwen pou yon nimewo Digicel oswa Natcom ann Ayiti.',
-    services: {
-      phone: {
-        title: 'Kredi Telefòn',
-        description: 'Voye kredi sou yon nimewo Digicel oswa Natcom.',
-        action: 'Chwazi kredi',
+    greeting: 'Bonjou!',
+    instruction: 'Kisa ou vle fè jodi a?',
+    destinations: {
+      airtime: {
+        title: 'Kredi ak done',
+        description: 'Voye kredi telefòn oswa chwazi yon pake entènèt.',
+        hint: 'Ouvri sèvis kredi ak done yo',
       },
-      data: {
-        title: 'Pake Entènèt',
-        description: 'Chwazi yon pake done pou WhatsApp, TikTok, ak plis.',
-        action: 'Chwazi done',
+      results: {
+        title: 'Rezilta lotri',
+        description: 'Gade dènye rezilta tiraj yo.',
+        hint: 'Ouvri rezilta lotri yo',
       },
     },
   },
   en: {
-    eyebrow: 'Stay connected',
-    title: 'Credit and data,\nmade simple.',
-    description: 'Choose what you need for a Digicel or Natcom number in Haiti.',
-    services: {
-      phone: {
-        title: 'Phone Credit',
-        description: 'Send credit to a Digicel or Natcom number.',
-        action: 'Choose credit',
+    greeting: 'Hello!',
+    instruction: 'What would you like to do today?',
+    destinations: {
+      airtime: {
+        title: 'Phone credit and data',
+        description: 'Send phone credit or choose a data bundle.',
+        hint: 'Open phone credit and data services',
       },
-      data: {
-        title: 'Data Bundle',
-        description: 'Choose data for WhatsApp, TikTok, and more.',
-        action: 'Choose data',
+      results: {
+        title: 'Lottery results',
+        description: 'See the latest draw results.',
+        hint: 'Open lottery results',
       },
     },
   },
   fr: {
-    eyebrow: 'Restez connecté',
-    title: 'Crédit et données,\nen toute simplicité.',
-    description: 'Choisissez ce qu’il vous faut pour un numéro Digicel ou Natcom en Haïti.',
-    services: {
-      phone: {
-        title: 'Crédit téléphonique',
-        description: 'Envoyez du crédit vers un numéro Digicel ou Natcom.',
-        action: 'Choisir le crédit',
+    greeting: 'Bonjour !',
+    instruction: 'Que souhaitez-vous faire aujourd’hui ?',
+    destinations: {
+      airtime: {
+        title: 'Crédit et données',
+        description: 'Envoyez du crédit ou choisissez un forfait de données.',
+        hint: 'Ouvrir les services de crédit et de données',
       },
-      data: {
-        title: 'Forfait de données',
-        description: 'Choisissez des données pour WhatsApp, TikTok et plus.',
-        action: 'Choisir les données',
+      results: {
+        title: 'Résultats de loterie',
+        description: 'Consultez les derniers résultats des tirages.',
+        hint: 'Ouvrir les résultats de loterie',
       },
     },
   },
   es: {
-    eyebrow: 'Mantente conectado',
-    title: 'Saldo y datos,\nsin complicaciones.',
-    description: 'Elige lo que necesitas para un número Digicel o Natcom en Haití.',
-    services: {
-      phone: {
-        title: 'Saldo telefónico',
-        description: 'Envía saldo a un número Digicel o Natcom.',
-        action: 'Elegir saldo',
+    greeting: '¡Hola!',
+    instruction: '¿Qué quieres hacer hoy?',
+    destinations: {
+      airtime: {
+        title: 'Saldo y datos',
+        description: 'Envía saldo o elige un paquete de datos.',
+        hint: 'Abrir los servicios de saldo y datos',
       },
-      data: {
-        title: 'Paquete de datos',
-        description: 'Elige datos para WhatsApp, TikTok y más.',
-        action: 'Elegir datos',
+      results: {
+        title: 'Resultados de lotería',
+        description: 'Consulta los últimos resultados de los sorteos.',
+        hint: 'Abrir los resultados de lotería',
       },
     },
   },
   pt: {
-    eyebrow: 'Fique conectado',
-    title: 'Crédito e dados,\nsem complicação.',
-    description: 'Escolha o que precisa para um número Digicel ou Natcom no Haiti.',
-    services: {
-      phone: {
-        title: 'Crédito de telefone',
-        description: 'Envie crédito para um número Digicel ou Natcom.',
-        action: 'Escolher crédito',
+    greeting: 'Olá!',
+    instruction: 'O que você quer fazer hoje?',
+    destinations: {
+      airtime: {
+        title: 'Crédito e dados',
+        description: 'Envie crédito ou escolha um pacote de dados.',
+        hint: 'Abrir os serviços de crédito e dados',
       },
-      data: {
-        title: 'Pacote de dados',
-        description: 'Escolha dados para WhatsApp, TikTok e muito mais.',
-        action: 'Escolher dados',
+      results: {
+        title: 'Resultados da loteria',
+        description: 'Veja os resultados mais recentes dos sorteios.',
+        hint: 'Abrir os resultados da loteria',
       },
     },
   },
@@ -109,8 +103,6 @@ export default function HomeScreen() {
   const { width } = useWindowDimensions();
   const copy = homeCopy[language];
   const twoColumns = width >= Layout.desktopBreakpoint;
-  const compact = width < 280;
-  const narrow = width < 360;
 
   return (
     <ScrollView
@@ -118,105 +110,72 @@ export default function HomeScreen() {
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="automatic">
       <View style={styles.content}>
-        <View style={styles.hero}>
-          <Text style={styles.eyebrow}>{copy.eyebrow}</Text>
-          <Text style={[styles.headline, narrow && styles.headlineNarrow, compact && styles.headlineCompact]}>
-            {copy.title}
+        <View style={styles.intro}>
+          <Text accessibilityRole="header" style={styles.wordmark}>
+            boulio.
           </Text>
-          <Text style={styles.supportingCopy}>{copy.description}</Text>
+          <Text accessibilityRole="header" style={styles.greeting}>
+            {copy.greeting}
+          </Text>
+          <Text style={styles.instruction}>{copy.instruction}</Text>
         </View>
 
-        <View style={[styles.serviceList, twoColumns && styles.serviceListWide]}>
-          {(['phone', 'data'] as const).map((kind) => (
-          <ServiceCard
-            key={kind}
-            kind={kind}
-            title={copy.services[kind].title}
-            description={copy.services[kind].description}
-            action={copy.services[kind].action}
-            wide={twoColumns}
-            compact={compact}
-            onPress={() => {
-              trackAnalyticsEvent(kind === 'phone' ? 'home_phone_credit_clicked' : 'home_data_bundle_clicked');
-              router.push({
-                pathname: '/topup',
-                params: { mode: kind === 'phone' ? 'airtime' : 'data' },
-              });
-            }}
-          />
-        ))}
+        <View style={[styles.destinationList, twoColumns && styles.destinationListWide]}>
+          {(['airtime', 'results'] as const).map((destination) => (
+            <DestinationCard
+              key={destination}
+              {...copy.destinations[destination]}
+              wide={twoColumns}
+              onPress={() => {
+                if (destination === 'airtime') {
+                  trackAnalyticsEvent('home_phone_credit_clicked');
+                  router.push({ pathname: '/topup', params: { mode: 'airtime' } });
+                  return;
+                }
+
+                router.push('/results');
+              }}
+            />
+          ))}
         </View>
       </View>
     </ScrollView>
   );
 }
 
-function ServiceCard({
-  kind,
+function DestinationCard({
   title,
   description,
-  action,
+  hint,
   wide,
-  compact,
   onPress,
 }: {
-  kind: ServiceKind;
   title: string;
   description: string;
-  action: string;
+  hint: string;
   wide: boolean;
-  compact: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${description}`}
-      accessibilityHint={action}
+      accessibilityHint={hint}
       onPress={onPress}
       style={({ pressed, hovered }) => [
-        styles.serviceCard,
-        wide && styles.serviceCardWide,
-        compact && styles.serviceCardCompact,
+        styles.destinationCard,
+        wide && styles.destinationCardWide,
         hovered && styles.hovered,
         pressed && styles.pressed,
       ]}>
-      <ServiceIcon kind={kind} />
-      <View style={styles.serviceText}>
-        <Text style={styles.serviceTitle}>{title}</Text>
-        <Text style={styles.serviceDescription}>{description}</Text>
-        <View style={styles.actionRow}>
-          <Text style={styles.actionText}>{action}</Text>
-          <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.actionArrow}>
-            →
-          </Text>
-        </View>
+      <View style={styles.destinationText}>
+        <Text style={styles.destinationTitle}>{title}</Text>
+        <Text style={styles.destinationDescription}>{description}</Text>
       </View>
+      <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.chevron}>
+        ›
+      </Text>
     </Pressable>
-  );
-}
-
-function ServiceIcon({ kind }: { kind: ServiceKind }) {
-  return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants" style={styles.iconWell}>
-      {kind === 'phone' ? (
-        <View style={styles.phoneIcon}>
-          <View style={styles.phoneSpeaker} />
-          <View style={styles.phoneButton} />
-        </View>
-      ) : null}
-      {kind === 'data' ? (
-        <View style={styles.signalIcon}>
-          <View style={[styles.signalBar, styles.signalBarOne]} />
-          <View style={[styles.signalBar, styles.signalBarTwo]} />
-          <View style={[styles.signalBar, styles.signalBarThree]} />
-          <View style={[styles.signalBar, styles.signalBarFour]} />
-        </View>
-      ) : null}
-      <View style={styles.iconBadge}>
-        <Text style={styles.iconBadgeText}>{kind === 'phone' ? '$' : 'GB'}</Text>
-      </View>
-    </View>
   );
 }
 
@@ -224,7 +183,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.xl,
+    paddingTop: Spacing.xxl,
     paddingBottom: Spacing.xxxl,
     backgroundColor: Colors.light.background,
   },
@@ -232,137 +191,73 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: Layout.contentMaxWidth,
     alignSelf: 'center',
-    gap: Spacing.xxl,
+    gap: Spacing.xxxl,
   },
-  hero: {
+  intro: {
     maxWidth: Layout.readingMaxWidth,
-    gap: Spacing.sm,
+    gap: Spacing.md,
   },
-  eyebrow: {
-    ...Typography.label,
+  wordmark: {
+    fontFamily: Fonts.extraBold,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '800',
     color: Colors.light.gold,
-    textTransform: 'uppercase',
-    letterSpacing: 1.2,
   },
-  headline: {
+  greeting: {
     ...Typography.display,
+    fontFamily: Fonts.extraBold,
     color: Colors.light.text,
   },
-  headlineNarrow: {
-    fontSize: 34,
-    lineHeight: 40,
-  },
-  headlineCompact: {
-    fontSize: 28,
-    lineHeight: 34,
-    letterSpacing: -0.5,
-  },
-  supportingCopy: {
+  instruction: {
     ...Typography.body,
+    fontFamily: Fonts.regular,
     maxWidth: Layout.readingMaxWidth,
     color: Colors.light.textSecondary,
   },
-  serviceList: {
+  destinationList: {
     gap: Spacing.md,
   },
-  serviceListWide: {
+  destinationListWide: {
     flexDirection: 'row',
     alignItems: 'stretch',
   },
-  serviceCard: {
-    minHeight: 164,
+  destinationCard: {
+    minHeight: 132,
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: Spacing.lg,
-    padding: Spacing.lg,
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.lg,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surface,
-    ...SHADOW,
   },
-  serviceCardWide: {
+  destinationCardWide: {
     flex: 1,
   },
-  serviceCardCompact: {
-    flexDirection: 'column',
-  },
-  iconWell: {
-    width: 72,
-    height: 72,
-    borderRadius: Radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    backgroundColor: Colors.light.primarySoft,
-  },
-  phoneIcon: {
-    width: 24,
-    height: 40,
-    borderRadius: 6,
-    borderWidth: 3,
-    borderColor: Colors.light.primary,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 5,
-  },
-  phoneSpeaker: { width: 8, height: 2, borderRadius: 1, backgroundColor: Colors.light.primary },
-  phoneButton: { width: 7, height: 3, borderRadius: 2, backgroundColor: Colors.light.primary },
-  signalIcon: {
-    height: 42,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 4,
-  },
-  signalBar: { width: 6, borderRadius: 3, backgroundColor: Colors.light.primary },
-  signalBarOne: { height: 14 },
-  signalBarTwo: { height: 23 },
-  signalBarThree: { height: 32 },
-  signalBarFour: { height: 42 },
-  iconBadge: {
-    position: 'absolute',
-    right: -5,
-    bottom: -5,
-    minWidth: 28,
-    height: 28,
-    paddingHorizontal: 5,
-    borderRadius: Radius.round,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.light.gold,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-  },
-  iconBadgeText: { fontSize: 16, lineHeight: 18, fontWeight: '700', color: '#FFFFFF' },
-  serviceText: {
+  destinationText: {
     flex: 1,
     minWidth: 0,
     gap: Spacing.xs,
   },
-  serviceTitle: {
+  destinationTitle: {
     ...Typography.title,
+    fontFamily: Fonts.bold,
     color: Colors.light.text,
   },
-  serviceDescription: {
+  destinationDescription: {
     ...Typography.body,
+    fontFamily: Fonts.regular,
     color: Colors.light.textSecondary,
   },
-  actionRow: {
-    minHeight: Layout.minTouchTarget,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-    paddingTop: Spacing.xs,
-    alignSelf: 'flex-start',
-  },
-  actionText: {
-    ...Typography.label,
-    color: Colors.light.text,
-  },
-  actionArrow: {
-    fontSize: 20,
-    lineHeight: 22,
-    color: Colors.light.gold,
+  chevron: {
+    fontFamily: Fonts.regular,
+    flexShrink: 0,
+    fontSize: 30,
+    lineHeight: 34,
+    color: Colors.light.textSecondary,
   },
   hovered: {
     borderColor: '#CBD2DC',

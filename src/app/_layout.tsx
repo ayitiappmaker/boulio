@@ -9,17 +9,30 @@ import {
   useWindowDimensions,
   View,
   type ColorValue,
+  type TextProps,
 } from 'react-native';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  Inter_800ExtraBold,
+  useFonts,
+} from '@expo-google-fonts/inter';
 
-import { Colors, Layout, Radius, Spacing, Typography } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import type { Session } from '@supabase/supabase-js';
 import { analyticsClient } from '@/lib/analytics';
+import '@/global.css';
+
+const ApplicationText = Text as typeof Text & { defaultProps?: TextProps };
+const inheritedTextStyle = ApplicationText.defaultProps?.style;
 
 export default function RootLayout() {
   const router = useRouter();
@@ -30,6 +43,13 @@ export default function RootLayout() {
   const [session, setSession] = useState<Session | null>(null);
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    Inter_800ExtraBold,
+  });
 
   useEffect(() => {
     void hydrateLanguage();
@@ -68,8 +88,18 @@ export default function RootLayout() {
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       document.documentElement.lang = languageCode;
+      document.title = 'boulio.';
     }
   }, [languageCode]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
+
+  ApplicationText.defaultProps = {
+    ...ApplicationText.defaultProps,
+    style: [inheritedTextStyle, { fontFamily: fontsLoaded ? Fonts.regular : Fonts.fallback }],
+  };
 
   return (
     <PostHogProvider client={analyticsClient} autocapture={false}>
@@ -85,9 +115,13 @@ export default function RootLayout() {
             </Text>
             <Text style={styles.languageChevron}>⌄</Text>
           </Pressable>
-          <Text numberOfLines={1} style={[styles.brandName, compactHeader && styles.brandNameCompact]}>
-            {t('appName')}
-          </Text>
+          {pathname === '/' ? (
+            <View style={styles.brandSpacer} />
+          ) : (
+            <Text numberOfLines={1} style={[styles.brandName, compactHeader && styles.brandNameCompact]}>
+              {t('appName')}
+            </Text>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={session ? t('account') : t('signIn')}
@@ -105,12 +139,6 @@ export default function RootLayout() {
             tabBarActiveTintColor: Colors.light.gold,
             tabBarInactiveTintColor: Colors.light.muted,
             tabBarShowLabel: true,
-            tabBarLabelStyle: {
-              fontSize: 11,
-              lineHeight: 16,
-              fontWeight: '600',
-              marginBottom: 8,
-            },
             tabBarItemStyle: {
               flex: 1,
               minWidth: 0,
@@ -129,7 +157,6 @@ export default function RootLayout() {
               backgroundColor: Colors.light.surface,
               borderTopColor: Colors.light.border,
               borderTopWidth: 1,
-              shadowOpacity: 0,
               elevation: 0,
               paddingHorizontal: 0,
               paddingBottom: insets.bottom + 4,
@@ -140,6 +167,7 @@ export default function RootLayout() {
             name="index"
             options={{
               title: t('home'),
+              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('home')}</Text>,
               tabBarIcon: ({ color, focused }) => <TabIcon glyph="⌂" color={color} focused={focused} />,
             }}
           />
@@ -147,6 +175,7 @@ export default function RootLayout() {
             name="results"
             options={{
               title: t('results'),
+              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('results')}</Text>,
               tabBarIcon: ({ color, focused }) => <TabIcon glyph="▥" color={color} focused={focused} />,
             }}
           />
@@ -154,6 +183,7 @@ export default function RootLayout() {
             name="topup"
             options={{
               title: t('topup'),
+              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('topup')}</Text>,
               tabBarIcon: ({ color, focused }) => <TabIcon glyph="＋" color={color} focused={focused} />,
             }}
           />
@@ -241,10 +271,12 @@ const styles = StyleSheet.create({
   },
   languageText: {
     ...Typography.label,
+    fontFamily: Fonts.semiBold,
     flexShrink: 1,
     color: Colors.light.text,
   },
   languageChevron: {
+    fontFamily: Fonts.bold,
     marginTop: -3,
     fontSize: 17,
     lineHeight: 20,
@@ -260,11 +292,13 @@ const styles = StyleSheet.create({
   },
   accountText: {
     ...Typography.label,
+    fontFamily: Fonts.semiBold,
     textAlign: 'right',
     alignSelf: 'stretch',
     color: Colors.light.text,
   },
   brandName: {
+    fontFamily: Fonts.extraBold,
     flex: 1,
     minWidth: 0,
     fontSize: 22,
@@ -277,13 +311,26 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 18,
   },
+  brandSpacer: {
+    flex: 1,
+    minWidth: 0,
+  },
   tabIcon: {
+    fontFamily: Fonts.semiBold,
     fontSize: 20,
     lineHeight: 20,
     fontWeight: '600',
     textAlign: 'center',
   },
+  tabLabel: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
   tabIconFocused: {
+    fontFamily: Fonts.extraBold,
     fontWeight: '800',
   },
   tabIconWrap: {
@@ -309,6 +356,7 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   modalTitle: {
+    fontFamily: Fonts.semiBold,
     fontSize: 18,
     lineHeight: 24,
     fontWeight: '600',
@@ -334,6 +382,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
   },
   languageRowText: {
+    fontFamily: Fonts.medium,
     flex: 1,
     fontSize: 15,
     lineHeight: 20,
@@ -341,6 +390,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   languageRowCode: {
+    fontFamily: Fonts.semiBold,
     fontSize: 12,
     lineHeight: 16,
     color: Colors.light.textSecondary,
@@ -357,6 +407,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   closeText: {
+    fontFamily: Fonts.medium,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '500',
