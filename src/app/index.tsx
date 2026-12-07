@@ -20,14 +20,14 @@ const homeCopy: Record<
     instruction: 'Kisa ou vle fè jodi a?',
     destinations: {
       airtime: {
-        title: 'Kredi ak done',
-        description: 'Voye kredi telefòn oswa chwazi yon pake entènèt.',
-        hint: 'Ouvri sèvis kredi ak done yo',
+        title: 'Voye minit',
+        description: 'Digicel ak Natcom',
+        hint: 'Ouvri sèvis minit ak done yo',
       },
       results: {
-        title: 'Rezilta lotri',
-        description: 'Gade dènye rezilta tiraj yo.',
-        hint: 'Ouvri rezilta lotri yo',
+        title: 'Rezilta bolèt',
+        description: 'Gade nimewo ki soti yo.',
+        hint: 'Ouvri rezilta bolèt yo',
       },
     },
   },
