@@ -1,10 +1,11 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius, SHADOW, Spacing } from '@/constants/theme';
-import type { LotteryResult } from '@/lib/types';
+import { Colors, Layout, Radius, SHADOW, Spacing } from '@/constants/theme';
+import { t } from '@/lib/i18n';
+import type { PublicLotteryResult } from '@/lib/publicData';
 
 type ResultCardProps = {
-  results: LotteryResult[];
+  results: PublicLotteryResult[];
 };
 
 export function ResultCard({ results }: ResultCardProps) {
@@ -30,12 +31,18 @@ export function ResultCard({ results }: ResultCardProps) {
 
       <View style={styles.games}>
         {results.map((result, index) => (
-          <View key={result.id} style={[styles.gameBlock, index > 0 && styles.gameBlockDivided]}>
+          <View
+            accessibilityLabel={`${result.game}: ${result.winningNumbers.join(', ')}`}
+            key={result.id}
+            style={[styles.gameBlock, index > 0 && styles.gameBlockDivided]}>
             <Text style={styles.game}>{result.game}</Text>
             <View style={styles.numberRow}>
               {result.winningNumbers.map((number, numberIndex) => (
-                <View key={`${result.id}-${numberIndex}`} style={styles.numberBall}>
-                  <Text style={styles.number}>{number}</Text>
+                <View
+                  accessibilityLabel={`${t('winningNumber')} ${numberIndex + 1}: ${number}`}
+                  key={`${result.id}-${numberIndex}`}
+                  style={styles.numberBall}>
+                  <Text selectable style={styles.number}>{number}</Text>
                 </View>
               ))}
             </View>
@@ -59,6 +66,6 @@ const styles = StyleSheet.create({
   gameBlockDivided: { borderTopWidth: 1, borderTopColor: Colors.light.border, paddingTop: Spacing.lg },
   game: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: Colors.light.text },
   numberRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  numberBall: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.light.surfaceMuted, borderWidth: 1, borderColor: Colors.light.border, alignItems: 'center', justifyContent: 'center' },
+  numberBall: { minWidth: Layout.minTouchTarget, minHeight: Layout.minTouchTarget, borderRadius: 24, backgroundColor: Colors.light.surfaceMuted, borderWidth: 1, borderColor: Colors.light.border, paddingHorizontal: Spacing.xs, alignItems: 'center', justifyContent: 'center' },
   number: { fontSize: 20, lineHeight: 24, fontWeight: '700', color: Colors.light.text },
 });
