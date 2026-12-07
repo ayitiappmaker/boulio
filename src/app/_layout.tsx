@@ -1,24 +1,55 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, type ColorValue } from 'react-native';
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type ColorValue,
+  type TextProps,
+} from 'react-native';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  Inter_800ExtraBold,
+  useFonts,
+} from '@expo-google-fonts/inter';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import type { Session } from '@supabase/supabase-js';
 import { analyticsClient } from '@/lib/analytics';
+import '@/global.css';
+
+const ApplicationText = Text as typeof Text & { defaultProps?: TextProps };
+const inheritedTextStyle = ApplicationText.defaultProps?.style;
 
 export default function RootLayout() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const hideTabs = pathname === '/login' || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const [session, setSession] = useState<Session | null>(null);
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    Inter_800ExtraBold,
+  });
 
   useEffect(() => {
     void hydrateLanguage();
@@ -51,6 +82,24 @@ export default function RootLayout() {
 
   const accountTarget = session ? '/account' : '/login';
   const currentLanguage = supportedLanguages.find((language) => language.code === languageCode) ?? supportedLanguages[0];
+  const compactHeader = width < 420;
+  const compactLanguageLabel = languageCode === 'ht' && width >= 240 ? 'Kreyòl' : languageCode.toUpperCase();
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.lang = languageCode;
+      document.title = 'boulio.';
+    }
+  }, [languageCode]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
+
+  ApplicationText.defaultProps = {
+    ...ApplicationText.defaultProps,
+    style: [inheritedTextStyle, { fontFamily: fontsLoaded ? Fonts.regular : Fonts.fallback }],
+  };
 
   return (
     <PostHogProvider client={analyticsClient} autocapture={false}>
@@ -58,51 +107,59 @@ export default function RootLayout() {
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
             onPress={() => setLanguagePickerOpen(true)}
             style={styles.languageButton}>
-            <Text style={styles.languageText}>{currentLanguage.label}</Text>
+            <Text numberOfLines={1} style={styles.languageText}>
+              {compactHeader ? compactLanguageLabel : currentLanguage.label}
+            </Text>
             <Text style={styles.languageChevron}>⌄</Text>
           </Pressable>
-          <Text style={styles.brandName}>{t('appName')}</Text>
-          <Pressable accessibilityRole="button" onPress={() => router.push(accountTarget)} style={styles.accountButton}>
-            <Text style={styles.accountText}>{session ? t('account') : t('signIn')}</Text>
+          {pathname === '/' ? (
+            <View style={styles.brandSpacer} />
+          ) : (
+            <Text numberOfLines={1} style={[styles.brandName, compactHeader && styles.brandNameCompact]}>
+              {t('appName')}
+            </Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={session ? t('account') : t('signIn')}
+            onPress={() => router.push(accountTarget)}
+            style={styles.accountButton}>
+            <Text numberOfLines={1} style={styles.accountText}>
+              {compactHeader ? t('account') : session ? t('account') : t('signIn')}
+            </Text>
           </Pressable>
         </View>
 
         <Tabs
           screenOptions={{
             headerShown: false,
-            tabBarActiveTintColor: Colors.light.text,
+            tabBarActiveTintColor: Colors.light.gold,
             tabBarInactiveTintColor: Colors.light.muted,
             tabBarShowLabel: true,
-            tabBarLabelStyle: {
-              fontSize: 11,
-              lineHeight: 13,
-              fontWeight: '600',
-              marginBottom: 0,
-            },
             tabBarItemStyle: {
               flex: 1,
               minWidth: 0,
-              paddingTop: 6,
-              paddingBottom: 6,
+              paddingTop: 4,
+              paddingBottom: 4,
               alignItems: 'center',
               justifyContent: 'center',
             },
             tabBarIconStyle: {
-              marginTop: 2,
+              marginTop: 0,
             },
             tabBarStyle: {
               position: 'relative',
-              height: 64 + insets.bottom,
+              height: 76 + insets.bottom,
               borderRadius: 0,
               backgroundColor: Colors.light.surface,
               borderTopColor: Colors.light.border,
               borderTopWidth: 1,
-              shadowOpacity: 0,
               elevation: 0,
               paddingHorizontal: 0,
-              paddingBottom: insets.bottom + 8,
+              paddingBottom: insets.bottom + 4,
               display: hideTabs ? 'none' : 'flex',
             },
           }}>
@@ -110,6 +167,7 @@ export default function RootLayout() {
             name="index"
             options={{
               title: t('home'),
+              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('home')}</Text>,
               tabBarIcon: ({ color, focused }) => <TabIcon glyph="⌂" color={color} focused={focused} />,
             }}
           />
@@ -117,6 +175,7 @@ export default function RootLayout() {
             name="results"
             options={{
               title: t('results'),
+              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('results')}</Text>,
               tabBarIcon: ({ color, focused }) => <TabIcon glyph="▥" color={color} focused={focused} />,
             }}
           />
@@ -124,6 +183,7 @@ export default function RootLayout() {
             name="topup"
             options={{
               title: t('topup'),
+              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('topup')}</Text>,
               tabBarIcon: ({ color, focused }) => <TabIcon glyph="＋" color={color} focused={focused} />,
             }}
           />
@@ -180,8 +240,7 @@ export default function RootLayout() {
 function TabIcon({ glyph, color, focused }: { glyph: string; color: ColorValue; focused: boolean }) {
   return (
     <View style={styles.tabIconWrap}>
-      <Text style={[styles.tabIcon, { color }]}>{glyph}</Text>
-      {focused ? <View style={styles.activeTabIndicator} /> : null}
+      <Text style={[styles.tabIcon, focused && styles.tabIconFocused, { color }]}>{glyph}</Text>
     </View>
   );
 }
@@ -192,33 +251,32 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.background,
   },
   header: {
-    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     paddingBottom: 12,
+    gap: Spacing.xs,
     backgroundColor: Colors.light.surface,
     borderBottomWidth: 1,
     borderBottomColor: Colors.light.border,
   },
   languageButton: {
-    minWidth: 96,
-    minHeight: 40,
-    paddingHorizontal: 0,
+    flex: 1,
+    minWidth: 0,
+    minHeight: Layout.minTouchTarget,
     flexDirection: 'row',
     gap: 6,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
   },
   languageText: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '600',
+    ...Typography.label,
+    fontFamily: Fonts.semiBold,
+    flexShrink: 1,
     color: Colors.light.text,
-    letterSpacing: 0.3,
   },
   languageChevron: {
+    fontFamily: Fonts.bold,
     marginTop: -3,
     fontSize: 17,
     lineHeight: 20,
@@ -226,48 +284,59 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   accountButton: {
-    minWidth: 96,
-    minHeight: 40,
-    paddingHorizontal: 0,
+    flex: 1,
+    minWidth: 0,
+    minHeight: Layout.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
   },
   accountText: {
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '500',
+    ...Typography.label,
+    fontFamily: Fonts.semiBold,
+    textAlign: 'right',
+    alignSelf: 'stretch',
     color: Colors.light.text,
   },
   brandName: {
-    position: 'absolute',
-    left: '50%',
-    bottom: 10,
-    width: 96,
-    marginLeft: -48,
+    fontFamily: Fonts.extraBold,
+    flex: 1,
+    minWidth: 0,
     fontSize: 22,
     lineHeight: 28,
     fontWeight: '800',
     textAlign: 'center',
     color: Colors.light.text,
   },
+  brandNameCompact: {
+    fontSize: 14,
+    lineHeight: 18,
+  },
+  brandSpacer: {
+    flex: 1,
+    minWidth: 0,
+  },
   tabIcon: {
+    fontFamily: Fonts.semiBold,
     fontSize: 20,
     lineHeight: 20,
     fontWeight: '600',
     textAlign: 'center',
   },
+  tabLabel: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  tabIconFocused: {
+    fontFamily: Fonts.extraBold,
+    fontWeight: '800',
+  },
   tabIconWrap: {
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  activeTabIndicator: {
-    position: 'absolute',
-    bottom: -28,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.light.gold,
   },
   modalBackdrop: {
     flex: 1,
@@ -276,7 +345,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
   },
   modalCard: {
-    borderRadius: 20,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    borderRadius: Radius.lg,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
     borderColor: Colors.light.border,
@@ -284,6 +356,7 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   modalTitle: {
+    fontFamily: Fonts.semiBold,
     fontSize: 18,
     lineHeight: 24,
     fontWeight: '600',
@@ -309,6 +382,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
   },
   languageRowText: {
+    fontFamily: Fonts.medium,
     flex: 1,
     fontSize: 15,
     lineHeight: 20,
@@ -316,6 +390,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   languageRowCode: {
+    fontFamily: Fonts.semiBold,
     fontSize: 12,
     lineHeight: 16,
     color: Colors.light.textSecondary,
@@ -332,6 +407,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   closeText: {
+    fontFamily: Fonts.medium,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '500',
