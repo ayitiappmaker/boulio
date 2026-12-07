@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View, type ColorValue } from 'react-native';
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type ColorValue,
+} from 'react-native';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import type { Session } from '@supabase/supabase-js';
@@ -15,6 +25,7 @@ export default function RootLayout() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const hideTabs = pathname === '/login' || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const [session, setSession] = useState<Session | null>(null);
   const languageCode = useLanguage();
@@ -51,6 +62,14 @@ export default function RootLayout() {
 
   const accountTarget = session ? '/account' : '/login';
   const currentLanguage = supportedLanguages.find((language) => language.code === languageCode) ?? supportedLanguages[0];
+  const compactHeader = width < 420;
+  const compactLanguageLabel = languageCode === 'ht' && width >= 240 ? 'Kreyòl' : languageCode.toUpperCase();
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.lang = languageCode;
+    }
+  }, [languageCode]);
 
   return (
     <PostHogProvider client={analyticsClient} autocapture={false}>
@@ -58,43 +77,54 @@ export default function RootLayout() {
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
             onPress={() => setLanguagePickerOpen(true)}
             style={styles.languageButton}>
-            <Text style={styles.languageText}>{currentLanguage.label}</Text>
+            <Text numberOfLines={1} style={styles.languageText}>
+              {compactHeader ? compactLanguageLabel : currentLanguage.label}
+            </Text>
             <Text style={styles.languageChevron}>⌄</Text>
           </Pressable>
-          <Text style={styles.brandName}>{t('appName')}</Text>
-          <Pressable accessibilityRole="button" onPress={() => router.push(accountTarget)} style={styles.accountButton}>
-            <Text style={styles.accountText}>{session ? t('account') : t('signIn')}</Text>
+          <Text numberOfLines={1} style={[styles.brandName, compactHeader && styles.brandNameCompact]}>
+            {t('appName')}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={session ? t('account') : t('signIn')}
+            onPress={() => router.push(accountTarget)}
+            style={styles.accountButton}>
+            <Text numberOfLines={1} style={styles.accountText}>
+              {compactHeader ? t('account') : session ? t('account') : t('signIn')}
+            </Text>
           </Pressable>
         </View>
 
         <Tabs
           screenOptions={{
             headerShown: false,
-            tabBarActiveTintColor: Colors.light.text,
+            tabBarActiveTintColor: Colors.light.gold,
             tabBarInactiveTintColor: Colors.light.muted,
             tabBarShowLabel: true,
             tabBarLabelStyle: {
               fontSize: 11,
-              lineHeight: 13,
+              lineHeight: 16,
               fontWeight: '600',
-              marginBottom: 0,
+              marginBottom: 8,
             },
             tabBarItemStyle: {
               flex: 1,
               minWidth: 0,
-              paddingTop: 6,
-              paddingBottom: 6,
+              paddingTop: 4,
+              paddingBottom: 4,
               alignItems: 'center',
               justifyContent: 'center',
             },
             tabBarIconStyle: {
-              marginTop: 2,
+              marginTop: 0,
             },
             tabBarStyle: {
               position: 'relative',
-              height: 64 + insets.bottom,
+              height: 76 + insets.bottom,
               borderRadius: 0,
               backgroundColor: Colors.light.surface,
               borderTopColor: Colors.light.border,
@@ -102,7 +132,7 @@ export default function RootLayout() {
               shadowOpacity: 0,
               elevation: 0,
               paddingHorizontal: 0,
-              paddingBottom: insets.bottom + 8,
+              paddingBottom: insets.bottom + 4,
               display: hideTabs ? 'none' : 'flex',
             },
           }}>
@@ -180,8 +210,7 @@ export default function RootLayout() {
 function TabIcon({ glyph, color, focused }: { glyph: string; color: ColorValue; focused: boolean }) {
   return (
     <View style={styles.tabIconWrap}>
-      <Text style={[styles.tabIcon, { color }]}>{glyph}</Text>
-      {focused ? <View style={styles.activeTabIndicator} /> : null}
+      <Text style={[styles.tabIcon, focused && styles.tabIconFocused, { color }]}>{glyph}</Text>
     </View>
   );
 }
@@ -192,31 +221,28 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.background,
   },
   header: {
-    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     paddingBottom: 12,
+    gap: Spacing.xs,
     backgroundColor: Colors.light.surface,
     borderBottomWidth: 1,
     borderBottomColor: Colors.light.border,
   },
   languageButton: {
-    minWidth: 96,
-    minHeight: 40,
-    paddingHorizontal: 0,
+    flex: 1,
+    minWidth: 0,
+    minHeight: Layout.minTouchTarget,
     flexDirection: 'row',
     gap: 6,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
   },
   languageText: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '600',
+    ...Typography.label,
+    flexShrink: 1,
     color: Colors.light.text,
-    letterSpacing: 0.3,
   },
   languageChevron: {
     marginTop: -3,
@@ -226,29 +252,30 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   accountButton: {
-    minWidth: 96,
-    minHeight: 40,
-    paddingHorizontal: 0,
+    flex: 1,
+    minWidth: 0,
+    minHeight: Layout.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
   },
   accountText: {
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '500',
+    ...Typography.label,
+    textAlign: 'right',
+    alignSelf: 'stretch',
     color: Colors.light.text,
   },
   brandName: {
-    position: 'absolute',
-    left: '50%',
-    bottom: 10,
-    width: 96,
-    marginLeft: -48,
+    flex: 1,
+    minWidth: 0,
     fontSize: 22,
     lineHeight: 28,
     fontWeight: '800',
     textAlign: 'center',
     color: Colors.light.text,
+  },
+  brandNameCompact: {
+    fontSize: 14,
+    lineHeight: 18,
   },
   tabIcon: {
     fontSize: 20,
@@ -256,18 +283,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
+  tabIconFocused: {
+    fontWeight: '800',
+  },
   tabIconWrap: {
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  activeTabIndicator: {
-    position: 'absolute',
-    bottom: -28,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: Colors.light.gold,
   },
   modalBackdrop: {
     flex: 1,
@@ -276,7 +298,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
   },
   modalCard: {
-    borderRadius: 20,
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    borderRadius: Radius.lg,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
     borderColor: Colors.light.border,

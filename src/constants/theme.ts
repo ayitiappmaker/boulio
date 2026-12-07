@@ -91,6 +91,7 @@ export const Spacing = {
   lg: 20,
   xl: 24,
   xxl: 32,
+  xxxl: 40,
 } as const;
 
 export const Radius = {
@@ -98,12 +99,49 @@ export const Radius = {
   md: 16,
   lg: 22,
   xl: 30,
+  round: 999,
 } as const;
 
-export const SHADOW = {
-  shadowColor: '#0F172A',
-  shadowOpacity: 0.06,
-  shadowRadius: 18,
-  shadowOffset: { width: 0, height: 8 },
-  elevation: 1,
+export const Typography = {
+  display: {
+    fontSize: 38,
+    lineHeight: 44,
+    fontWeight: '800',
+    letterSpacing: -1,
+  },
+  title: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+  },
+  body: {
+    fontSize: 16,
+    lineHeight: 24,
+    fontWeight: '400',
+  },
+  label: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
 } as const;
+
+export const Layout = {
+  contentMaxWidth: 960,
+  readingMaxWidth: 560,
+  desktopBreakpoint: 720,
+  minTouchTarget: 48,
+} as const;
+
+export const SHADOW = Platform.select({
+  web: {
+    boxShadow: '0 8px 18px rgba(15, 23, 42, 0.06)',
+  },
+  default: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.06,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 1,
+  },
+});

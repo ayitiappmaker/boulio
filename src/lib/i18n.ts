@@ -13,11 +13,11 @@ type TranslationDictionary = Record<LanguageCode, Partial<Record<TranslationKey,
 type TranslationKey = keyof typeof englishTranslations;
 
 const STORAGE_KEY = 'boulio.language';
-const DEFAULT_LANGUAGE: LanguageCode = 'en';
+const DEFAULT_LANGUAGE: LanguageCode = 'ht';
 
 export const supportedLanguages: SupportedLanguage[] = [
-  { code: 'en', label: 'English' },
   { code: 'ht', label: 'Kreyol Ayisyen' },
+  { code: 'en', label: 'English' },
   { code: 'fr', label: 'Francais' },
   { code: 'es', label: 'Espanol' },
   { code: 'pt', label: 'Portugues' },
