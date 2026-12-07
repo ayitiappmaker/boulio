@@ -22,7 +22,10 @@ export function ChipSelector<T extends string>({
         return (
           <Pressable
             key={option}
-            accessibilityRole="button"
+            accessibilityRole="radio"
+            accessibilityLabel={renderLabel ? renderLabel(option) : option}
+            accessibilityState={{ checked: selected }}
+            aria-checked={selected}
             onPress={() => onChange(option)}
             style={[styles.chip, selected && styles.selectedChip]}>
             <Text style={[styles.label, selected && styles.selectedLabel]}>

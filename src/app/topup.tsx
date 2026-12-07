@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -20,11 +21,11 @@ import { CompleteProfileForm, type ProfileFormValues } from '@/components/Comple
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
 import { TopUpAmountCard } from '@/components/TopUpAmountCard';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { topUpProducts as mockTopUpProducts } from '@/lib/mockData';
 import { fetchActiveTopUpProducts } from '@/lib/publicData';
 import { createSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
-import { t, useLanguage } from '@/lib/i18n';
+import { t, useLanguage, type LanguageCode } from '@/lib/i18n';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { createDataRequest } from '@/lib/dataRequests';
 import { createPendingTopUpOrder, type TopUpOrderRecord } from '@/lib/topupOrders';
@@ -36,6 +37,7 @@ import { getRecipientReceivesLabel } from '@/lib/topupProductDisplay';
 import {
   detectHaitiCarrierFromPhone,
   isValidHaitiMobilePhone,
+  normalizeHaitiPhoneForDisplay,
   normalizeHaitiPhoneForFulfillment,
 } from '@/lib/carrierDetection';
 import type { Session } from '@supabase/supabase-js';
@@ -44,12 +46,322 @@ import { analyticsCarrier, trackAnalyticsEvent } from '@/lib/analytics';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-type SendStep = 1 | 2 | 3;
+type SendStep = 1 | 2 | 3 | 4;
 type RequestStep = 1 | 2 | 3 | 4;
 type SendProductType = 'airtime' | 'data';
 type PendingProfileAction = 'send' | 'request' | null;
 
 const carrierOptions: readonly TopUpCarrier[] = ['Digicel', 'Natcom'];
+
+type AirtimeCopy = {
+  pageTitle: string;
+  pageSubtitle: string;
+  step: string;
+  steps: readonly [string, string, string, string];
+  serviceTitle: string;
+  serviceSubtitle: string;
+  airtimeTitle: string;
+  airtimeDescription: string;
+  dataTitle: string;
+  dataDescription: string;
+  recipientTitle: string;
+  recipientSubtitle: string;
+  phoneLabel: string;
+  nameLabel: string;
+  namePlaceholder: string;
+  savedTitle: string;
+  savedSubtitle: string;
+  carrierDetected: string;
+  confirmCarrier: string;
+  carrierHelp: string;
+  carrierChoiceMismatch: string;
+  amountTitle: string;
+  bundleTitle: string;
+  catalogSubtitle: string;
+  searchPlaceholder: string;
+  loadingProducts: string;
+  catalogUnavailable: string;
+  noCheckoutProducts: string;
+  noMatchingProducts: string;
+  reviewTitle: string;
+  reviewSubtitle: string;
+  orderType: string;
+  orderTypeAirtime: string;
+  orderTypeData: string;
+  phoneNumber: string;
+  recipientName: string;
+  carrier: string;
+  product: string;
+  recipientReceives: string;
+  servicePrice: string;
+  serviceFee: string;
+  serviceTotal: string;
+  back: string;
+  continue: string;
+  continueToPayment: string;
+  selected: string;
+  change: string;
+  invalidPhone: string;
+  productUnavailable: string;
+};
+
+const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
+  ht: {
+    pageTitle: 'Top up Ayiti',
+    pageSubtitle: 'Voye kredi telefòn oswa yon pake entènèt sou yon nimewo Ayiti.',
+    step: 'Etap',
+    steps: ['Chwazi sèvis la', 'Antre nimewo a', 'Chwazi kantite a', 'Verifye epi peye'],
+    serviceTitle: 'Kisa ou vle voye?',
+    serviceSubtitle: 'Chwazi yon sèvis pou nimewo Ayiti a.',
+    airtimeTitle: 'Kredi telefòn',
+    airtimeDescription: 'Voye kredi pou apèl ak mesaj.',
+    dataTitle: 'Pake entènèt',
+    dataDescription: 'Chwazi yon pake done ki disponib.',
+    recipientTitle: 'Ki moun k ap resevwa li?',
+    recipientSubtitle: 'Antre yon nimewo mobil Ayiti ki valab.',
+    phoneLabel: 'Nimewo telefòn Ayiti',
+    nameLabel: 'Non moun nan (opsyonèl)',
+    namePlaceholder: 'Egzanp: Manman',
+    savedTitle: 'Nimewo ou te sove',
+    savedSubtitle: 'Chwazi yon nimewo pou ranpli enfòmasyon yo.',
+    carrierDetected: 'Operatè nou jwenn',
+    confirmCarrier: 'Konfime operatè a',
+    carrierHelp: 'Nou pa ka jwenn operatè a ak nimewo sa a. Chwazi Digicel oswa Natcom.',
+    carrierChoiceMismatch: 'Nimewo a sanble se {{detected}}, men ou chwazi {{selected}}. Verifye operatè a.',
+    amountTitle: 'Chwazi kantite kredi a',
+    bundleTitle: 'Chwazi yon pake entènèt',
+    catalogSubtitle: 'Opsyon ki disponib pou',
+    searchPlaceholder: 'Chèche pwodwi',
+    loadingProducts: 'N ap chaje pwodwi yo...',
+    catalogUnavailable: 'Katalòg pwodwi a pa disponib kounye a.',
+    noCheckoutProducts: 'Pa gen pwodwi ki pare pou achte kounye a.',
+    noMatchingProducts: 'Pa gen pwodwi ki koresponn.',
+    reviewTitle: 'Verifye epi peye',
+    reviewSubtitle: 'Verifye nimewo a, pwodwi a, frè yo ak total la anvan ou peye.',
+    orderType: 'Kalite sèvis',
+    orderTypeAirtime: 'Kredi telefòn',
+    orderTypeData: 'Pake entènèt',
+    phoneNumber: 'Nimewo telefòn',
+    recipientName: 'Non moun nan',
+    carrier: 'Operatè',
+    product: 'Pwodwi',
+    recipientReceives: 'Moun nan ap resevwa',
+    servicePrice: 'Pri sèvis la',
+    serviceFee: 'Frè sèvis la',
+    serviceTotal: 'Total pou peye',
+    back: 'Retounen',
+    continue: 'Kontinye',
+    continueToPayment: 'Kontinye pou peye',
+    selected: 'Chwazi',
+    change: 'Chanje',
+    invalidPhone: 'Antre yon nimewo mobil Ayiti ki valab.',
+    productUnavailable: 'Pwodwi sa a poko pare pou peman. Rafrechi epi eseye ankò.',
+  },
+  en: {
+    pageTitle: 'Top up Haiti',
+    pageSubtitle: 'Send phone credit or an internet bundle to a Haitian mobile number.',
+    step: 'Step',
+    steps: ['Choose service', 'Enter number', 'Choose amount', 'Review and pay'],
+    serviceTitle: 'What would you like to send?',
+    serviceSubtitle: 'Choose a service for the Haitian mobile number.',
+    airtimeTitle: 'Phone credit',
+    airtimeDescription: 'Send credit for calls and messages.',
+    dataTitle: 'Internet bundle',
+    dataDescription: 'Choose an available data bundle.',
+    recipientTitle: 'Who is receiving it?',
+    recipientSubtitle: 'Enter a valid Haitian mobile number.',
+    phoneLabel: 'Haiti phone number',
+    nameLabel: 'Recipient name (optional)',
+    namePlaceholder: 'For example: Mom',
+    savedTitle: 'Saved numbers',
+    savedSubtitle: 'Choose a number to fill in the details.',
+    carrierDetected: 'Detected carrier',
+    confirmCarrier: 'Confirm carrier',
+    carrierHelp: 'We could not detect the carrier. Choose Digicel or Natcom.',
+    carrierChoiceMismatch: 'This number looks like {{detected}}, but you chose {{selected}}. Check the carrier.',
+    amountTitle: 'Choose a credit amount',
+    bundleTitle: 'Choose an internet bundle',
+    catalogSubtitle: 'Available options for',
+    searchPlaceholder: 'Search products',
+    loadingProducts: 'Loading products...',
+    catalogUnavailable: 'The product catalog is unavailable right now.',
+    noCheckoutProducts: 'No checkout-ready products are available.',
+    noMatchingProducts: 'No matching products found.',
+    reviewTitle: 'Review and pay',
+    reviewSubtitle: 'Check the number, product, fees, and total before payment.',
+    orderType: 'Service type',
+    orderTypeAirtime: 'Phone credit',
+    orderTypeData: 'Internet bundle',
+    phoneNumber: 'Phone number',
+    recipientName: 'Recipient name',
+    carrier: 'Carrier',
+    product: 'Product',
+    recipientReceives: 'Recipient receives',
+    servicePrice: 'Service price',
+    serviceFee: 'Service fee',
+    serviceTotal: 'Total to pay',
+    back: 'Back',
+    continue: 'Continue',
+    continueToPayment: 'Continue to payment',
+    selected: 'Selected',
+    change: 'Change',
+    invalidPhone: 'Enter a valid Haitian mobile number.',
+    productUnavailable: 'This product is not ready for checkout. Refresh and try again.',
+  },
+  fr: {
+    pageTitle: 'Recharger Haïti',
+    pageSubtitle: 'Envoyez du crédit ou un forfait internet vers un numéro mobile haïtien.',
+    step: 'Étape',
+    steps: ['Choisir le service', 'Saisir le numéro', 'Choisir le montant', 'Vérifier et payer'],
+    serviceTitle: 'Que souhaitez-vous envoyer ?',
+    serviceSubtitle: 'Choisissez un service pour le numéro mobile haïtien.',
+    airtimeTitle: 'Crédit téléphonique',
+    airtimeDescription: 'Envoyez du crédit pour les appels et les messages.',
+    dataTitle: 'Forfait internet',
+    dataDescription: 'Choisissez un forfait de données disponible.',
+    recipientTitle: 'Qui va le recevoir ?',
+    recipientSubtitle: 'Saisissez un numéro mobile haïtien valide.',
+    phoneLabel: 'Numéro de téléphone en Haïti',
+    nameLabel: 'Nom du destinataire (facultatif)',
+    namePlaceholder: 'Par exemple : Maman',
+    savedTitle: 'Numéros enregistrés',
+    savedSubtitle: 'Choisissez un numéro pour remplir les informations.',
+    carrierDetected: 'Opérateur détecté',
+    confirmCarrier: 'Confirmer l’opérateur',
+    carrierHelp: 'Nous n’avons pas détecté l’opérateur. Choisissez Digicel ou Natcom.',
+    carrierChoiceMismatch: 'Ce numéro semble être {{detected}}, mais vous avez choisi {{selected}}. Vérifiez l’opérateur.',
+    amountTitle: 'Choisir un montant de crédit',
+    bundleTitle: 'Choisir un forfait internet',
+    catalogSubtitle: 'Options disponibles pour',
+    searchPlaceholder: 'Rechercher des produits',
+    loadingProducts: 'Chargement des produits...',
+    catalogUnavailable: 'Le catalogue de produits est indisponible pour le moment.',
+    noCheckoutProducts: 'Aucun produit prêt à l’achat n’est disponible.',
+    noMatchingProducts: 'Aucun produit correspondant.',
+    reviewTitle: 'Vérifier et payer',
+    reviewSubtitle: 'Vérifiez le numéro, le produit, les frais et le total avant le paiement.',
+    orderType: 'Type de service',
+    orderTypeAirtime: 'Crédit téléphonique',
+    orderTypeData: 'Forfait internet',
+    phoneNumber: 'Numéro de téléphone',
+    recipientName: 'Nom du destinataire',
+    carrier: 'Opérateur',
+    product: 'Produit',
+    recipientReceives: 'Le destinataire reçoit',
+    servicePrice: 'Prix du service',
+    serviceFee: 'Frais de service',
+    serviceTotal: 'Total à payer',
+    back: 'Retour',
+    continue: 'Continuer',
+    continueToPayment: 'Continuer vers le paiement',
+    selected: 'Sélectionné',
+    change: 'Modifier',
+    invalidPhone: 'Saisissez un numéro mobile haïtien valide.',
+    productUnavailable: 'Ce produit n’est pas prêt pour le paiement. Actualisez et réessayez.',
+  },
+  es: {
+    pageTitle: 'Recargar Haití',
+    pageSubtitle: 'Envía saldo o un paquete de internet a un número móvil haitiano.',
+    step: 'Paso',
+    steps: ['Elegir servicio', 'Ingresar número', 'Elegir monto', 'Revisar y pagar'],
+    serviceTitle: '¿Qué quieres enviar?',
+    serviceSubtitle: 'Elige un servicio para el número móvil haitiano.',
+    airtimeTitle: 'Saldo telefónico',
+    airtimeDescription: 'Envía saldo para llamadas y mensajes.',
+    dataTitle: 'Paquete de internet',
+    dataDescription: 'Elige un paquete de datos disponible.',
+    recipientTitle: '¿Quién lo recibirá?',
+    recipientSubtitle: 'Ingresa un número móvil haitiano válido.',
+    phoneLabel: 'Número de teléfono de Haití',
+    nameLabel: 'Nombre del destinatario (opcional)',
+    namePlaceholder: 'Por ejemplo: Mamá',
+    savedTitle: 'Números guardados',
+    savedSubtitle: 'Elige un número para completar los datos.',
+    carrierDetected: 'Operador detectado',
+    confirmCarrier: 'Confirmar operador',
+    carrierHelp: 'No pudimos detectar el operador. Elige Digicel o Natcom.',
+    carrierChoiceMismatch: 'Este número parece ser {{detected}}, pero elegiste {{selected}}. Revisa el operador.',
+    amountTitle: 'Elegir monto de saldo',
+    bundleTitle: 'Elegir un paquete de internet',
+    catalogSubtitle: 'Opciones disponibles para',
+    searchPlaceholder: 'Buscar productos',
+    loadingProducts: 'Cargando productos...',
+    catalogUnavailable: 'El catálogo de productos no está disponible ahora.',
+    noCheckoutProducts: 'No hay productos listos para comprar.',
+    noMatchingProducts: 'No se encontraron productos.',
+    reviewTitle: 'Revisar y pagar',
+    reviewSubtitle: 'Revisa el número, el producto, los cargos y el total antes de pagar.',
+    orderType: 'Tipo de servicio',
+    orderTypeAirtime: 'Saldo telefónico',
+    orderTypeData: 'Paquete de internet',
+    phoneNumber: 'Número de teléfono',
+    recipientName: 'Nombre del destinatario',
+    carrier: 'Operador',
+    product: 'Producto',
+    recipientReceives: 'El destinatario recibe',
+    servicePrice: 'Precio del servicio',
+    serviceFee: 'Cargo por servicio',
+    serviceTotal: 'Total a pagar',
+    back: 'Atrás',
+    continue: 'Continuar',
+    continueToPayment: 'Continuar al pago',
+    selected: 'Seleccionado',
+    change: 'Cambiar',
+    invalidPhone: 'Ingresa un número móvil haitiano válido.',
+    productUnavailable: 'Este producto no está listo para el pago. Actualiza e inténtalo de nuevo.',
+  },
+  pt: {
+    pageTitle: 'Recarregar Haiti',
+    pageSubtitle: 'Envie crédito ou um pacote de internet para um número móvel haitiano.',
+    step: 'Etapa',
+    steps: ['Escolher serviço', 'Digitar número', 'Escolher valor', 'Revisar e pagar'],
+    serviceTitle: 'O que você quer enviar?',
+    serviceSubtitle: 'Escolha um serviço para o número móvel haitiano.',
+    airtimeTitle: 'Crédito telefônico',
+    airtimeDescription: 'Envie crédito para chamadas e mensagens.',
+    dataTitle: 'Pacote de internet',
+    dataDescription: 'Escolha um pacote de dados disponível.',
+    recipientTitle: 'Quem vai receber?',
+    recipientSubtitle: 'Digite um número móvel haitiano válido.',
+    phoneLabel: 'Número de telefone do Haiti',
+    nameLabel: 'Nome do destinatário (opcional)',
+    namePlaceholder: 'Por exemplo: Mãe',
+    savedTitle: 'Números salvos',
+    savedSubtitle: 'Escolha um número para preencher os dados.',
+    carrierDetected: 'Operadora detectada',
+    confirmCarrier: 'Confirmar operadora',
+    carrierHelp: 'Não detectamos a operadora. Escolha Digicel ou Natcom.',
+    carrierChoiceMismatch: 'Este número parece ser {{detected}}, mas você escolheu {{selected}}. Confira a operadora.',
+    amountTitle: 'Escolher valor do crédito',
+    bundleTitle: 'Escolher um pacote de internet',
+    catalogSubtitle: 'Opções disponíveis para',
+    searchPlaceholder: 'Buscar produtos',
+    loadingProducts: 'Carregando produtos...',
+    catalogUnavailable: 'O catálogo de produtos está indisponível agora.',
+    noCheckoutProducts: 'Não há produtos prontos para compra.',
+    noMatchingProducts: 'Nenhum produto correspondente.',
+    reviewTitle: 'Revisar e pagar',
+    reviewSubtitle: 'Revise o número, o produto, as taxas e o total antes do pagamento.',
+    orderType: 'Tipo de serviço',
+    orderTypeAirtime: 'Crédito telefônico',
+    orderTypeData: 'Pacote de internet',
+    phoneNumber: 'Número de telefone',
+    recipientName: 'Nome do destinatário',
+    carrier: 'Operadora',
+    product: 'Produto',
+    recipientReceives: 'O destinatário recebe',
+    servicePrice: 'Preço do serviço',
+    serviceFee: 'Taxa de serviço',
+    serviceTotal: 'Total a pagar',
+    back: 'Voltar',
+    continue: 'Continuar',
+    continueToPayment: 'Continuar para o pagamento',
+    selected: 'Selecionado',
+    change: 'Alterar',
+    invalidPhone: 'Digite um número móvel haitiano válido.',
+    productUnavailable: 'Este produto não está pronto para pagamento. Atualize e tente novamente.',
+  },
+};
 
 const emptyProfileForm: ProfileFormValues = {
   fullName: '',
@@ -61,8 +373,11 @@ const emptyProfileForm: ProfileFormValues = {
 export default function TopUpScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{ mode?: string | string[] }>();
-  useLanguage();
+  const language = useLanguage();
+  const copy = airtimeCopy[language];
+  const wideLayout = width >= Layout.desktopBreakpoint;
   const [session, setSession] = useState<Session | null>(null);
   const [products, setProducts] = useState<TopUpProduct[]>(() => (__DEV__ ? mockTopUpProducts : []));
   const [productsLoading, setProductsLoading] = useState(true);
@@ -82,7 +397,9 @@ export default function TopUpScreen() {
   const [sendCarrier, setSendCarrier] = useState<TopUpCarrier | null>(null);
   const [productSearch, setProductSearch] = useState('');
   const requestedMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
-  const sendProductType: SendProductType = requestedMode === 'data' ? 'data' : 'airtime';
+  const [sendProductType, setSendProductType] = useState<SendProductType>(
+    requestedMode === 'data' ? 'data' : 'airtime'
+  );
   const [sendRecipientName, setSendRecipientName] = useState('');
   const [sendPhoneNumber, setSendPhoneNumber] = useState('');
   const [selectedSendProductId, setSelectedSendProductId] = useState<string | null>(null);
@@ -247,7 +564,7 @@ export default function TopUpScreen() {
   const displaySendProducts = useMemo(() => dedupeAirtimeProducts(activeSendProducts), [activeSendProducts]);
   const sendPhoneValid = isValidHaitiMobilePhone(sendPhoneNumber);
   const detectedSendCarrier = sendPhoneValid ? detectHaitiCarrierFromPhone(sendPhoneNumber) : null;
-  const confirmedSendCarrier = sendCarrier ?? detectedSendCarrier;
+  const confirmedSendCarrier = sendCarrierManual ? sendCarrier : (sendCarrier ?? detectedSendCarrier);
   const filteredSendProducts = useMemo(() => {
     const normalizedSearch = productSearch.trim().toLowerCase();
 
@@ -323,7 +640,7 @@ export default function TopUpScreen() {
   );
   const requestPhoneValid = isValidHaitiMobilePhone(requestPhoneNumber);
   const detectedRequestCarrier = requestPhoneValid ? detectHaitiCarrierFromPhone(requestPhoneNumber) : null;
-  const sendPhoneError = sendPhoneNumber.trim() && !sendPhoneValid ? t('invalidHaitiMobileNumber') : null;
+  const sendPhoneError = sendPhoneNumber.trim() && !sendPhoneValid ? copy.invalidPhone : null;
   const requestPhoneError = requestPhoneNumber.trim() && !requestPhoneValid ? t('invalidHaitiMobileNumber') : null;
 
   const resetSendFlow = () => {
@@ -331,7 +648,12 @@ export default function TopUpScreen() {
     setSendCarrier(null);
     setSendCarrierManual(false);
     setProductSearch('');
+    setSendProductType(requestedMode === 'data' ? 'data' : 'airtime');
     setSendPhoneNumber('');
+    setSendRecipientName('');
+    setSendSelectedRecipientId(null);
+    setSendSaveRecipient(false);
+    setSendRecipientMessage(null);
     setSelectedSendProductId(null);
     setSendPaymentNotice(null);
     setSendOrder(null);
@@ -525,15 +847,22 @@ export default function TopUpScreen() {
 
   const sendReviewSummary = selectedSendProduct
     ? [
-        { label: t('orderType'), value: t('topUpOrder') },
-        { label: t('phoneNumber'), value: sendPhoneNumber },
-        { label: t('carrier'), value: confirmedSendCarrier ?? selectedSendProduct.carrier },
-        { label: t('product'), value: selectedSendProduct.name },
-        { label: t('recipientReceives'), value: getRecipientReceivesLabel(selectedSendProduct) },
-        { label: t('servicePrice'), value: formatServiceTotal(selectedSendProduct.amountUsd) },
-        { label: t('serviceFee'), value: formatServiceTotal(selectedSendProduct.serviceFeeUsd) },
         {
-          label: t('serviceTotal'),
+          label: copy.orderType,
+          value: sendProductType === 'airtime' ? copy.orderTypeAirtime : copy.orderTypeData,
+        },
+        ...(sendRecipientName.trim() ? [{ label: copy.recipientName, value: sendRecipientName.trim() }] : []),
+        {
+          label: copy.phoneNumber,
+          value: formatHaitiPhoneForReview(sendPhoneNumber),
+        },
+        { label: copy.carrier, value: confirmedSendCarrier ?? selectedSendProduct.carrier },
+        { label: copy.product, value: selectedSendProduct.name },
+        { label: copy.recipientReceives, value: getRecipientReceivesLabel(selectedSendProduct) },
+        { label: copy.servicePrice, value: formatServiceTotal(selectedSendProduct.amountUsd) },
+        { label: copy.serviceFee, value: formatServiceTotal(selectedSendProduct.serviceFeeUsd) },
+        {
+          label: copy.serviceTotal,
           value: formatServiceTotal(selectedSendProduct.totalUsd),
           strong: true,
         },
@@ -552,12 +881,11 @@ export default function TopUpScreen() {
       ]
     : [];
 
-  const sendStepLabel = ['RECIPIENT', 'PRODUCT', 'REVIEW / PAY'][sendStep - 1];
   const requestStepLabel = requestStep === 4 ? 'SHARE' : ['RECIPIENT', 'PRODUCT', 'REVIEW'][requestStep - 1];
 
   const confirmSendOrder = async (skipProfileCheck = false) => {
     if (selectedSendProductCandidate && !selectedSendProductIdIsUuid) {
-      setSendError('Product is not ready for checkout. Please refresh and try again.');
+      setSendError(copy.productUnavailable);
       return;
     }
 
@@ -606,7 +934,7 @@ export default function TopUpScreen() {
       const nextOrder = await createPendingTopUpOrder({
         productId: selectedSendProduct.id,
         recipientPhone: normalizedPhone,
-        recipientName: null,
+        recipientName: sendRecipientName.trim() || null,
       });
 
       setSendOrder(nextOrder);
@@ -616,6 +944,14 @@ export default function TopUpScreen() {
         price_usd: selectedSendProduct.totalUsd,
       });
       const paymentResult = await createPaymentForTopUpOrder(nextOrder.id);
+      if (sendSaveRecipient) {
+        await maybeSaveRecipient(
+          sendRecipientName.trim(),
+          normalizedPhone,
+          selectedSendProduct.carrier,
+          setSendRecipientMessage
+        );
+      }
       if (paymentResult.checkoutUrl) {
         setSendPaymentNotice(t('stripeCheckoutOpenedNotice'));
         await openCheckoutUrl(paymentResult.checkoutUrl);
@@ -768,187 +1104,274 @@ export default function TopUpScreen() {
           </View>
         </View>
       </Modal>
-      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.hero}>
-          <Text style={styles.title}>{sendProductType === 'airtime' ? 'Phone Credit' : 'Data Bundle'}</Text>
-          <Text style={styles.subtitle}>Send to a Haitian mobile number.</Text>
-        </View>
-
-        <View style={styles.flowStack}>
-          <ProgressIndicator step={sendStep} />
-          <View style={styles.flowHeader}>
-            <View style={styles.flowHeaderText}>
-              <Text style={styles.flowLabel}>{sendStepLabel}</Text>
-              <Text style={styles.flowTitle}>{sendStep === 1 ? 'Who are you topping up?' : sendProductType === 'airtime' ? 'Choose phone credit' : 'Choose a data bundle'}</Text>
-              <Text style={styles.flowSubtitle}>Haiti +509</Text>
-            </View>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.content}>
+          <View style={styles.hero}>
+            <Text accessibilityRole="header" style={styles.wordmark}>boulio.</Text>
+            <Text accessibilityRole="header" style={styles.title}>{copy.pageTitle}</Text>
+            <Text style={styles.subtitle}>{copy.pageSubtitle}</Text>
           </View>
 
-          {sendStep === 2 ? (
-            <SectionCard title={sendProductType === 'airtime' ? 'Choose phone credit' : 'Choose a data bundle'} subtitle={`Plans for ${confirmedSendCarrier ?? 'this number'}`}>
-              <View style={styles.sectionStack}>
-                <Pressable accessibilityRole="button" onPress={() => setSendStep(1)} style={styles.backButton}>
-                  <Text style={styles.backButtonText}>{t('backWithArrow')}</Text>
-                </Pressable>
-                <View style={styles.inputGroup}>
-                  <TextInput
-                    value={productSearch}
-                    onChangeText={setProductSearch}
-                    placeholder={t('searchProducts')}
-                    placeholderTextColor={Colors.light.muted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    clearButtonMode="while-editing"
-                    style={styles.input}
+          <View style={styles.flowStack}>
+            <ProgressIndicator
+              step={sendStep}
+              labels={copy.steps}
+              stepLabel={copy.step}
+              showLabels={wideLayout}
+            />
+
+            {sendStep === 1 ? (
+              <SectionCard title={copy.serviceTitle} subtitle={copy.serviceSubtitle}>
+                <View style={[styles.serviceGrid, wideLayout && styles.serviceGridWide]}>
+                  <ServiceChoice
+                    title={copy.airtimeTitle}
+                    description={copy.airtimeDescription}
+                    selected={sendProductType === 'airtime'}
+                    onPress={() => {
+                      if (sendProductType !== 'airtime') {
+                        setSelectedSendProductId(null);
+                        setProductSearch('');
+                      }
+                      setSendProductType('airtime');
+                      setSendStep(2);
+                    }}
+                  />
+                  <ServiceChoice
+                    title={copy.dataTitle}
+                    description={copy.dataDescription}
+                    selected={sendProductType === 'data'}
+                    onPress={() => {
+                      if (sendProductType !== 'data') {
+                        setSelectedSendProductId(null);
+                        setProductSearch('');
+                      }
+                      setSendProductType('data');
+                      setSendStep(2);
+                    }}
                   />
                 </View>
-                <View style={styles.productGrid}>
-                  {filteredSendProducts.length ? (
-                    filteredSendProducts.map((product) => (
-                      <TopUpAmountCard
-                        key={product.id}
-                        product={product}
-                        selected={product.id === selectedSendProductId}
-                        onPress={() => {
-                          trackAnalyticsEvent('topup_product_selected', {
-                            flow: sendProductType === 'airtime' ? 'phone_credit' : 'data_bundle',
-                            carrier: analyticsCarrier(product.carrier),
-                            product_type: product.productType,
-                            product_id: product.id,
-                            price_usd: product.totalUsd,
-                          });
-                          setSelectedSendProductId(product.id);
-                          setSendError(null);
-                          setSendPaymentNotice(null);
-                          setSendStep(3);
-                        }}
-                      />
-                    ))
-                  ) : productsLoading ? (
-                    <Text style={styles.emptyText}>Loading products...</Text>
-                  ) : !isSupabaseConfigured && !__DEV__ ? (
-                    <Text style={styles.emptyText}>
-                      Product catalog is unavailable because the app service is not configured.
-                    </Text>
-                  ) : activeSendProducts.length === 0 ? (
-                    <Text style={styles.emptyText}>No checkout-ready products are available.</Text>
-                  ) : (
-                    <Text style={styles.emptyText}>{t('noMatchingProducts')}</Text>
-                  )}
-                </View>
-              </View>
-            </SectionCard>
-          ) : null}
+                <PrimaryButton label={copy.back} onPress={() => router.back()} />
+              </SectionCard>
+            ) : null}
 
-          {sendStep === 1 ? (
-            <SectionCard title="Who are you topping up?" subtitle="Enter a valid Haiti mobile number.">
-              <View style={styles.sectionStack}>
-                <View style={styles.inputGroup}>
-                  <TextInput
-                    value={sendPhoneNumber}
-                          onChangeText={(value) => {
-                            setSendPhoneNumber(value);
+            {sendStep === 2 ? (
+              <SectionCard title={copy.recipientTitle} subtitle={copy.recipientSubtitle}>
+                <View style={styles.sectionStack}>
+                  {isSignedIn && (savedRecipientsLoading || savedRecipients.length > 0) ? (
+                    <SavedRecipientsPicker
+                      title={copy.savedTitle}
+                      subtitle={copy.savedSubtitle}
+                      recipients={savedRecipients}
+                      loading={savedRecipientsLoading}
+                      selectedRecipientId={sendSelectedRecipientId}
+                      onSelect={selectSendRecipient}
+                    />
+                  ) : null}
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>{copy.phoneLabel}</Text>
+                    <TextInput
+                      accessibilityLabel={copy.phoneLabel}
+                      value={sendPhoneNumber}
+                      onChangeText={(value) => {
+                        setSendPhoneNumber(value);
+                        setSendSelectedRecipientId(null);
+                        setSendError(null);
+                        setSendPaymentNotice(null);
+                      }}
+                      placeholder="+509 34 12 34 56"
+                      placeholderTextColor={Colors.light.muted}
+                      keyboardType="phone-pad"
+                      textContentType="telephoneNumber"
+                      style={styles.input}
+                    />
+                    {sendPhoneError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendPhoneError}</Text> : null}
+                  </View>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>{copy.nameLabel}</Text>
+                    <TextInput
+                      accessibilityLabel={copy.nameLabel}
+                      value={sendRecipientName}
+                      onChangeText={setSendRecipientName}
+                      placeholder={copy.namePlaceholder}
+                      placeholderTextColor={Colors.light.muted}
+                      autoCapitalize="words"
+                      style={styles.input}
+                    />
+                  </View>
+                  {sendPhoneNumber.trim() ? (
+                    detectedSendCarrier ? (
+                      <View style={styles.carrierConfirmationRow}>
+                        <Text style={styles.inputLabel}>
+                          {`${sendCarrierManual ? copy.confirmCarrier : copy.carrierDetected}: ${
+                            confirmedSendCarrier ?? detectedSendCarrier
+                          }`}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${copy.change} ${confirmedSendCarrier ?? detectedSendCarrier}`}
+                          onPress={() => {
+                            setSendCarrier(null);
+                            setSendCarrierManual(true);
+                          }}
+                          style={styles.carrierChangeButton}>
+                          <Text style={styles.carrierChangeText}>{copy.change}</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <View style={styles.carrierPromptBlock}>
+                        <Text style={styles.inputLabel}>{copy.confirmCarrier}</Text>
+                        <Text style={styles.noteText}>{copy.carrierHelp}</Text>
+                      </View>
+                    )
+                  ) : null}
+                  {!detectedSendCarrier || sendCarrierManual ? (
+                    <ChipSelector value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
+                  ) : null}
+                  {sendCarrierManual && detectedSendCarrier && confirmedSendCarrier !== detectedSendCarrier ? (
+                    <Text accessibilityRole="alert" style={styles.warningText}>
+                      {copy.carrierChoiceMismatch
+                        .replace('{{detected}}', detectedSendCarrier)
+                        .replace('{{selected}}', confirmedSendCarrier ?? '')}
+                    </Text>
+                  ) : null}
+                  {sendProductSelectionInvalid ? (
+                    <Text accessibilityRole="alert" style={styles.errorText}>{copy.productUnavailable}</Text>
+                  ) : null}
+                  {isSignedIn && sendRecipientName.trim() && sendPhoneValid && confirmedSendCarrier ? (
+                    <RecipientSaveToggle
+                      checked={sendSaveRecipient}
+                      label={t('saveThisRecipient')}
+                      onToggle={() => setSendSaveRecipient((current) => !current)}
+                    />
+                  ) : null}
+                  <View style={styles.actionRow}>
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} style={styles.actionButtonFlex} />
+                    <PrimaryButton
+                      label={copy.continue}
+                      onPress={() => {
+                        if (confirmedSendCarrier) {
+                          trackAnalyticsEvent('recipient_phone_valid', {
+                            flow: sendProductType === 'airtime' ? 'phone_credit' : 'data_bundle',
+                            carrier: analyticsCarrier(confirmedSendCarrier),
+                          });
+                        }
+                        setSendStep(3);
+                      }}
+                      disabled={!sendPhoneValid || !confirmedSendCarrier}
+                      style={styles.actionButtonFlex}
+                    />
+                  </View>
+                </View>
+              </SectionCard>
+            ) : null}
+
+            {sendStep === 3 ? (
+              <SectionCard
+                title={sendProductType === 'airtime' ? copy.amountTitle : copy.bundleTitle}
+                subtitle={`${copy.catalogSubtitle} ${confirmedSendCarrier ?? ''}`}>
+                <View style={styles.sectionStack}>
+                  <View style={styles.inputGroup}>
+                    <TextInput
+                      accessibilityLabel={copy.searchPlaceholder}
+                      value={productSearch}
+                      onChangeText={setProductSearch}
+                      placeholder={copy.searchPlaceholder}
+                      placeholderTextColor={Colors.light.muted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      clearButtonMode="while-editing"
+                      style={styles.input}
+                    />
+                  </View>
+                  <View style={styles.productGrid}>
+                    {filteredSendProducts.length ? (
+                      filteredSendProducts.map((product) => (
+                        <TopUpAmountCard
+                          key={product.id}
+                          product={product}
+                          selected={product.id === selectedSendProductId}
+                          fullWidth={width < 420}
+                          labels={{
+                            recipientReceives: copy.recipientReceives,
+                            price: copy.serviceTotal,
+                            airtime: copy.airtimeTitle,
+                            data: copy.dataTitle,
+                            selected: copy.selected,
+                            youPay: copy.servicePrice,
+                            fee: copy.serviceFee,
+                          }}
+                          onPress={() => {
+                            trackAnalyticsEvent('topup_product_selected', {
+                              flow: sendProductType === 'airtime' ? 'phone_credit' : 'data_bundle',
+                              carrier: analyticsCarrier(product.carrier),
+                              product_type: product.productType,
+                              product_id: product.id,
+                              price_usd: product.totalUsd,
+                            });
+                            setSelectedSendProductId(product.id);
                             setSendError(null);
                             setSendPaymentNotice(null);
                           }}
-                    placeholder="+509 34 12 34 56"
-                    placeholderTextColor={Colors.light.muted}
-                    keyboardType="phone-pad"
-                    textContentType="telephoneNumber"
-                    style={styles.input}
                         />
-                        {sendPhoneError ? <Text style={styles.errorText}>{sendPhoneError}</Text> : null}
-                      </View>
-                      {sendPhoneNumber.trim() ? (
-                        detectedSendCarrier ? (
-                    <View style={styles.carrierConfirmationRow}>
-                      <View style={styles.carrierConfirmationText}>
-                        <Text style={styles.inputLabel}>{`${t('carrierDetected')}: ${detectedSendCarrier}`}</Text>
-                      </View>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => {
-                          setSendCarrier(null);
-                          setSendCarrierManual(true);
-                        }}
-                        style={styles.carrierChangeButton}>
-                        <Text style={styles.carrierChangeText}>{t('change')}</Text>
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <View style={styles.carrierPromptBlock}>
-                      <Text style={styles.inputLabel}>{t('confirmCarrier')}</Text>
-                      <Text style={styles.noteText}>{t('carrierCouldNotBeDetected')}</Text>
-                    </View>
-                  )
-                ) : null}
-                {!detectedSendCarrier || sendCarrierManual ? (
-                  <ChipSelector value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
-                ) : null}
-                {carrierMismatch ? (
-                  <Text style={styles.warningText}>
-                    {t('productCarrierMismatch', {
-                      productCarrier: selectedSendProduct?.carrier ?? '',
-                      detectedCarrier: detectedSendCarrier ?? confirmedSendCarrier ?? '',
-                    })}
-                  </Text>
-                ) : null}
-                {sendProductSelectionInvalid ? (
-                  <Text style={styles.errorText}>
-                    Product is not ready for checkout. Please refresh and try again.
-                  </Text>
-                ) : null}
-                <View style={styles.actionRow}>
-                  <PrimaryButton
-                    label={t('backWithArrow')}
-                    onPress={() => router.back()}
-                    style={styles.actionButtonFlex}
-                  />
-                        <PrimaryButton
-                          label={t('continueWithArrow')}
-                          onPress={() => {
-                            if (confirmedSendCarrier) {
-                              trackAnalyticsEvent('recipient_phone_valid', {
-                                flow: sendProductType === 'airtime' ? 'phone_credit' : 'data_bundle',
-                                carrier: analyticsCarrier(confirmedSendCarrier),
-                              });
-                            }
-                            setSendStep(2);
-                          }}
-                          disabled={!sendPhoneValid || !confirmedSendCarrier}
-                          style={styles.actionButtonFlex}
-                        />
-                      </View>
-              </View>
-            </SectionCard>
-          ) : null}
+                      ))
+                    ) : productsLoading ? (
+                      <Text style={styles.emptyText}>{copy.loadingProducts}</Text>
+                    ) : !isSupabaseConfigured && !__DEV__ ? (
+                      <Text style={styles.emptyText}>{copy.catalogUnavailable}</Text>
+                    ) : activeSendProducts.length === 0 ? (
+                      <Text style={styles.emptyText}>{copy.noCheckoutProducts}</Text>
+                    ) : (
+                      <Text style={styles.emptyText}>{copy.noMatchingProducts}</Text>
+                    )}
+                  </View>
+                  <View style={styles.actionRow}>
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(2)} style={styles.actionButtonFlex} />
+                    <PrimaryButton
+                      label={copy.continue}
+                      onPress={() => setSendStep(4)}
+                      disabled={!selectedSendProduct || carrierMismatch}
+                      style={styles.actionButtonFlex}
+                    />
+                  </View>
+                </View>
+              </SectionCard>
+            ) : null}
 
-          {sendStep === 3 ? (
-            <SectionCard title={t('reviewAndPay')} subtitle={t('reviewAndPaySubtitle')}>
-              <View style={styles.sectionStack}>
-                <View style={styles.summaryCard}>
-                  {sendReviewSummary.map((row) => (
-                    <SummaryRow key={row.label} label={row.label} value={row.value} strong={row.strong} />
-                  ))}
+            {sendStep === 4 ? (
+              <SectionCard title={copy.reviewTitle} subtitle={copy.reviewSubtitle}>
+                <View style={styles.sectionStack}>
+                  <View style={styles.summaryCard}>
+                    {sendReviewSummary.map((row) => (
+                      <SummaryRow key={row.label} label={row.label} value={row.value} strong={row.strong} />
+                    ))}
+                  </View>
+                  {carrierMismatch ? (
+                    <Text accessibilityRole="alert" style={styles.warningText}>
+                      {t('productCarrierMismatch', {
+                        productCarrier: selectedSendProduct?.carrier ?? '',
+                        detectedCarrier: detectedSendCarrier ?? confirmedSendCarrier ?? '',
+                      })}
+                    </Text>
+                  ) : null}
+                  {sendError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendError}</Text> : null}
+                  {sendPaymentNotice ? <Text style={styles.noteText}>{sendPaymentNotice}</Text> : null}
+                  {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
+                  <View style={styles.actionRow}>
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} style={styles.actionButtonFlex} />
+                    <PrimaryButton
+                      label={copy.continueToPayment}
+                      onPress={() => void confirmSendOrder()}
+                      disabled={sendSubmitting || !selectedSendProduct || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
+                      style={styles.actionButtonFlex}
+                    />
+                  </View>
                 </View>
-                {sendError ? <Text style={styles.errorText}>{sendError}</Text> : null}
-                {sendPaymentNotice ? <Text style={styles.noteText}>{sendPaymentNotice}</Text> : null}
-                <View style={styles.actionRow}>
-                  <PrimaryButton
-                    label={t('backWithArrow')}
-                    onPress={() => setSendStep(2)}
-                    style={styles.actionButtonFlex}
-                  />
-                  <PrimaryButton
-                    label={t('continueToPaymentWithArrow')}
-                    onPress={() => void confirmSendOrder()}
-                    disabled={sendSubmitting || !selectedSendProduct || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
-                    style={styles.actionButtonFlex}
-                  />
-                </View>
-              </View>
-            </SectionCard>
-          ) : null}
+              </SectionCard>
+            ) : null}
+          </View>
         </View>
       </ScrollView>
 
@@ -1155,30 +1578,74 @@ export default function TopUpScreen() {
   );
 }
 
-function FlowChoiceCard({
-  eyebrow,
+function ServiceChoice({
   title,
-  body,
+  description,
+  selected,
   onPress,
 }: {
-  eyebrow: string;
   title: string;
-  body: string;
+  description: string;
+  selected: boolean;
   onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.choiceCard, pressed && styles.choiceCardPressed]}>
-      <Text style={styles.choiceEyebrow}>{eyebrow}</Text>
-      <Text style={styles.choiceTitle}>{title}</Text>
-      <Text style={styles.choiceBody}>{body}</Text>
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      aria-checked={selected}
+      accessibilityLabel={`${title}. ${description}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.serviceChoice,
+        selected && styles.serviceChoiceSelected,
+        pressed && styles.serviceChoicePressed,
+      ]}>
+      <View style={styles.serviceChoiceText}>
+        <Text style={styles.serviceChoiceTitle}>{title}</Text>
+        <Text style={styles.serviceChoiceDescription}>{description}</Text>
+      </View>
+      <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.serviceChoiceArrow}>›</Text>
     </Pressable>
   );
 }
 
-function ProgressIndicator({ step }: { step: number }) {
+function ProgressIndicator({
+  step,
+  labels,
+  stepLabel,
+  showLabels,
+}: {
+  step: SendStep;
+  labels: AirtimeCopy['steps'];
+  stepLabel: string;
+  showLabels: boolean;
+}) {
   return (
-    <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: 3, now: step }} style={styles.progressTrack}>
-      <View style={[styles.progressFill, { width: `${(step / 3) * 100}%` }]} />
+    <View
+      accessibilityRole="progressbar"
+      accessibilityLabel={`${stepLabel} ${step} / 4: ${labels[step - 1]}`}
+      accessibilityValue={{ min: 1, max: 4, now: step }}
+      style={styles.progressBlock}>
+      <View style={styles.progressTextRow}>
+        <Text style={styles.progressCount}>{`${stepLabel} ${step} / 4`}</Text>
+        <Text style={styles.progressCurrent}>{labels[step - 1]}</Text>
+      </View>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${(step / 4) * 100}%` }]} />
+      </View>
+      <View style={styles.progressDots}>
+        {labels.map((label, index) => (
+          <View key={label} style={styles.progressDotItem}>
+            <View style={[styles.progressDot, index + 1 <= step && styles.progressDotActive]} />
+            {showLabels ? (
+              <Text style={[styles.progressDotLabel, index + 1 === step && styles.progressDotLabelActive]}>
+                {label}
+              </Text>
+            ) : null}
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
@@ -1250,7 +1717,11 @@ function RecipientSaveToggle({
   onToggle: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" onPress={onToggle} style={styles.saveToggleRow}>
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked }}
+      onPress={onToggle}
+      style={styles.saveToggleRow}>
       <View style={[styles.saveToggleBox, checked && styles.saveToggleBoxChecked]}>
         {checked ? <Text style={styles.saveToggleMark}>✓</Text> : null}
       </View>
@@ -1328,6 +1799,15 @@ function formatCurrency(value: number) {
   return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
 }
 
+function formatHaitiPhoneForReview(value: string) {
+  const normalized = normalizeHaitiPhoneForDisplay(value);
+  if (!normalized) {
+    return value;
+  }
+
+  return normalized.replace(/^\+509(\d{2})(\d{2})(\d{2})(\d{2})$/, '+509 $1 $2 $3 $4');
+}
+
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
@@ -1336,25 +1816,35 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.lg,
-    paddingBottom: Spacing.xxl,
-    gap: Spacing.md,
+    paddingTop: Spacing.xxl,
+    paddingBottom: 96,
     backgroundColor: Colors.light.background,
   },
+  content: {
+    width: '100%',
+    maxWidth: Layout.contentMaxWidth,
+    alignSelf: 'center',
+    gap: Spacing.xl,
+  },
   hero: {
-    gap: 10,
-    paddingTop: Spacing.xs,
-    paddingBottom: Spacing.xs,
+    maxWidth: Layout.readingMaxWidth,
+    gap: Spacing.sm,
+  },
+  wordmark: {
+    fontFamily: Fonts.extraBold,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '800',
+    color: Colors.light.gold,
   },
   title: {
-    fontSize: 28,
-    lineHeight: 34,
-    fontWeight: '600',
+    ...Typography.display,
+    fontFamily: Fonts.extraBold,
     color: Colors.light.text,
   },
   subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
+    ...Typography.body,
+    fontFamily: Fonts.regular,
     color: Colors.light.textSecondary,
   },
   bodyText: {
@@ -1415,11 +1905,13 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
-    alignItems: 'center',
+    alignItems: 'stretch',
   },
   actionButtonFlex: {
     flex: 1,
+    minWidth: 150,
     width: 'auto',
   },
   editNoteText: {
@@ -1431,7 +1923,7 @@ const styles = StyleSheet.create({
   warningText: {
     fontSize: 14,
     lineHeight: 20,
-    color: Colors.light.warning,
+    color: Colors.light.danger,
     fontWeight: '600',
   },
   errorText: {
@@ -1451,52 +1943,113 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: Colors.light.textSecondary,
   },
-  entryGrid: {
+  serviceGrid: {
     gap: Spacing.sm,
+    marginBottom: Spacing.md,
   },
-  choiceCard: {
+  serviceGridWide: {
+    flexDirection: 'row',
+  },
+  serviceChoice: {
+    minHeight: 128,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
     padding: Spacing.lg,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.light.border,
-    backgroundColor: Colors.light.background,
-    gap: 6,
+    backgroundColor: Colors.light.surface,
   },
-  choiceCardPressed: {
-    opacity: 0.92,
+  serviceChoiceSelected: {
+    borderColor: Colors.light.gold,
   },
-  choiceEyebrow: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    color: Colors.light.textSecondary,
+  serviceChoicePressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.99 }],
   },
-  choiceTitle: {
-    fontSize: 18,
-    lineHeight: 24,
-    fontWeight: '600',
+  serviceChoiceText: {
+    flex: 1,
+    gap: Spacing.xs,
+  },
+  serviceChoiceTitle: {
+    ...Typography.title,
+    fontFamily: Fonts.bold,
     color: Colors.light.text,
   },
-  choiceBody: {
-    fontSize: 14,
-    lineHeight: 20,
+  serviceChoiceDescription: {
+    ...Typography.body,
+    fontFamily: Fonts.regular,
+    color: Colors.light.textSecondary,
+  },
+  serviceChoiceArrow: {
+    flexShrink: 0,
+    fontSize: 30,
+    lineHeight: 34,
     color: Colors.light.textSecondary,
   },
   flowStack: {
-    gap: Spacing.md,
+    gap: Spacing.lg,
+  },
+  progressBlock: {
+    gap: Spacing.sm,
+  },
+  progressTextRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: Spacing.xs,
+  },
+  progressCount: {
+    ...Typography.label,
+    fontFamily: Fonts.semiBold,
+    color: Colors.light.textSecondary,
+  },
+  progressCurrent: {
+    ...Typography.label,
+    fontFamily: Fonts.semiBold,
+    color: Colors.light.text,
   },
   progressTrack: {
-    height: 3,
-    borderRadius: 2,
+    height: 4,
+    borderRadius: Radius.round,
     backgroundColor: Colors.light.border,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    borderRadius: 2,
+    borderRadius: Radius.round,
     backgroundColor: Colors.light.gold,
+  },
+  progressDots: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+  },
+  progressDotItem: {
+    flex: 1,
+    minWidth: 0,
+    gap: Spacing.xxs,
+  },
+  progressDot: {
+    width: 8,
+    height: 8,
+    borderRadius: Radius.round,
+    backgroundColor: Colors.light.border,
+  },
+  progressDotActive: {
+    backgroundColor: Colors.light.gold,
+  },
+  progressDotLabel: {
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.light.textSecondary,
+  },
+  progressDotLabelActive: {
+    fontFamily: Fonts.semiBold,
+    color: Colors.light.text,
   },
   flowHeader: {
     flexDirection: 'row',
