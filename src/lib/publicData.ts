@@ -1,5 +1,5 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { historyResults, topUpProducts } from '@/lib/mockData';
+import { topUpProducts } from '@/lib/mockData';
 import type {
   LotteryDraw,
   LotteryGame,
@@ -17,6 +17,24 @@ export type LotteryResultsFilters = {
   draw?: LotteryDraw | 'All';
   date?: LotteryResultsDateFilter;
 };
+
+export type LotteryResultTrustStatus = 'sample' | 'stale' | 'verified';
+
+export type PublicLotteryResult = LotteryResult & {
+  source: string;
+  publishedAt: string | null;
+  trustStatus: LotteryResultTrustStatus;
+};
+
+export type LotteryResultsFeed = {
+  results: PublicLotteryResult[];
+  status: LotteryResultTrustStatus | 'unavailable';
+  source: string | null;
+  updatedAt: string | null;
+};
+
+export const LOTTERY_DRAW_TIME_ZONE = 'America/New_York';
+export const SUPPORTED_LOTTERY_DRAWS: LotteryDraw[] = ['Midday', 'Evening'];
 
 type LotteryResultRow = {
   id: string;
@@ -44,11 +62,6 @@ type TopUpProductRow = {
   external_product_metadata?: Record<string, unknown> | null;
 };
 
-const mockDateBuckets = {
-  today: '2026-07-03',
-  yesterday: '2026-07-02',
-} as const;
-
 export async function fetchLatestLotteryResults(): Promise<LotteryResult[]> {
   const results = await loadLotteryResults();
   return results;
@@ -57,6 +70,27 @@ export async function fetchLatestLotteryResults(): Promise<LotteryResult[]> {
 export async function fetchLotteryResults(filters: LotteryResultsFilters = {}): Promise<LotteryResult[]> {
   const results = await loadLotteryResults();
   return applyLotteryFilters(results, filters);
+}
+
+export async function fetchLotteryResultsFeed(
+  filters: LotteryResultsFilters = {}
+): Promise<LotteryResultsFeed> {
+  const results = applyLotteryFilters(await loadLotteryResults(), filters) as PublicLotteryResult[];
+  const statuses = new Set(results.map((result) => result.trustStatus));
+  const status: LotteryResultsFeed['status'] = !results.length
+    ? 'unavailable'
+    : statuses.has('sample')
+      ? 'sample'
+      : statuses.has('stale')
+        ? 'stale'
+        : 'verified';
+
+  return {
+    results,
+    status,
+    source: getSharedValue(results.map((result) => result.source)),
+    updatedAt: getLatestTimestamp(results.map((result) => result.publishedAt)),
+  };
 }
 
 export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {
@@ -82,7 +116,7 @@ export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {
     const rows = (data ?? []) as TopUpProductRow[];
     return rows.map(mapTopUpProductRow);
   } catch (error) {
-    reportFallback('top-up products', error);
+    reportLoadFailure('top-up products; using development samples', error);
     return __DEV__ ? topUpProducts : [];
   }
 }
@@ -91,6 +125,9 @@ export function applyLotteryFilters(
   results: LotteryResult[],
   filters: LotteryResultsFilters
 ): LotteryResult[] {
+  const today = getDrawDate();
+  const yesterday = shiftIsoDate(today, -1);
+
   return results.filter((result) => {
     const matchesState = !filters.state || filters.state === 'All' || result.state === filters.state;
     const matchesGame = !filters.game || filters.game === 'All' || result.game === filters.game;
@@ -98,17 +135,35 @@ export function applyLotteryFilters(
     const matchesDate =
       !filters.date ||
       filters.date === 'Any' ||
-      (filters.date === 'Today' && result.date === mockDateBuckets.today) ||
-      (filters.date === 'Yesterday' && result.date === mockDateBuckets.yesterday) ||
-      (filters.date === 'Older' && result.date < mockDateBuckets.yesterday);
+      (filters.date === 'Today' && result.date === today) ||
+      (filters.date === 'Yesterday' && result.date === yesterday) ||
+      (filters.date === 'Older' && result.date < yesterday);
 
-    return matchesState && matchesGame && matchesDraw && matchesDate;
+    return (
+      matchesState &&
+      matchesGame &&
+      matchesDraw &&
+      matchesDate &&
+      SUPPORTED_LOTTERY_DRAWS.includes(result.draw)
+    );
   });
 }
 
-async function loadLotteryResults(): Promise<LotteryResult[]> {
+export function getDrawDate(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: LOTTERY_DRAW_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const value = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? '';
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+async function loadLotteryResults(): Promise<PublicLotteryResult[]> {
   if (!isSupabaseConfigured || !supabase) {
-    return sortLotteryResults([...historyResults]);
+    return [];
   }
 
   try {
@@ -123,14 +178,19 @@ async function loadLotteryResults(): Promise<LotteryResult[]> {
     }
 
     const rows = (data ?? []) as LotteryResultRow[];
-    return sortLotteryResults(rows.map(mapLotteryResultRow));
+    return sortLotteryResults(
+      rows
+        .map(mapLotteryResultRow)
+        .filter((result) => result.source && result.winningNumbers.length > 0)
+    );
   } catch (error) {
-    reportFallback('lottery results', error);
-    return sortLotteryResults([...historyResults]);
+    reportLoadFailure('lottery results; results unavailable', error);
+    return [];
   }
 }
 
-function mapLotteryResultRow(row: LotteryResultRow): LotteryResult {
+function mapLotteryResultRow(row: LotteryResultRow): PublicLotteryResult {
+  const source = row.source.trim();
   return {
     id: row.id,
     state: row.state,
@@ -138,6 +198,9 @@ function mapLotteryResultRow(row: LotteryResultRow): LotteryResult {
     draw: row.draw,
     date: row.result_date,
     winningNumbers: row.numbers.map(String),
+    source,
+    publishedAt: row.created_at ?? null,
+    trustStatus: getTrustStatus(source, row.result_date, row.created_at),
   };
 }
 
@@ -164,7 +227,7 @@ function mapTopUpProductRow(row: TopUpProductRow): TopUpProduct {
   };
 }
 
-function sortLotteryResults(results: LotteryResult[]) {
+function sortLotteryResults<Result extends LotteryResult>(results: Result[]): Result[] {
   return results.sort((left, right) => {
     if (left.date === right.date) {
       return left.id.localeCompare(right.id);
@@ -174,11 +237,47 @@ function sortLotteryResults(results: LotteryResult[]) {
   });
 }
 
+function getTrustStatus(
+  source: string,
+  resultDate: string,
+  publishedAt?: string
+): LotteryResultTrustStatus {
+  if (/\b(mock|sample|demo|fixture|test)\b/i.test(source)) {
+    return 'sample';
+  }
+
+  if (publishedAt && resultDate === getDrawDate()) {
+    const age = Date.now() - Date.parse(publishedAt);
+    if (Number.isFinite(age) && age > 48 * 60 * 60 * 1000) {
+      return 'stale';
+    }
+  }
+
+  return 'verified';
+}
+
+function getSharedValue(values: string[]) {
+  const unique = [...new Set(values.filter(Boolean))];
+  return unique.length === 1 ? unique[0] : null;
+}
+
+function getLatestTimestamp(values: (string | null)[]) {
+  return values
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null;
+}
+
+function shiftIsoDate(date: string, amount: number) {
+  const [year, month, day] = date.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + amount));
+  return shifted.toISOString().slice(0, 10);
+}
+
 function formatCurrency(value: number) {
   return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
 }
 
-function reportFallback(sourceName: string, error: unknown) {
+function reportLoadFailure(sourceName: string, error: unknown) {
   const message = error instanceof Error ? error.message : 'Unknown error';
-  console.warn(`[boulio] Falling back to mock ${sourceName}. ${message}`);
+  console.warn(`[boulio] Could not load ${sourceName}. ${message}`);
 }
