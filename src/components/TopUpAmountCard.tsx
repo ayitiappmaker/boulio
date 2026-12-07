@@ -7,12 +7,32 @@ import type { TopUpProduct } from '@/lib/types';
 type TopUpAmountCardProps = {
   product: TopUpProduct;
   selected?: boolean;
+  fullWidth?: boolean;
+  labels?: {
+    recipientReceives: string;
+    price: string;
+    airtime: string;
+    data: string;
+    selected: string;
+    youPay: string;
+    fee: string;
+  };
   onPress: () => void;
 };
 
 export function TopUpAmountCard({
   product,
   selected,
+  fullWidth,
+  labels = {
+    recipientReceives: 'Recipient receives',
+    price: 'Price',
+    airtime: 'Mobile credit',
+    data: 'Data bundle',
+    selected: 'Selected',
+    youPay: 'You pay',
+    fee: 'fee',
+  },
   onPress,
 }: TopUpAmountCardProps) {
   const isAirtime = product.productType === 'airtime';
@@ -24,11 +44,14 @@ export function TopUpAmountCard({
 
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole="radio"
+      accessibilityLabel={`${product.carrier}. ${recipientBenefit}. ${labels.price}: ${formatCurrency(total)}`}
+      accessibilityState={{ checked: Boolean(selected) }}
+      aria-checked={Boolean(selected)}
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
-        !isAirtime && styles.bundleCard,
+        (!isAirtime || fullWidth) && styles.bundleCard,
         selected && styles.selectedCard,
         pressed && styles.pressedCard,
       ]}>
@@ -48,31 +71,32 @@ export function TopUpAmountCard({
 
       <View style={styles.copyBlock}>
         {!isAirtime ? <Text style={[styles.detail, selected && styles.selectedText]}>{product.carrier}</Text> : null}
-        <Text style={[styles.productName, selected && styles.selectedText]} numberOfLines={2}>
+        <Text style={[styles.detail, selected && styles.selectedText]}>{labels.recipientReceives}</Text>
+        <Text style={[styles.productName, selected && styles.selectedText]}>
           {recipientBenefit}
         </Text>
-        <Text style={[styles.detail, selected && styles.selectedText]}>Recipient receives</Text>
 
         <View style={styles.metaRow}>
           <View>
             <Text style={[styles.total, selected && styles.selectedText]}>{formatCurrency(total)}</Text>
-            <Text style={[styles.detail, selected && styles.selectedText]}>Price</Text>
+            <Text style={[styles.detail, selected && styles.selectedText]}>{labels.price}</Text>
           </View>
 
           <Text style={[styles.tag, selected && styles.selectedTag]}>
-            {isAirtime ? 'Mobile credit' : 'Data bundle'}
+            {isAirtime ? labels.airtime : labels.data}
           </Text>
         </View>
         <Text style={[styles.detail, selected && styles.selectedText]}>
-          {`You pay: ${formatCurrency(product.price)} + ${formatCurrency(product.serviceFee)} fee`}
+          {`${labels.youPay}: ${formatCurrency(product.price)} + ${formatCurrency(product.serviceFee)} ${labels.fee}`}
         </Text>
       </View>
 
-      {selected ? (
-        <View style={styles.selectedBadge}>
-          <Text style={styles.selectedBadgeText}>Selected</Text>
-        </View>
-      ) : null}
+      <View
+        accessibilityElementsHidden={!selected}
+        importantForAccessibility={selected ? 'auto' : 'no-hide-descendants'}
+        style={[styles.selectedBadge, !selected && styles.selectedBadgePlaceholder]}>
+        <Text style={styles.selectedBadgeText}>{labels.selected}</Text>
+      </View>
     </Pressable>
   );
 }
@@ -201,6 +225,9 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: Radius.sm,
     backgroundColor: Colors.light.gold,
+  },
+  selectedBadgePlaceholder: {
+    opacity: 0,
   },
   selectedBadgeText: {
     color: Colors.light.primary,
