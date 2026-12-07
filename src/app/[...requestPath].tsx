@@ -5,7 +5,11 @@ import { usePathname } from 'expo-router';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
 import { Colors, Radius, Spacing } from '@/constants/theme';
-import { fetchPublicDataRequestByCode, type DataRequestRecord, type PublicDataRequestLookup } from '@/lib/dataRequests';
+import {
+  fetchPublicDataRequestByCode,
+  type PublicDataRequestLookup,
+  type PublicDataRequestRecord,
+} from '@/lib/dataRequests';
 import { formatServiceTotal } from '@/lib/paymentFlow';
 import { createPaymentForDataRequest, openCheckoutUrl } from '@/lib/payments';
 import { t, useLanguage } from '@/lib/i18n';
@@ -14,7 +18,7 @@ import { analyticsCarrier, trackAnalyticsEvent } from '@/lib/analytics';
 type RequestPageState = {
   loading: boolean;
   lookup: PublicDataRequestLookup | null;
-  request: DataRequestRecord | null;
+  request: PublicDataRequestRecord | null;
 };
 
 export default function PublicRequestReviewScreen() {
@@ -33,17 +37,22 @@ export default function PublicRequestReviewScreen() {
     let active = true;
 
     if (!requestCode) {
-      setState({
-        loading: false,
-        lookup: { status: 'not_found', message: t('requestLinkNotFound'), request: null },
-        request: null,
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setState({
+          loading: false,
+          lookup: { status: 'not_found', message: t('requestLinkNotFound'), request: null },
+          request: null,
+        });
       });
-      return undefined;
+      return () => { active = false; };
     }
 
-    setState((current) => ({ ...current, loading: true }));
-
-    void fetchPublicDataRequestByCode(requestCode)
+    void Promise.resolve()
+      .then(() => {
+        if (active) setState((current) => ({ ...current, loading: true }));
+        return fetchPublicDataRequestByCode(requestCode);
+      })
       .then((lookup) => {
         if (active) {
           setState({
@@ -103,11 +112,15 @@ export default function PublicRequestReviewScreen() {
   const lookup = state.lookup;
 
   useEffect(() => {
-    if (lookup?.status !== 'found' || !request || trackedViewedRequestId.current === request.id) {
+    if (
+      lookup?.status !== 'found' ||
+      !request ||
+      trackedViewedRequestId.current === request.requestCode
+    ) {
       return;
     }
 
-    trackedViewedRequestId.current = request.id;
+    trackedViewedRequestId.current = request.requestCode;
     trackAnalyticsEvent('request_payment_viewed', {
       carrier: analyticsCarrier(request.carrier),
       price_usd: request.totalUsd,
@@ -130,7 +143,7 @@ export default function PublicRequestReviewScreen() {
         <>
         <SectionCard title="Request details" subtitle="No sign-in or app install required.">
             <View style={styles.summaryCard}>
-              <SummaryRow label="Recipient" value={formatHaitiPhone(request.recipientPhone)} />
+              <SummaryRow label="Recipient" value={request.recipientPhoneMasked} />
               <SummaryRow label="Carrier" value={formatCarrier(request.carrier)} />
               <SummaryRow label="Bundle" value={request.bundleLabel ?? request.productName} />
               <SummaryRow label="Recipient receives" value={request.bundleLabel ?? request.productName} />
@@ -174,12 +187,6 @@ function SummaryRow({ label, value, strong }: { label: string; value: string; st
 
 function formatCarrier(carrier: string) {
   return carrier.toLowerCase() === 'digicel' ? 'Digicel' : 'Natcom';
-}
-
-function formatHaitiPhone(phone: string) {
-  const digits = phone.replace(/\D/g, '').replace(/^509/, '');
-  if (digits.length !== 8) return phone;
-  return `+509 ${digits.slice(0, 2)} ${digits.slice(2, 4)} ${digits.slice(4, 6)} ${digits.slice(6)}`;
 }
 
 const styles = StyleSheet.create({

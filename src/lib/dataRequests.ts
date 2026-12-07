@@ -53,10 +53,19 @@ export type PublicDataRequestStatus =
   | 'completed'
   | 'unavailable';
 
+export type PublicDataRequestRecord = {
+  requestCode: string;
+  recipientPhoneMasked: string;
+  carrier: TopUpCarrier;
+  productName: string;
+  bundleLabel: string | null;
+  totalUsd: number;
+};
+
 export type PublicDataRequestLookup = {
   status: PublicDataRequestStatus;
   message: string;
-  request: DataRequestRecord | null;
+  request: PublicDataRequestRecord | null;
 };
 
 export type CreateDataRequestInput = {
@@ -87,6 +96,14 @@ type DataRequestRow = {
   expires_at: string | null;
   created_at: string;
   updated_at: string | null;
+};
+
+type PublicDataRequestRow = {
+  recipient_phone_masked: string;
+  carrier: TopUpCarrier;
+  product_name: string;
+  bundle_label: string | null;
+  total_usd: number | string;
 };
 
 export async function createDataRequest(input: CreateDataRequestInput): Promise<DataRequestRecord> {
@@ -141,8 +158,8 @@ export async function fetchMyDataRequests(): Promise<DataRequestRecord[]> {
 export async function fetchPublicDataRequestByCode(
   requestCode: string
 ): Promise<PublicDataRequestLookup> {
-  const normalizedCode = requestCode.trim();
-  if (!normalizedCode) {
+  const normalizedCode = requestCode.trim().toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(normalizedCode)) {
     return {
       status: 'not_found',
       message: 'Request link not found.',
@@ -158,39 +175,8 @@ export async function fetchPublicDataRequestByCode(
     };
   }
 
-  const openRow = await fetchOpenDataRequestByCode(normalizedCode);
-  if (openRow) {
-    if (isExpired(openRow)) {
-      return {
-        status: 'expired',
-        message: 'This request has expired.',
-        request: openRow,
-      };
-    }
-
-    return {
-      status: 'found',
-      message: 'Request loaded successfully.',
-      request: openRow,
-    };
-  }
-
-  const session = await getCurrentSession();
-  if (!session?.user?.id) {
-    return {
-      status: 'unavailable',
-      message: 'This request is not available or has already been completed.',
-      request: null,
-    };
-  }
-
   const { data, error } = await supabase
-    .from('data_requests')
-    .select(
-      'id, requester_user_id, requester_mode, recipient_phone, carrier, product_type, product_name, bundle_label, amount_usd, service_fee_usd, total_usd, request_code, public_status, internal_status, payment_status, fulfillment_status, supporter_user_id, supporter_email, completed_order_id, expires_at, created_at, updated_at'
-    )
-    .eq('request_code', normalizedCode)
-    .eq('requester_user_id', session.user.id)
+    .rpc('get_public_data_request', { p_request_code: normalizedCode })
     .maybeSingle();
 
   if (error) {
@@ -200,40 +186,15 @@ export async function fetchPublicDataRequestByCode(
   if (!data) {
     return {
       status: 'not_found',
-      message: 'Request link not found.',
+      message: 'This request is not available or has already been completed.',
       request: null,
     };
   }
 
-  const row = mapDataRequestRow(data as DataRequestRow);
-  if (row.publicStatus === 'expired' || isExpired(row)) {
-    return {
-      status: 'expired',
-      message: 'This request has expired.',
-      request: row,
-    };
-  }
-
-  if (row.publicStatus === 'cancelled' || row.internalStatus === 'cancelled') {
-    return {
-      status: 'cancelled',
-      message: 'This request has been cancelled.',
-      request: row,
-    };
-  }
-
-  if (row.publicStatus === 'completed' || row.internalStatus === 'completed') {
-    return {
-      status: 'completed',
-      message: 'This request has already been completed.',
-      request: row,
-    };
-  }
-
   return {
-    status: 'unavailable',
-    message: 'This request is not available right now.',
-    request: row,
+    status: 'found',
+    message: 'Request loaded successfully.',
+    request: mapPublicDataRequestRow(normalizedCode, data as PublicDataRequestRow),
   };
 }
 
@@ -264,41 +225,16 @@ function mapDataRequestRow(row: DataRequestRow): DataRequestRecord {
   };
 }
 
-async function fetchOpenDataRequestByCode(requestCode: string) {
-  const client = supabase;
-  if (!client) {
-    return null;
-  }
-
-  const { data, error } = await client
-    .from('data_requests')
-    .select(
-      'id, requester_user_id, requester_mode, recipient_phone, carrier, product_type, product_name, bundle_label, amount_usd, service_fee_usd, total_usd, request_code, public_status, internal_status, payment_status, fulfillment_status, supporter_user_id, supporter_email, completed_order_id, expires_at, created_at, updated_at'
-    )
-    .eq('request_code', requestCode)
-    .eq('public_status', 'open')
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  if (!data) {
-    return null;
-  }
-
-  return mapDataRequestRow(data as DataRequestRow);
-}
-
-function isExpired(row: DataRequestRecord) {
-  if (!row.expiresAt) {
-    return false;
-  }
-
-  const expiresAt = new Date(row.expiresAt);
-  if (Number.isNaN(expiresAt.getTime())) {
-    return false;
-  }
-
-  return expiresAt.getTime() <= Date.now();
+function mapPublicDataRequestRow(
+  requestCode: string,
+  row: PublicDataRequestRow
+): PublicDataRequestRecord {
+  return {
+    requestCode,
+    recipientPhoneMasked: row.recipient_phone_masked,
+    carrier: row.carrier,
+    productName: row.product_name,
+    bundleLabel: row.bundle_label,
+    totalUsd: Number(row.total_usd),
+  };
 }
