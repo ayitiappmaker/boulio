@@ -6,6 +6,7 @@ import { PrimaryButton } from '@/components/PrimaryButton';
 import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
 import { sendPasswordResetEmail, signInWithEmailPassword, signUpWithEmailPassword } from '@/lib/auth';
 import { t, useLanguage } from '@/lib/i18n';
+import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 
 type AuthMode = 'signIn' | 'signUp' | 'resetPassword';
 
@@ -27,6 +28,11 @@ export default function LoginScreen() {
 
     try {
       if (mode === 'signUp') {
+        if (!isPasswordLongEnough(password)) {
+          setError(t('passwordTooShort'));
+          return;
+        }
+
         const session = await signUpWithEmailPassword(email.trim(), password);
         if (session) {
           router.replace('/account');
@@ -48,7 +54,13 @@ export default function LoginScreen() {
         router.replace('/account');
       }
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : t('useSupabaseEmailAndPassword'));
+      if (nextError instanceof Error && nextError.message === 'EMAIL_NOT_CONFIRMED') {
+        setError(t('emailNotConfirmed'));
+      } else if (nextError instanceof Error && nextError.message === 'PASSWORD_TOO_SHORT') {
+        setError(t('passwordTooShort'));
+      } else {
+        setError(nextError instanceof Error ? nextError.message : t('useSupabaseEmailAndPassword'));
+      }
     } finally {
       setLoading(false);
     }
@@ -105,9 +117,13 @@ export default function LoginScreen() {
                 onChangeText={setPassword}
                 placeholder={t('password')}
                 placeholderTextColor={Colors.light.textTertiary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
                 autoComplete={mode === 'signUp' ? 'new-password' : 'current-password'}
                 secureTextEntry
                 textContentType={mode === 'signUp' ? 'newPassword' : 'password'}
+                passwordRules={mode === 'signUp' ? 'minlength: 12;' : undefined}
                 style={styles.input}
               />
             </View>

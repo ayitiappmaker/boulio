@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="Cache-Control" content="no-store" />
+    <title>Boulio</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: sans-serif;
+        background: #f7f8fa;
+        color: #121417;
+      }
+      main {
+        width: min(28rem, calc(100% - 2rem));
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>Ouvri lyen sa a nan aplikasyon Boulio a. Si aplikasyon an pa louvri, enstale dènye vèsyon an epi eseye lyen imèl la ankò.</p>
+      <p>Open this link in the Boulio app. If the app did not open, install the latest version and try the email link again.</p>
+    </main>
+    <script>
+      (function () {
+        var hash = window.location.hash;
+        if (hash.indexOf('access_token=') !== -1 || hash.indexOf('refresh_token=') !== -1) {
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+      })();
+    </script>
+  </body>
+</html>

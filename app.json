@@ -17,7 +17,21 @@
         "monochromeImage": "./assets/images/branding/boulio-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.luvme03.boulio"
+      "package": "com.luvme03.boulio",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "boulio.app",
+              "pathPrefix": "/auth/callback"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
     "web": {
       "output": "static",
