@@ -198,6 +198,51 @@ chmod 0600 .env
 Do not use this environment or the localhost exception for production.
 Production validation rejects a loopback `SMTP_HOST`.
 
+## MacBook web preview
+
+The Contabo gateway listens only on the server loopback. Preview the app
+through SSH port forwarding. Do not open port 8000 in the firewall and do not
+change the gateway publish address.
+
+On the Mac, keep this session open:
+
+```sh
+ssh -N -L 8000:127.0.0.1:8000 boulioadmin@<contabo-host>
+```
+
+The forward target is `127.0.0.1` on the server, not the server's public
+address. In a second terminal, from the app checkout:
+
+```sh
+umask 077
+cat > .env <<'EOF'
+EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:8000
+EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key>
+EOF
+npm install
+npx expo start --web
+```
+
+Copy `<anon key>` from `ANON_KEY` in the server's `deploy/self-hosted/.env`
+(`./scripts/read-env.py ANON_KEY` on the server). The app reads only
+`EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. Do not put
+`SERVICE_ROLE_KEY`, `POSTGRES_PASSWORD`, `JWT_SECRET`, Stripe, DT One, or the
+fulfillment admin secret in the app `.env`, an EAS environment, or a client
+build. The app `.env` is gitignored.
+
+If port 8000 is already in use on the Mac, forward another local port:
+
+```sh
+ssh -N -L 18000:127.0.0.1:8000 boulioadmin@<contabo-host>
+```
+
+Set `EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:18000` to match. Expo prints the
+web preview address, normally `http://localhost:8081`.
+
+The seeded lottery rows are dated July 2026 and come from a mock feed. The
+results screen shows `Rezilta poko disponib.` for a date that has no
+trustworthy row. Payment stays disabled while Stripe credentials are empty.
+
 ## Database initialization and migrations
 
 The official PostgreSQL image creates the Supabase roles and extensions. The

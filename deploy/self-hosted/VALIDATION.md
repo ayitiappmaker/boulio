@@ -152,3 +152,48 @@ loopback stack:
 - Edge Runtime logs include `main function started` and do not contain configured secrets
 
 The probe user, probe order, and temporary product mapping were removed. Auth users, orders, and mapped products were all zero before the stack and volumes were deleted. No Stripe or DT One request was sent. The completed port, persistence, and external IPv4 checks were not repeated. This worker again needed its temporary bridge-forwarding exception before GoTrue could reach PostgreSQL; that exception is not part of the repository or the Contabo commands.
+
+## Phase 02E.1 application integration
+
+The application client already reads only `EXPO_PUBLIC_SUPABASE_URL` and
+`EXPO_PUBLIC_SUPABASE_ANON_KEY`. No application source change was required.
+The MacBook SSH tunnel and those two variables are documented in `README.md`.
+
+This worker could not open an SSH session to Contabo. The same pinned
+self-hosted images were started on loopback with the documented localhost
+contract, which is the URL the Mac tunnel presents as
+`http://127.0.0.1:8000`. Email autoconfirm was enabled and SMTP pointed at an
+unused loopback port. Stripe and DT One values stayed empty. No public DNS,
+HTTPS, firewall, or Contabo change was made.
+
+The checks used `@supabase/supabase-js` with the application's session options:
+persisted storage, automatic refresh, and no session detection in the URL.
+
+| Check | Result |
+| --- | --- |
+| Account registration | Pass |
+| Login | Pass |
+| Session persistence across a second client with the same storage | Pass |
+| Active product catalog | Pass, 16 products |
+| Profile write | Pass |
+| Saved recipient insert and read | Pass |
+| `create_topup_order` transaction history | Pass, `pending_payment` / `unpaid`, catalog price |
+| `POST /functions/v1/create-payment` | Pass, HTTP 200 `PAYMENT_NOT_ENABLED`, no checkout URL |
+| Lottery rows for 2026-12-07 | Pass, none; the four seeded rows are July 2026 mock-feed samples |
+| Rendered `/results` for 7 desanm 2026, America/New_York | Pass, `Rezilta poko disponib.` and `Pa gen rezilta fyab pou dat sa a.`; the mock feed was not shown |
+| Logout | Pass, session removed and orders no longer readable |
+| Synthetic cleanup | Pass, zero auth users, profiles, saved recipients, and orders |
+| Production web export | Pass, inlines the loopback URL and the anonymous key only |
+
+The web export does not contain `SERVICE_ROLE_KEY`, `POSTGRES_PASSWORD`,
+`JWT_SECRET`, Stripe secrets, DT One credentials, or the fulfillment admin
+secret. The anonymous JWT role is `anon`. The string `*.supabase.co` appears
+once inside the Supabase client library's default host list. It is not a
+configured project URL, and the exported client calls `http://127.0.0.1:8000`.
+
+The temporary app `.env`, server `.env`, synthetic rows, stack, and volumes
+were removed after the checks. `start.sh` also ran the existing five-service
+route check while booting; that check passed and was not treated as a new
+infrastructure investigation. The worker again needed its temporary
+bridge-forwarding exception before GoTrue could reach PostgreSQL. Do not apply
+that exception on Contabo.
