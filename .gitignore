@@ -25,6 +25,8 @@ expo-env.d.ts
 npm-debug.*
 yarn-debug.*
 yarn-error.*
+__pycache__/
+*.py[cod]
 
 # macOS
 .DS_Store
@@ -32,6 +34,8 @@ yarn-error.*
 
 # local env files
 .env
+.env.*
+!.env.example
 .env.local
 
 # typescript

@@ -1,0 +1,116 @@
+# Phase 02B.3 validation report
+
+Validation date: 2026-12-07 CST
+
+## Executed in the isolated build worker
+
+The worker used Ubuntu 24.04 amd64, Docker 29.1.3, and Docker Compose 2.40.3.
+This validates the Compose model and runtime behavior, but it does not replace
+the required verification on the target Contabo versions (Docker 29.10.1 and
+Docker Compose 5.8.1).
+
+| Check | Result |
+| --- | --- |
+| `docker compose --env-file .env config --quiet` | Pass |
+| Five pinned image pulls by immutable digest | Pass |
+| Exact service set (`db`, `auth`, `rest`, `functions`, `gateway`) | Pass |
+| PostgreSQL and GoTrue clean initialization | Pass |
+| Every repository migration in filename order | Pass |
+| Merged `20261207_000012` privacy migration required and applied | Pass |
+| Idempotent migration replay with SHA-256 drift detection | Pass |
+| All five container health checks | Pass |
+| GoTrue signup, user lookup, session refresh, and signout | Pass |
+| PostgREST RPC through `/rest/v1` | Pass |
+| All four Edge Functions boot and fail closed without integration credentials | Pass |
+| Anonymous invalid request-code lookup returns no rows | Pass |
+| Public request-code limit returns HTTP 429 after 30 requests/minute | Pass |
+| Gateway health and Supabase-compatible route checks | Pass |
+| PostgreSQL marker survives a container restart | Pass |
+| Gateway host binding is exactly `127.0.0.1:8000` | Pass |
+| Gateway probe through the worker's non-loopback IPv4 address | Blocked as required |
+| No host port published by PostgreSQL, GoTrue, PostgREST, or Edge Runtime | Pass |
+| Container log rotation present in rendered Compose | Pass |
+| `shellcheck` for deployment shell scripts | Pass |
+| Python bytecode compilation for environment scripts | Pass |
+| `git diff --check` | Pass |
+
+The isolated smoke-test snapshot, while routes were being exercised, was:
+
+| Service | CPU | Memory |
+| --- | ---: | ---: |
+| PostgreSQL | 0.03% | 69.99 MiB |
+| GoTrue | 0.00% | 9.88 MiB |
+| PostgREST | 0.06% | 27.74 MiB |
+| Envoy | 0.16% | 76.26 MiB |
+| Edge Runtime | 2.03% | 161.6 MiB |
+| Total | | approximately 346 MiB |
+
+After the final healthy steady state, the same stack measured:
+
+| Service | CPU | Memory |
+| --- | ---: | ---: |
+| PostgreSQL | 2.40% | 89.02 MiB |
+| GoTrue | 0.00% | 8.84 MiB |
+| PostgREST | 0.63% | 21.69 MiB |
+| Envoy | 0.20% | 15.89 MiB |
+| Edge Runtime | 0.06% | 41.46 MiB |
+| Total | | approximately 177 MiB |
+
+Docker-reported disk for that isolated stack was 3.239 GB of images, 44.33 MB of named volumes, and 118.8 KB of container writable layers. Image sizes were PostgreSQL 1.69 GB, Edge Runtime 1.14 GB, Envoy 283 MB, GoTrue 97.3 MB, and PostgREST 28 MB.
+
+These are smoke-test measurements, not capacity guarantees. The configured
+limits total approximately 5.75 GiB and leave host headroom on the 8 GiB VPS.
+
+The Edge Function probes made no Stripe or DT One transaction:
+
+- `create-payment` returned `PAYMENT_NOT_ENABLED`;
+- `stripe-webhook` returned `WEBHOOK_NOT_CONFIGURED`;
+- `fulfill-topup` rejected a missing authorization header;
+- `admin-fulfillment-action` rejected missing administrator authorization.
+
+## Worker-only networking condition
+
+The build worker had conflicting nftables and legacy iptables forwarding rules
+after Docker was installed inside the already-running cloud VM. Container
+bridge traffic initially timed out. Temporary worker-only forwarding rules were
+added to complete runtime validation. They are not part of this repository.
+Do not apply them on Contabo, and do not change the Contabo firewall from this
+configuration. Revalidate bridge connectivity there with its normal
+Docker-managed rules.
+
+The target host must be tested with its normal Docker-managed bridge rules.
+Do not solve a target networking failure by publishing internal service ports.
+
+## Static configuration findings
+
+- Every image is pinned by both version tag and registry digest.
+- Only Envoy has a `ports` entry, and its host IP is literal `127.0.0.1`.
+- The PostgREST admin listener and Envoy admin listener use container loopback.
+- PostgreSQL data and its generated encryption configuration use named volumes.
+- The database password is not present in command arguments.
+- `.env.example` contains names and safe non-secret settings only.
+- Generated `.env` uses mode 0600 and is ignored by Git.
+- Deployment scripts read selected `.env` values as data and never evaluate it
+  as shell code.
+- The migration runner refuses to run without the merged privacy migration.
+- Each migration and its SHA-256 ledger entry commit in one transaction.
+- PostgreSQL data/config volume names can be switched to clean restore volumes
+  without deleting or mutating the failed volumes.
+- The Edge Runtime router limits each function to its named environment values.
+- No service mounts `/var/run/docker.sock`.
+
+## Not executed here
+
+These remain target-deployment acceptance checks:
+
+- Docker 29.10.1 and Docker Compose 5.8.1 execution on Contabo;
+- external IPv4 and IPv6 probes from a second machine;
+- production SMTP delivery and password-recovery email;
+- host reverse proxy, TLS, HSTS, DNS, and per-client rate limits;
+- encrypted off-host backup and full clean restore drill;
+- hosted Supabase roles/schema/data migration;
+- sustained load, swap, disk-growth, restart, RPO, and RTO measurements;
+- live Stripe or DT One calls, which are explicitly outside this phase.
+
+No Contabo deployment, production migration, DNS change, or public traffic was
+performed.

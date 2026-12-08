@@ -1,0 +1,236 @@
+name: boulio-supabase
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks:
+    - backend
+  logging: *default-logging
+
+services:
+  db:
+    <<: *service-defaults
+    image: supabase/postgres:17.6.1.136@sha256:f371b5f3f2ac0a05703f33d6e6134515fb2498cab708fb948a0aeb7481467c00
+    container_name: boulio-supabase-db
+    shm_size: 256mb
+    mem_limit: 2560m
+    mem_reservation: 1g
+    cpus: 1.50
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: ${POSTGRES_PORT:?Set POSTGRES_PORT}
+      POSTGRES_PORT: ${POSTGRES_PORT:?Set POSTGRES_PORT}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      JWT_EXP: ${JWT_EXPIRY:?Set JWT_EXPIRY}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - log_min_messages=warning
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-config:/etc/postgresql-custom
+      - ./postgres/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ./postgres/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1 -p \"$${POSTGRES_PORT}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  auth:
+    <<: *service-defaults
+    image: supabase/gotrue:v2.199.0@sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f
+    container_name: boulio-supabase-auth
+    init: true
+    mem_limit: 512m
+    cpus: 0.40
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: ${API_EXTERNAL_URL:?Set API_EXTERNAL_URL}
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/${POSTGRES_DB:?Set POSTGRES_DB}
+      GOTRUE_DB_MAX_POOL_SIZE: "10"
+      GOTRUE_DB_MAX_IDLE_POOL_SIZE: "10"
+      GOTRUE_SITE_URL: ${SITE_URL:?Set SITE_URL}
+      GOTRUE_URI_ALLOW_LIST: ${ADDITIONAL_REDIRECT_URLS:-}
+      GOTRUE_DISABLE_SIGNUP: ${DISABLE_SIGNUP:?Set DISABLE_SIGNUP}
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: ${JWT_EXPIRY:?Set JWT_EXPIRY}
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      GOTRUE_JWT_ISSUER: ${API_EXTERNAL_URL:?Set API_EXTERNAL_URL}
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: ${ENABLE_EMAIL_SIGNUP:?Set ENABLE_EMAIL_SIGNUP}
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_MAILER_AUTOCONFIRM: ${ENABLE_EMAIL_AUTOCONFIRM:?Set ENABLE_EMAIL_AUTOCONFIRM}
+      GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_ADMIN_EMAIL:?Set SMTP_ADMIN_EMAIL}
+      GOTRUE_SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+      GOTRUE_SMTP_PORT: ${SMTP_PORT:?Set SMTP_PORT}
+      GOTRUE_SMTP_USER: ${SMTP_USER:?Set SMTP_USER}
+      GOTRUE_SMTP_PASS: ${SMTP_PASS:?Set SMTP_PASS}
+      GOTRUE_SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:?Set SMTP_SENDER_NAME}
+      GOTRUE_MAILER_URLPATHS_INVITE: ${MAILER_URLPATHS_INVITE:?Set MAILER_URLPATHS_INVITE}
+      GOTRUE_MAILER_URLPATHS_CONFIRMATION: ${MAILER_URLPATHS_CONFIRMATION:?Set MAILER_URLPATHS_CONFIRMATION}
+      GOTRUE_MAILER_URLPATHS_RECOVERY: ${MAILER_URLPATHS_RECOVERY:?Set MAILER_URLPATHS_RECOVERY}
+      GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: ${MAILER_URLPATHS_EMAIL_CHANGE:?Set MAILER_URLPATHS_EMAIL_CHANGE}
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_SMS_AUTOCONFIRM: "false"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  rest:
+    <<: *service-defaults
+    image: postgrest/postgrest:v14.18@sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf
+    container_name: boulio-supabase-rest
+    init: true
+    mem_limit: 512m
+    cpus: 0.30
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/${POSTGRES_DB:?Set POSTGRES_DB}
+      PGRST_DB_SCHEMAS: ${PGRST_DB_SCHEMAS:?Set PGRST_DB_SCHEMAS}
+      PGRST_DB_MAX_ROWS: ${PGRST_DB_MAX_ROWS:?Set PGRST_DB_MAX_ROWS}
+      PGRST_DB_EXTRA_SEARCH_PATH: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_ADMIN_SERVER_PORT: "3001"
+      PGRST_ADMIN_SERVER_HOST: 127.0.0.1
+      PGRST_JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      PGRST_APP_SETTINGS_JWT_EXP: ${JWT_EXPIRY:?Set JWT_EXPIRY}
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  functions:
+    <<: *service-defaults
+    image: supabase/edge-runtime:v1.79.2@sha256:24e7dcf98a5da18ee8bbb2f7ed9de8852bdc482a276d07a4a28312fc12b91deb
+    container_name: boulio-supabase-functions
+    init: true
+    mem_limit: ${FUNCTIONS_MEMORY_LIMIT:-2g}
+    mem_reservation: 512m
+    cpus: 1.50
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      auth:
+        condition: service_healthy
+    volumes:
+      - ./functions:/home/deno/functions:ro
+      - ../../supabase/functions/create-payment:/home/deno/functions/create-payment:ro
+      - ../../supabase/functions/stripe-webhook:/home/deno/functions/stripe-webhook:ro
+      - ../../supabase/functions/fulfill-topup:/home/deno/functions/fulfill-topup:ro
+      - ../../supabase/functions/admin-fulfillment-action:/home/deno/functions/admin-fulfillment-action:ro
+      - deno-cache:/root/.cache/deno
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      SUPABASE_URL: http://gateway:8000
+      SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL:?Set SUPABASE_PUBLIC_URL}
+      SUPABASE_ANON_KEY: ${ANON_KEY:?Set ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?Set SERVICE_ROLE_KEY}
+      SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/${POSTGRES_DB:?Set POSTGRES_DB}
+      VERIFY_JWT: ${FUNCTIONS_VERIFY_JWT:-false}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_EXPECTED_LIVEMODE: ${STRIPE_EXPECTED_LIVEMODE:-false}
+      CHECKOUT_SUCCESS_URL: ${CHECKOUT_SUCCESS_URL:?Set CHECKOUT_SUCCESS_URL}
+      CHECKOUT_CANCEL_URL: ${CHECKOUT_CANCEL_URL:?Set CHECKOUT_CANCEL_URL}
+      FULFILLMENT_ADMIN_SECRET: ${FULFILLMENT_ADMIN_SECRET:?Set FULFILLMENT_ADMIN_SECRET}
+      FULFILLMENT_ADMIN_EMAILS: ${FULFILLMENT_ADMIN_EMAILS:-}
+      FULFILLMENT_ADMIN_USER_IDS: ${FULFILLMENT_ADMIN_USER_IDS:-}
+      DTONE_API_BASE_URL: ${DTONE_API_BASE_URL:-}
+      DTONE_API_USERNAME: ${DTONE_API_USERNAME:-}
+      DTONE_API_PASSWORD: ${DTONE_API_PASSWORD:-}
+      DTONE_TRANSACTIONS_PATH: ${DTONE_TRANSACTIONS_PATH:-}
+      DTONE_TRANSACTION_LOOKUP_PATH: ${DTONE_TRANSACTION_LOOKUP_PATH:-}
+    command:
+      - start
+      - --user-worker-request-idle-timeout
+      - "150000"
+      - --event-worker
+      - /home/deno/functions/main/events
+      - --main-service
+      - /home/deno/functions/main
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 1 bash -c '</dev/tcp/127.0.0.1/9000'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  gateway:
+    <<: *service-defaults
+    image: envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed
+    container_name: boulio-supabase-gateway
+    mem_limit: 256m
+    cpus: 0.30
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      auth:
+        condition: service_healthy
+      rest:
+        condition: service_healthy
+      functions:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8000}:8000/tcp"
+    volumes:
+      - ./envoy/envoy.template.yaml:/etc/envoy/envoy.template.yaml:ro
+      - ./envoy/docker-entrypoint.sh:/docker-entrypoint.sh:ro
+    environment:
+      ANON_KEY: ${ANON_KEY:?Set ANON_KEY}
+      SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?Set SERVICE_ROLE_KEY}
+    entrypoint: ["/bin/sh", "/docker-entrypoint.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 1 bash -c '</dev/tcp/127.0.0.1/8000'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+networks:
+  backend:
+    name: boulio-supabase-backend
+    driver: bridge
+
+volumes:
+  postgres-data:
+    name: ${POSTGRES_DATA_VOLUME:-boulio-supabase-postgres-data}
+  postgres-config:
+    name: ${POSTGRES_CONFIG_VOLUME:-boulio-supabase-postgres-config}
+  deno-cache:
+    name: boulio-supabase-deno-cache

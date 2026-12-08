@@ -1,0 +1,337 @@
+# Boulio self-hosted Supabase configuration
+
+This directory implements the Phase 02B.1 minimum backend plan. It runs only
+PostgreSQL, GoTrue, PostgREST, Envoy, and Supabase Edge Runtime. It does not
+include Studio, postgres-meta, Realtime, Storage, imgproxy, Supavisor, Logflare,
+Vector, or a Docker socket mount.
+
+The initial gateway is deliberately available only at `127.0.0.1:8000`.
+Public HTTPS, DNS, production data migration, and Contabo deployment are later
+tasks.
+
+## Compatibility baseline
+
+Configuration was reduced from the official Supabase
+`self-hosted/v0.8.6` snapshot at commit
+`d65dacdb74d173f73839c98c09d74ddcc88a6502`.
+
+| Service | Pinned image |
+| --- | --- |
+| PostgreSQL | `supabase/postgres:17.6.1.136@sha256:f371b5f3f2ac0a05703f33d6e6134515fb2498cab708fb948a0aeb7481467c00` |
+| GoTrue | `supabase/gotrue:v2.199.0@sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f` |
+| PostgREST | `postgrest/postgrest:v14.18@sha256:c7cd7e265a85b05248abf53f4473fcec7e327c282d0bd0cf60f1551996d09fcf` |
+| Envoy | `envoyproxy/envoy:v1.39.6@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed` |
+| Edge Runtime | `supabase/edge-runtime:v1.79.2@sha256:24e7dcf98a5da18ee8bbb2f7ed9de8852bdc482a276d07a4a28312fc12b91deb` |
+
+Both the version tag and immutable registry digest are pinned. Upgrade the
+snapshot as one tested unit; never update one image independently and never use
+`latest`.
+
+The app remains compatible through:
+
+- `/auth/v1` for GoTrue;
+- `/rest/v1` for PostgREST tables and RPCs;
+- `/functions/v1` for the four existing Edge Functions;
+- `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` on clients;
+- the existing symmetric JWT/API-key contract for the initial migration.
+
+## Security properties
+
+- PostgreSQL, GoTrue, PostgREST, and Edge Runtime have no host port mapping.
+- Envoy alone maps `127.0.0.1:${GATEWAY_PORT}:8000`; Docker cannot expose it
+  on a public interface even if UFW is misconfigured.
+- Envoy's administrative listener and PostgREST's admin listener bind only
+  inside their respective containers to loopback.
+- No application container receives the Docker socket.
+- Envoy exposes only Auth, REST, Functions, and `/healthz`; unknown and
+  administrative paths return 404.
+- The REST OpenAPI root requires the service-role key. Normal Auth and REST
+  routes require either the anonymous or service-role key.
+- Envoy applies baseline local limits of 60 Auth requests/minute and 30 public
+  request-code lookups/minute. These limits are per gateway instance.
+- Edge Runtime globally uses `FUNCTIONS_VERIFY_JWT=false` because Stripe
+  webhook ingress is anonymous. Existing per-function authorization remains
+  authoritative.
+- The Edge Runtime router filters the environment inherited by each function.
+  A function receives only its own integration secrets plus the required
+  Supabase variables.
+- Logs rotate at 10 MiB with five files per container. Envoy logs method,
+  route name, status, and byte count without query strings, request bodies,
+  authorization headers, phone numbers, or payment payloads.
+- Containers have health checks and `unless-stopped` restart policies.
+- The gateway runs read-only, with all Linux capabilities dropped and a small
+  temporary filesystem.
+
+Before public exposure, a host TLS reverse proxy must terminate TLS 1.2+ and
+proxy only to `127.0.0.1:8000`. Configure HSTS after HTTPS validation, request
+limits, and per-client rate limits at that proxy in addition to Envoy's
+instance-wide baseline. The proxy is intentionally not part of this
+five-service configuration.
+
+## Required environment variables
+
+Run `./scripts/generate-env.py` to copy `.env.example` to a mode-0600 `.env`
+and generate:
+
+- `POSTGRES_PASSWORD`
+- `JWT_SECRET`
+- `ANON_KEY`
+- `SERVICE_ROLE_KEY`
+- `FULFILLMENT_ADMIN_SECRET`
+- `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+
+Configure these non-secret values:
+
+- `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`
+- `POSTGRES_DATA_VOLUME`, `POSTGRES_CONFIG_VOLUME`
+- `JWT_EXPIRY`
+- `GATEWAY_PORT`
+- `SUPABASE_PUBLIC_URL`, `API_EXTERNAL_URL`, `SITE_URL`
+- `ADDITIONAL_REDIRECT_URLS`
+- `PGRST_DB_SCHEMAS`, `PGRST_DB_MAX_ROWS`
+- `DISABLE_SIGNUP`, `ENABLE_EMAIL_SIGNUP`, `ENABLE_EMAIL_AUTOCONFIRM`
+- `SMTP_ADMIN_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`
+- `SMTP_SENDER_NAME`
+- `MAILER_URLPATHS_INVITE`, `MAILER_URLPATHS_CONFIRMATION`
+- `MAILER_URLPATHS_RECOVERY`, `MAILER_URLPATHS_EMAIL_CHANGE`
+- `FUNCTIONS_MEMORY_LIMIT`, `FUNCTIONS_VERIFY_JWT`
+- `FULFILLMENT_ADMIN_EMAILS` and/or `FULFILLMENT_ADMIN_USER_IDS`
+- `CHECKOUT_SUCCESS_URL`, `CHECKOUT_CANCEL_URL`
+- `STRIPE_EXPECTED_LIVEMODE`
+- `EXPO_PUBLIC_SUPABASE_URL`
+
+Configure these secret values outside Git when their integrations are enabled:
+
+- `SMTP_PASS`
+- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
+- `DTONE_API_USERNAME`, `DTONE_API_PASSWORD`
+
+The optional DT One connection variables are:
+
+- `DTONE_API_BASE_URL`
+- `DTONE_TRANSACTIONS_PATH`
+- `DTONE_TRANSACTION_LOOKUP_PATH`
+
+`JWT_KEYS`, `JWT_JWKS`, `SUPABASE_PUBLISHABLE_KEY`, and
+`SUPABASE_SECRET_KEY` are reserved in the template for a later coordinated
+asymmetric-key migration. They are intentionally unused initially so existing
+clients continue using `ANON_KEY`.
+
+Do not paste secrets into shell history. The generator writes them directly to
+`.env`; edit that file locally over SSH using Compose dotenv syntax. Deployment
+scripts parse selected values as data and never source `.env` as shell code.
+Never commit, print, or attach `.env`. Back up secret-recovery material
+separately, encrypted, and off-host.
+
+## Exact Contabo installation commands
+
+The verified server already has Docker 29.10.1 and Docker Compose 5.8.1. Run
+these commands as the non-root deployment administrator:
+
+```sh
+docker version --format '{{.Server.Version}}'
+docker compose version --short
+
+sudo install -d -m 0750 -o "$USER" -g "$USER" /opt/boulio
+git clone https://github.com/ayitiappmaker/boulio.git /opt/boulio/repository
+cd /opt/boulio/repository
+git fetch --tags origin main
+
+# Use the reviewed merge commit for Phase 02B.3, never a moving branch.
+export BOULIO_COMMIT='<approved-phase-02b3-merge-commit>'
+git checkout --detach "$BOULIO_COMMIT"
+
+cd deploy/self-hosted
+./scripts/generate-env.py
+chmod 0600 .env
+${EDITOR:-vi} .env
+./scripts/validate-env.py
+
+docker compose --env-file .env config --quiet
+docker compose --env-file .env pull
+./scripts/start.sh
+```
+
+Do not add a PostgreSQL port mapping. Do not change the gateway mapping from
+`127.0.0.1` to `0.0.0.0`. UFW is a second layer, not the control that makes
+these ports private.
+
+For an isolated localhost-only test, use localhost URLs and run:
+
+```sh
+./scripts/validate-env.py --allow-localhost
+./scripts/start.sh --allow-localhost
+```
+
+Do not use the localhost exception for production.
+
+## Database initialization and migrations
+
+The official PostgreSQL image creates the Supabase roles and extensions. The
+vendored `postgres/roles.sql` assigns the generated database password to the
+roles required by GoTrue, PostgREST, and Edge Runtime; `postgres/jwt.sql`
+stores the configured JWT lifetime.
+
+`./scripts/start.sh` uses this order:
+
+1. Validate `.env`.
+2. Start PostgreSQL and GoTrue and wait for both health checks. GoTrue creates
+   and migrates the `auth` schema, including `auth.users`.
+3. Replay every file in `supabase/migrations` in filename order.
+4. Record each filename and SHA-256 in the private
+   `boulio_deploy.schema_migrations` table.
+5. Refuse to continue if an already-applied migration changed on disk.
+6. Require
+   `20261207_000012_restrict_public_data_request_lookup.sql`, the merged
+   public data-request privacy fix.
+7. Start PostgREST, Edge Runtime, and Envoy and wait for health checks.
+8. Run non-transactional routing and privacy verification.
+
+This replay path is only for a clean database. For migration from hosted
+Supabase, use the approved official dump/restore sequence
+`roles -> schema -> data`, then reconcile the migration ledger. Do not blindly
+combine a full schema restore with repository migration replay.
+
+## Lifecycle and verification
+
+From `deploy/self-hosted`:
+
+```sh
+# Render and statically validate Compose.
+docker compose --env-file .env config --quiet
+
+# Start or converge the stack and apply pending migrations.
+./scripts/start.sh
+
+# Verify five healthy services, private ports, routes, and the privacy RPC.
+./scripts/verify.sh
+
+# Maintenance-window test: restart PostgreSQL and prove data persisted.
+./scripts/verify-persistence.sh
+
+# Show status and bounded logs.
+docker compose --env-file .env ps
+docker compose --env-file .env logs --tail 200
+
+# Stop containers without deleting persistent volumes.
+docker compose --env-file .env stop
+
+# Start existing containers.
+docker compose --env-file .env start
+
+# Remove containers and the private network, retaining named volumes.
+docker compose --env-file .env down
+```
+
+Never run `docker compose down --volumes` on a server that contains data.
+
+Verify from a second machine before any reverse proxy is enabled:
+
+```sh
+curl --connect-timeout 5 http://<VPS_IPV4>:8000/healthz
+curl -g --connect-timeout 5 'http://[<VPS_IPV6>]:8000/healthz'
+```
+
+Both commands must fail. On the VPS,
+`curl http://127.0.0.1:8000/healthz` must return `ok`.
+
+## Resource envelope
+
+Compose limits total container memory to approximately 5.75 GiB:
+
+- PostgreSQL: 2.5 GiB, 1.5 CPU
+- Edge Runtime: 2 GiB, 1.5 CPU
+- GoTrue: 512 MiB, 0.4 CPU
+- PostgREST: 512 MiB, 0.3 CPU
+- Envoy: 256 MiB, 0.3 CPU
+
+This leaves roughly 2.25 GiB for Ubuntu, Docker, the future host reverse proxy,
+and filesystem cache on the 8 GiB VPS. Monitor with:
+
+```sh
+docker stats --no-stream
+free -h
+df -h / /var/lib/docker
+```
+
+Investigate sustained RAM or disk use above 70%, swap thrashing, health-check
+failures, or container restarts. Keep at least 30 GiB free.
+
+## Backup and rollback
+
+Before each configuration or schema change:
+
+1. Stop application writes.
+2. Create an encrypted logical backup.
+3. Copy it off the VPS.
+4. Verify restoration in a disposable, isolated stack.
+5. Record auth-user and application table counts.
+
+Minimum retention is seven daily and four weekly backups. Before payment or
+fulfillment is enabled, add continuous WAL archiving, periodic physical base
+backups, and an agreed RPO no greater than 15 minutes.
+
+Configuration-only rollback:
+
+```sh
+cd /opt/boulio/repository
+git checkout --detach '<previous-reviewed-deployment-commit>'
+cd deploy/self-hosted
+docker compose --env-file .env pull
+docker compose --env-file .env up -d --wait
+./scripts/verify.sh
+```
+
+Database rollback must restore the pre-change backup into new clean volumes.
+Do not mutate a failed database in place. Keep its volumes stopped and intact
+for diagnosis. Select new volumes before restoration:
+
+```sh
+cd /opt/boulio/repository/deploy/self-hosted
+docker compose --env-file .env down
+
+export RESTORE_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+cp --preserve=mode .env ".env.before-rollback-${RESTORE_ID}"
+python3 - "$RESTORE_ID" <<'PY'
+from pathlib import Path
+import sys
+
+restore_id = sys.argv[1]
+path = Path(".env")
+lines = path.read_text().splitlines()
+updates = {
+    "POSTGRES_DATA_VOLUME": f"boulio-supabase-postgres-data-restore-{restore_id}",
+    "POSTGRES_CONFIG_VOLUME": f"boulio-supabase-postgres-config-restore-{restore_id}",
+}
+path.write_text("\n".join(
+    f"{name}={updates[name]}" if name in updates else line
+    for line in lines
+    for name in [line.partition("=")[0]]
+) + "\n")
+PY
+
+./scripts/validate-env.py
+docker compose --env-file .env up -d --wait db auth
+```
+
+Restore the encrypted pre-change backup into this clean database using the
+approved official sequence `roles -> schema -> data`, verify it, and only then
+run `./scripts/start.sh`. The previous volume names remain in
+`.env.before-rollback-*`; that file contains secrets and must retain mode 0600.
+If any self-hosted writes occurred after cutover, reconcile that write delta
+before directing clients back to hosted Supabase.
+
+New signing keys invalidate hosted sessions, so users must sign in again after
+cutover. Never recover or reuse the hosted project's signing secrets.
+
+## Deliberately deferred
+
+- Contabo installation and production database migration
+- DNS and public HTTPS
+- Host reverse-proxy configuration and public rate limits
+- Production SMTP, Stripe, and DT One credentials
+- Off-host backup destination and measured restore timing
+- Production load testing
+- Asymmetric signing keys and opaque `sb_` API keys
+
+These are deployment blockers, not reasons to expose more services or ports.
