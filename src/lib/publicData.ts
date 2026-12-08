@@ -1,5 +1,4 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { topUpProducts } from '@/lib/mockData';
 import type {
   LotteryDraw,
   LotteryGame,
@@ -95,30 +94,25 @@ export async function fetchLotteryResultsFeed(
 
 export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {
   if (!isSupabaseConfigured || !supabase) {
-    return __DEV__ ? topUpProducts : [];
+    throw new Error('Supabase is not configured.');
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('topup_products')
-      .select(
-        'id, carrier, product_type, name, bundle_label, amount_usd, service_fee_usd, total_usd, active, external_provider, external_product_id, external_product_metadata'
-      )
-      .eq('active', true)
-      .order('carrier', { ascending: true })
-      .order('product_type', { ascending: true })
-      .order('amount_usd', { ascending: true });
+  const { data, error } = await supabase
+    .from('topup_products')
+    .select(
+      'id, carrier, product_type, name, bundle_label, amount_usd, service_fee_usd, total_usd, active, external_provider, external_product_id, external_product_metadata'
+    )
+    .eq('active', true)
+    .order('carrier', { ascending: true })
+    .order('product_type', { ascending: true })
+    .order('amount_usd', { ascending: true });
 
-    if (error) {
-      throw error;
-    }
-
-    const rows = (data ?? []) as TopUpProductRow[];
-    return rows.map(mapTopUpProductRow);
-  } catch (error) {
-    reportLoadFailure('top-up products; using development samples', error);
-    return __DEV__ ? topUpProducts : [];
+  if (error) {
+    throw new Error(error.message);
   }
+
+  const rows = (data ?? []) as TopUpProductRow[];
+  return rows.map(mapTopUpProductRow);
 }
 
 export function applyLotteryFilters(

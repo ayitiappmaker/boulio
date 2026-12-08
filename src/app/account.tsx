@@ -34,9 +34,11 @@ export default function AccountScreen() {
   const [activityTopUpOrders, setActivityTopUpOrders] = useState<TopUpOrderRecord[]>([]);
   const [activityDataRequests, setActivityDataRequests] = useState<DataRequestRecord[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(false);
-  const [savedRecipientsSource, setSavedRecipientsSource] = useState<'live' | 'sample' | 'unavailable'>('unavailable');
+  const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
+  const [recipientActionError, setRecipientActionError] = useState<string | null>(null);
   const [deletingRecipientId, setDeletingRecipientId] = useState<string | null>(null);
   const [userMode, setUserMode] = useState<UserMode>(() => getStoredUserMode());
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
@@ -56,24 +58,28 @@ export default function AccountScreen() {
     if (!session) {
       setActivityTopUpOrders([]);
       setActivityDataRequests([]);
+      setActivityError(null);
       setActivityLoading(false);
       return undefined;
     }
 
     let active = true;
     setActivityLoading(true);
+    setActivityError(null);
 
     void fetchMyActivity()
       .then((nextActivity) => {
         if (active) {
           setActivityTopUpOrders(nextActivity.topUpOrders);
           setActivityDataRequests(nextActivity.dataRequests);
+          setActivityError(null);
         }
       })
       .catch(() => {
         if (active) {
           setActivityTopUpOrders([]);
           setActivityDataRequests([]);
+          setActivityError(t('activityLoadFailed'));
         }
       })
       .finally(() => {
@@ -191,7 +197,8 @@ export default function AccountScreen() {
       void Promise.resolve().then(() => {
         if (!active) return;
         setSavedRecipients([]);
-        setSavedRecipientsSource('unavailable');
+        setSavedRecipientsError(null);
+        setRecipientActionError(null);
         setSavedRecipientsLoading(false);
       });
       return () => { active = false; };
@@ -205,17 +212,13 @@ export default function AccountScreen() {
       .then((nextRecipients) => {
         if (active) {
           setSavedRecipients(nextRecipients);
-          setSavedRecipientsSource(
-            nextRecipients.some((recipient) => recipient.id.startsWith('mock-recipient-'))
-              ? 'sample'
-              : 'live'
-          );
+          setSavedRecipientsError(null);
         }
       })
       .catch(() => {
         if (active) {
           setSavedRecipients([]);
-          setSavedRecipientsSource('unavailable');
+          setSavedRecipientsError(t('savedRecipientsLoadFailed'));
         }
       })
       .finally(() => {
@@ -247,8 +250,10 @@ export default function AccountScreen() {
       });
       setActivityTopUpOrders([]);
       setActivityDataRequests([]);
+      setActivityError(null);
       setSavedRecipients([]);
-      setSavedRecipientsSource('unavailable');
+      setSavedRecipientsError(null);
+      setRecipientActionError(null);
       setActiveSection('account');
     } catch {
       // Keep sign-out failures quiet; the account screen remains usable.
@@ -260,11 +265,13 @@ export default function AccountScreen() {
   const handleDeleteRecipient = async (recipientId: string) => {
     setDeletingRecipientId(recipientId);
 
+    setRecipientActionError(null);
+
     try {
       await deleteSavedRecipient(recipientId);
       setSavedRecipients((currentRecipients) => currentRecipients.filter((recipient) => recipient.id !== recipientId));
     } catch {
-      // Keep the list usable even if the delete request fails.
+      setRecipientActionError(t('recipientDeleteFailed'));
     } finally {
       setDeletingRecipientId(null);
     }
@@ -393,6 +400,8 @@ export default function AccountScreen() {
                 <EmptyState title={t('accountSignedOut')} body={t('signInToViewActivity')} />
               ) : activityLoading ? (
                 <EmptyState title={t('myActivity')} body={t('loadingActivity')} />
+              ) : activityError ? (
+                <EmptyState title={t('myActivity')} body={activityError} />
               ) : activityTopUpOrders.length === 0 && activityDataRequests.length === 0 ? (
                 <EmptyState title={t('myActivity')} body={t('noActivityYet')} />
               ) : (
@@ -445,12 +454,15 @@ export default function AccountScreen() {
 
           {activeSection === 'contacts' ? (
             <SectionCard title={t('myContacts')} subtitle={t('savedRecipientsDetail')}>
-              {savedRecipientsSource === 'sample' ? (
-                <Text accessibilityLiveRegion="polite" style={styles.sampleNotice}>{t('sampleSavedRecipients')}</Text>
+              {savedRecipientsError ? (
+                <Text accessibilityRole="alert" style={styles.errorText}>{savedRecipientsError}</Text>
+              ) : null}
+              {recipientActionError ? (
+                <Text accessibilityRole="alert" style={styles.errorText}>{recipientActionError}</Text>
               ) : null}
               {savedRecipientsLoading ? (
                 <EmptyState title={t('myContacts')} body={t('loadingSavedRecipients')} />
-              ) : savedRecipients.length === 0 ? (
+              ) : savedRecipientsError ? null : savedRecipients.length === 0 ? (
                 <View style={styles.emptyState}>
                   <Text style={styles.sectionTitle}>{t('noSavedRecipients')}</Text>
                   <Text style={styles.helper}>{session ? t('addRecipient') : t('signInToContinue')}</Text>
@@ -1084,18 +1096,6 @@ const styles = StyleSheet.create({
   },
   supportCard: {
     gap: 4,
-  },
-  sampleNotice: {
-    marginBottom: Spacing.sm,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Colors.light.warning,
-    backgroundColor: Colors.light.surfaceMuted,
-    padding: Spacing.md,
-    fontSize: 14,
-    lineHeight: 20,
-    color: Colors.light.text,
-    fontWeight: '600',
   },
   profileCancelButton: {
     alignSelf: 'flex-start',

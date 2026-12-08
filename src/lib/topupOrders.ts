@@ -1,5 +1,4 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { topUpOrders as mockTopUpOrders } from '@/lib/mockData';
 import { getCurrentSession } from '@/lib/auth';
 import { assertProfileCompleteForService } from '@/lib/profile';
 import type { TopUpCarrier } from '@/lib/types';
@@ -95,7 +94,7 @@ export async function fetchMyTopUpOrders(): Promise<TopUpOrderRecord[]> {
   }
 
   if (!isSupabaseConfigured || !supabase) {
-    return mockTopUpOrders.map(mapMockTopUpOrder);
+    throw new Error('Supabase is not configured.');
   }
 
   const { data, error } = await supabase
@@ -130,26 +129,5 @@ function mapTopUpOrderRow(row: TopUpOrderRow): TopUpOrderRecord {
     supplierReference: row.supplier_reference,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-  };
-}
-
-function mapMockTopUpOrder(order: (typeof mockTopUpOrders)[number]): TopUpOrderRecord {
-  return {
-    id: order.id,
-    productId: null,
-    carrier: order.carrier,
-    productType: order.productType,
-    productName: order.productLabel,
-    recipientPhone: order.phoneNumber,
-    recipientName: null,
-    amountUsd: order.price,
-    serviceFeeUsd: order.serviceFee,
-    totalUsd: order.total,
-    status: 'pending_payment',
-    paymentStatus: 'unpaid',
-    supplierStatus: 'not_sent',
-    supplierReference: null,
-    createdAt: order.createdAt,
-    updatedAt: null,
   };
 }

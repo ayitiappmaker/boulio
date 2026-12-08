@@ -1,5 +1,4 @@
 import { getCurrentSession } from '@/lib/auth';
-import { savedRecipients as mockSavedRecipients } from '@/lib/mockData';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import type { SavedRecipient } from '@/lib/types';
 import type { TopUpCarrier } from '@/lib/types';
@@ -31,16 +30,6 @@ type SavedRecipientRow = {
   updated_at: string | null;
 };
 
-const mockFallbackStore: SavedRecipientRecord[] = mockSavedRecipients.map((recipient, index) => ({
-  id: `mock-recipient-${index + 1}`,
-  userId: null,
-  name: recipient.name,
-  carrier: recipient.carrier,
-  phoneNumber: recipient.phoneNumber,
-  createdAt: `2026-07-${String(3 - index).padStart(2, '0')}`,
-  updatedAt: null,
-}));
-
 export async function fetchSavedRecipients(): Promise<SavedRecipientRecord[]> {
   const session = await getCurrentSession();
   if (!session?.user?.id) {
@@ -48,23 +37,19 @@ export async function fetchSavedRecipients(): Promise<SavedRecipientRecord[]> {
   }
 
   if (!isSupabaseConfigured || !supabase) {
-    return __DEV__ ? [...mockFallbackStore] : [];
+    throw new Error('Saved recipients are unavailable because the app service is not configured.');
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('saved_recipients')
-      .select('id, user_id, recipient_name, phone_number, carrier, created_at, updated_at')
-      .order('created_at', { ascending: false });
+  const { data, error } = await supabase
+    .from('saved_recipients')
+    .select('id, user_id, recipient_name, phone_number, carrier, created_at, updated_at')
+    .order('created_at', { ascending: false });
 
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    return (data ?? []).map((row) => mapSavedRecipientRow(row as SavedRecipientRow));
-  } catch {
-    return __DEV__ ? [...mockFallbackStore] : [];
+  if (error) {
+    throw new Error(error.message);
   }
+
+  return (data ?? []).map((row) => mapSavedRecipientRow(row as SavedRecipientRow));
 }
 
 export async function createSavedRecipient(
@@ -75,93 +60,40 @@ export async function createSavedRecipient(
     throw new Error('Sign in is required before saving a recipient.');
   }
 
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Saved recipients are unavailable because the app service is not configured.');
+  }
+
   const recipientName = normalizeRecipientName(input.recipientName, input.phoneNumber);
   const phoneNumber = input.phoneNumber.trim();
   const carrier = input.carrier;
   const normalizedPhone = normalizePhoneNumber(phoneNumber);
+  const existingRecipients = await fetchSavedRecipients();
+  const existingRecipient = existingRecipients.find(
+    (recipient) =>
+      recipient.carrier === carrier && normalizePhoneNumber(recipient.phoneNumber) === normalizedPhone
+  );
 
-  if (!isSupabaseConfigured || !supabase) {
-    if (!__DEV__) {
-      throw new Error('Saved recipients are unavailable because the app service is not configured.');
-    }
-
-    const existingMockRecipient = mockFallbackStore.find(
-      (recipient) =>
-        recipient.carrier === carrier && normalizePhoneNumber(recipient.phoneNumber) === normalizedPhone
-    );
-
-    if (existingMockRecipient) {
-      return { recipient: existingMockRecipient, created: false };
-    }
-
-    const nextRecipient: SavedRecipientRecord = {
-      id: `mock-recipient-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      userId: session.user.id,
-      name: recipientName,
-      carrier,
-      phoneNumber,
-      createdAt: new Date().toISOString(),
-      updatedAt: null,
-    };
-
-    mockFallbackStore.unshift(nextRecipient);
-    return { recipient: nextRecipient, created: true };
+  if (existingRecipient) {
+    return { recipient: existingRecipient, created: false };
   }
 
-  try {
-    const existingRecipients = await fetchSavedRecipients();
-    const existingRecipient = existingRecipients.find(
-      (recipient) =>
-        recipient.carrier === carrier && normalizePhoneNumber(recipient.phoneNumber) === normalizedPhone
-    );
-
-    if (existingRecipient) {
-      return { recipient: existingRecipient, created: false };
-    }
-
-    const { data, error } = await supabase
-      .from('saved_recipients')
-      .insert({
-        user_id: session.user.id,
-        recipient_name: recipientName,
-        phone_number: phoneNumber,
-        carrier,
-      })
-      .select('id, user_id, recipient_name, phone_number, carrier, created_at, updated_at')
-      .single();
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    return { recipient: mapSavedRecipientRow(data as SavedRecipientRow), created: true };
-  } catch (error) {
-    if (!__DEV__) {
-      throw error;
-    }
-
-    const fallbackRecipient = mockFallbackStore.find(
-      (recipient) =>
-        recipient.carrier === carrier && normalizePhoneNumber(recipient.phoneNumber) === normalizedPhone
-    );
-
-    if (fallbackRecipient) {
-      return { recipient: fallbackRecipient, created: false };
-    }
-
-    const nextRecipient: SavedRecipientRecord = {
-      id: `mock-recipient-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      userId: session.user.id,
-      name: recipientName,
+  const { data, error } = await supabase
+    .from('saved_recipients')
+    .insert({
+      user_id: session.user.id,
+      recipient_name: recipientName,
+      phone_number: phoneNumber,
       carrier,
-      phoneNumber,
-      createdAt: new Date().toISOString(),
-      updatedAt: null,
-    };
+    })
+    .select('id, user_id, recipient_name, phone_number, carrier, created_at, updated_at')
+    .single();
 
-    mockFallbackStore.unshift(nextRecipient);
-    return { recipient: nextRecipient, created: true };
+  if (error) {
+    throw new Error(error.message);
   }
+
+  return { recipient: mapSavedRecipientRow(data as SavedRecipientRow), created: true };
 }
 
 export async function deleteSavedRecipient(recipientId: string): Promise<void> {
@@ -171,27 +103,12 @@ export async function deleteSavedRecipient(recipientId: string): Promise<void> {
   }
 
   if (!isSupabaseConfigured || !supabase) {
-    if (!__DEV__) {
-      throw new Error('Saved recipients are unavailable because the app service is not configured.');
-    }
-
-    removeFromFallbackStore(recipientId);
-    return;
+    throw new Error('Saved recipients are unavailable because the app service is not configured.');
   }
 
-  try {
-    const { error } = await supabase.from('saved_recipients').delete().eq('id', recipientId);
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    removeFromFallbackStore(recipientId);
-  } catch (error) {
-    if (!__DEV__) {
-      throw error;
-    }
-
-    removeFromFallbackStore(recipientId);
+  const { error } = await supabase.from('saved_recipients').delete().eq('id', recipientId);
+  if (error) {
+    throw new Error(error.message);
   }
 }
 
@@ -219,11 +136,4 @@ function normalizeRecipientName(recipientName: string | null | undefined, phoneN
 
   const digits = normalizePhoneNumber(phoneNumber);
   return digits ? `Recipient ${digits.slice(-4)}` : 'Recipient';
-}
-
-function removeFromFallbackStore(recipientId: string) {
-  const nextIndex = mockFallbackStore.findIndex((recipient) => recipient.id === recipientId);
-  if (nextIndex >= 0) {
-    mockFallbackStore.splice(nextIndex, 1);
-  }
 }
