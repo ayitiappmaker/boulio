@@ -1,5 +1,7 @@
 import { PostHog } from 'posthog-react-native';
 
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+
 type Carrier = 'digicel' | 'natcom';
 type Flow = 'phone_credit' | 'data_bundle' | 'request_data';
 
@@ -27,8 +29,8 @@ type AnalyticsEvents = {
   request_payment_started: { carrier: Carrier; price_usd: number };
 };
 
-const posthogKey = process.env.EXPO_PUBLIC_POSTHOG_KEY?.trim() ?? '';
-const posthogHost = process.env.EXPO_PUBLIC_POSTHOG_HOST?.trim() ?? '';
+const posthogKey = readExpoPublicEnv('EXPO_PUBLIC_POSTHOG_KEY');
+const posthogHost = readExpoPublicEnv('EXPO_PUBLIC_POSTHOG_HOST');
 
 export const analyticsClient = new PostHog(posthogKey || 'posthog_not_configured', {
   host: posthogHost || 'https://us.i.posthog.com',

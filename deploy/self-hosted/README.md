@@ -230,6 +230,13 @@ Copy `<anon key>` from `ANON_KEY` in the server's `deploy/self-hosted/.env`
 fulfillment admin secret in the app `.env`, an EAS environment, or a client
 build. The app `.env` is gitignored.
 
+Expo also loads `.env.local` and gives it priority over `.env`. Delete empty
+`EXPO_PUBLIC_SUPABASE_URL=` or `EXPO_PUBLIC_SUPABASE_ANON_KEY=` lines from
+`.env.local`, or the development server treats Supabase as unconfigured.
+Restart Metro from the same terminal that exported the variables, then
+hard-reload the browser. The preview page itself does not contain the variable
+names; they are in the Metro bundle.
+
 If port 8000 is already in use on the Mac, forward another local port:
 
 ```sh

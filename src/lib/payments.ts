@@ -1,6 +1,7 @@
 import { Linking, Platform } from 'react-native';
 
 import { getCurrentSession } from '@/lib/auth';
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import type { PaymentMethodType, PaymentTargetType } from '@/lib/paymentFlow';
 
@@ -17,7 +18,7 @@ export type PaymentPreparationResult = {
 
 const PLACEHOLDER_MESSAGE = 'Online payment will be connected soon.';
 const PAYMENT_ENDPOINT_PATH = '/functions/v1/create-payment';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
+const SUPABASE_ANON_KEY = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
 
 export async function createPaymentForTopUpOrder(orderId: string): Promise<PaymentPreparationResult> {
   return requestPaymentPlaceholder('topup_order', orderId);
@@ -39,7 +40,7 @@ async function requestPaymentPlaceholder(
     return placeholder;
   }
 
-  const baseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim().replace(/\/$/, '');
+  const baseUrl = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
   if (!baseUrl) {
     return placeholder;
   }

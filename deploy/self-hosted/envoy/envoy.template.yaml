@@ -36,7 +36,7 @@ static_resources:
                           - safe_regex:
                               regex: ".*"
                         allow_methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD"
-                        allow_headers: "authorization,apikey,content-type,x-client-info,x-fulfillment-admin-secret,stripe-signature"
+                        allow_headers: "authorization,apikey,content-type,x-client-info,x-supabase-api-version,x-fulfillment-admin-secret,stripe-signature"
                         expose_headers: "content-range,x-deno-execution-id,sb-error-code"
                         max_age: "3600"
                       routes:

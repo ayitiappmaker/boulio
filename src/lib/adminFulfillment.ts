@@ -1,9 +1,10 @@
 import { getCurrentSession } from '@/lib/auth';
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isSupabaseConfigured } from '@/lib/supabase';
 
 const ADMIN_FULFILLMENT_FUNCTION_PATH = '/functions/v1/admin-fulfillment-action';
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim().replace(/\/$/, '');
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
+const SUPABASE_URL = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
+const SUPABASE_ANON_KEY = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
 
 export type AdminFulfillmentAction = 'dry_run' | 'live_manual' | 'check_status';
 
