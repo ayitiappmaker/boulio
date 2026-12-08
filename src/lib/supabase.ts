@@ -1,9 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { platformStorage } from '@/lib/storage';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
+const supabaseUrl = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL');
+const supabaseAnonKey = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
 
 const isConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 export const supabase = isConfigured

@@ -1,4 +1,5 @@
 import { getCurrentSession } from '@/lib/auth';
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isSupabaseConfigured } from '@/lib/supabase';
 
 export type SupplierFulfillmentTargetType = 'topup_order' | 'data_request';
@@ -49,7 +50,7 @@ export type SupplierFulfillmentDryRunResponse =
   | SupplierFulfillmentDryRunErrorResponse;
 
 const FULFILLMENT_ENDPOINT_PATH = '/functions/v1/fulfill-topup';
-const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
+const SUPABASE_ANON_KEY = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
 
 export function requestFulfillmentPlaceholder(): SupplierFulfillmentPlaceholderResponse {
   return {
@@ -68,7 +69,7 @@ export async function requestFulfillmentDryRun(
     return placeholder;
   }
 
-  const baseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim().replace(/\/$/, '');
+  const baseUrl = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
   if (!baseUrl) {
     return placeholder;
   }

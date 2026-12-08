@@ -197,3 +197,27 @@ route check while booting; that check passed and was not treated as a new
 infrastructure investigation. The worker again needed its temporary
 bridge-forwarding exception before GoTrue could reach PostgreSQL. Do not apply
 that exception on Contabo.
+
+## Development web environment
+
+`expo start --web` does not inline `EXPO_PUBLIC_*` values. Babel rewrites them
+to `expo/virtual/env`. Metro indexes `.env.local` but not the extensionless
+`.env` file, because `path.extname('.env')` is empty. When `.env.local` contains
+`EXPO_PUBLIC_SUPABASE_URL=` and `EXPO_PUBLIC_SUPABASE_ANON_KEY=`, that empty
+pair replaces the Node environment inside the development bundle.
+`isSupabaseConfigured` is then false and authentication throws
+`Supabase is not configured.` The HTML document does not contain the variable
+names or the gateway URL. A production export still inlines the shell values,
+so the earlier production check passed.
+
+`readExpoPublicEnv` keeps the production inline and, when that value is empty,
+reads the development `process.env` polyfill. With the shell values set and
+the empty `.env.local` assignments present, the development client initialized
+against `http://127.0.0.1:8000`.
+
+The current `@supabase/supabase-js` browser client also sends
+`X-Supabase-Api-Version`. Envoy's CORS allow list omitted it, so the browser
+rejected signup with `Failed to fetch` after the client had initialized. The
+allow list now includes `x-supabase-api-version`. A development-client signup
+then returned a session, and sign-out cleared it. The synthetic auth users
+were deleted. This was not applied to Contabo.
