@@ -125,12 +125,14 @@ separately, encrypted, and off-host.
 
 ## Exact Contabo installation commands
 
-The verified server already has Docker 29.10.1 and Docker Compose 5.8.1. Run
-these commands as the non-root deployment administrator:
+The verified server already has Docker 29.10.1 and Docker Compose 5.8.1. Docker
+is available only through `sudo`. Run the scripts as `boulioadmin`; they call
+`sudo docker` themselves. Do not add `boulioadmin` to the `docker` group and do
+not change the permissions of `/var/run/docker.sock`.
 
 ```sh
-docker version --format '{{.Server.Version}}'
-docker compose version --short
+sudo docker version --format '{{.Server.Version}}'
+sudo docker compose version --short
 
 sudo install -d -m 0750 -o "$USER" -g "$USER" /opt/boulio
 git clone https://github.com/ayitiappmaker/boulio.git /opt/boulio/repository
@@ -147,8 +149,8 @@ chmod 0600 .env
 ${EDITOR:-vi} .env
 ./scripts/validate-env.py
 
-docker compose --env-file .env config --quiet
-docker compose --env-file .env pull
+sudo docker compose --env-file .env config --quiet
+sudo docker compose --env-file .env pull
 ./scripts/start.sh
 ```
 
@@ -156,14 +158,45 @@ Do not add a PostgreSQL port mapping. Do not change the gateway mapping from
 `127.0.0.1` to `0.0.0.0`. UFW is a second layer, not the control that makes
 these ports private.
 
-For an isolated localhost-only test, use localhost URLs and run:
+## Localhost-only startup
+
+This setup validates the stack without public DNS, HTTPS, or email delivery.
+After `./scripts/generate-env.py`, set these exact non-secret values in `.env`:
 
 ```sh
+SUPABASE_PUBLIC_URL=http://127.0.0.1:8000
+API_EXTERNAL_URL=http://127.0.0.1:8000/auth/v1
+SITE_URL=http://127.0.0.1:3000
+ADDITIONAL_REDIRECT_URLS=http://127.0.0.1:3000/**
+CHECKOUT_SUCCESS_URL=http://127.0.0.1:3000/checkout-success
+CHECKOUT_CANCEL_URL=http://127.0.0.1:3000/topup
+EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:8000
+ENABLE_EMAIL_AUTOCONFIRM=true
+SMTP_ADMIN_EMAIL=mailer@localhost
+SMTP_HOST=127.0.0.1
+SMTP_PORT=2525
+SMTP_USER=boulio-isolated
+SMTP_PASS=boulio-isolated-no-delivery
+SMTP_SENDER_NAME=Boulio Isolated
+FULFILLMENT_ADMIN_EMAILS=admin@localhost
+```
+
+Leave every Stripe and DT One value empty. GoTrue requires the SMTP variables
+to start, but `ENABLE_EMAIL_AUTOCONFIRM=true` prevents signup from sending a
+confirmation message. `SMTP_HOST` and `SMTP_PORT` point at loopback port 2525,
+where no mail service is installed or allowed, so password-recovery mail cannot
+be delivered either. The SMTP user and password are placeholders, not an
+account on a mail provider. Do not install a mail catcher and do not open port
+2525.
+
+```sh
+chmod 0600 .env
 ./scripts/validate-env.py --allow-localhost
 ./scripts/start.sh --allow-localhost
 ```
 
-Do not use the localhost exception for production.
+Do not use this environment or the localhost exception for production.
+Production validation rejects a loopback `SMTP_HOST`.
 
 ## Database initialization and migrations
 
@@ -198,7 +231,7 @@ From `deploy/self-hosted`:
 
 ```sh
 # Render and statically validate Compose.
-docker compose --env-file .env config --quiet
+sudo docker compose --env-file .env config --quiet
 
 # Start or converge the stack and apply pending migrations.
 ./scripts/start.sh
@@ -210,20 +243,20 @@ docker compose --env-file .env config --quiet
 ./scripts/verify-persistence.sh
 
 # Show status and bounded logs.
-docker compose --env-file .env ps
-docker compose --env-file .env logs --tail 200
+sudo docker compose --env-file .env ps
+sudo docker compose --env-file .env logs --tail 200
 
 # Stop containers without deleting persistent volumes.
-docker compose --env-file .env stop
+sudo docker compose --env-file .env stop
 
 # Start existing containers.
-docker compose --env-file .env start
+sudo docker compose --env-file .env start
 
 # Remove containers and the private network, retaining named volumes.
-docker compose --env-file .env down
+sudo docker compose --env-file .env down
 ```
 
-Never run `docker compose down --volumes` on a server that contains data.
+Never run `sudo docker compose down --volumes` on a server that contains data.
 
 Verify from a second machine before any reverse proxy is enabled:
 
@@ -249,7 +282,7 @@ This leaves roughly 2.25 GiB for Ubuntu, Docker, the future host reverse proxy,
 and filesystem cache on the 8 GiB VPS. Monitor with:
 
 ```sh
-docker stats --no-stream
+sudo docker stats --no-stream
 free -h
 df -h / /var/lib/docker
 ```
@@ -277,8 +310,8 @@ Configuration-only rollback:
 cd /opt/boulio/repository
 git checkout --detach '<previous-reviewed-deployment-commit>'
 cd deploy/self-hosted
-docker compose --env-file .env pull
-docker compose --env-file .env up -d --wait
+sudo docker compose --env-file .env pull
+sudo docker compose --env-file .env up -d --wait
 ./scripts/verify.sh
 ```
 
@@ -288,7 +321,7 @@ for diagnosis. Select new volumes before restoration:
 
 ```sh
 cd /opt/boulio/repository/deploy/self-hosted
-docker compose --env-file .env down
+sudo docker compose --env-file .env down
 
 export RESTORE_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 cp --preserve=mode .env ".env.before-rollback-${RESTORE_ID}"
@@ -311,7 +344,7 @@ path.write_text("\n".join(
 PY
 
 ./scripts/validate-env.py
-docker compose --env-file .env up -d --wait db auth
+sudo docker compose --env-file .env up -d --wait db auth
 ```
 
 Restore the encrypted pre-change backup into this clean database using the

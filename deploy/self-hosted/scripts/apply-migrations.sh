@@ -3,7 +3,9 @@ set -eu
 
 DEPLOY_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 REPOSITORY_ROOT=$(CDPATH='' cd -- "${DEPLOY_ROOT}/../.." && pwd)
-COMPOSE="docker compose --env-file ${DEPLOY_ROOT}/.env -f ${DEPLOY_ROOT}/docker-compose.yml"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=docker.sh
+. "${DEPLOY_ROOT}/scripts/docker.sh"
 MIGRATIONS_DIR="${REPOSITORY_ROOT}/supabase/migrations"
 PRIVACY_MIGRATION="${MIGRATIONS_DIR}/20261207_000012_restrict_public_data_request_lookup.sql"
 
@@ -16,7 +18,7 @@ POSTGRES_DB=$("${DEPLOY_ROOT}/scripts/read-env.py" POSTGRES_DB)
 
 db_psql() {
   # Password remains inside the db container environment and never appears in argv.
-  ${COMPOSE} exec -T db psql \
+  boulio_compose exec -T db psql \
     --username postgres \
     --dbname "${POSTGRES_DB}" \
     --no-password \

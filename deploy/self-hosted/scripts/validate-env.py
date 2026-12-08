@@ -131,6 +131,18 @@ def main() -> None:
         raise SystemExit("EXPO_PUBLIC_SUPABASE_URL must equal SUPABASE_PUBLIC_URL.")
     if values["EXPO_PUBLIC_SUPABASE_ANON_KEY"] != values["ANON_KEY"]:
         raise SystemExit("EXPO_PUBLIC_SUPABASE_ANON_KEY must equal ANON_KEY.")
+    smtp_host = values.get("SMTP_HOST", "")
+    if allow_localhost:
+        if smtp_host != "127.0.0.1" or values.get("SMTP_PORT") != "2525":
+            raise SystemExit(
+                "Isolated startup requires SMTP_HOST=127.0.0.1 and SMTP_PORT=2525 with no listener."
+            )
+        if values.get("ENABLE_EMAIL_AUTOCONFIRM", "").lower() != "true":
+            raise SystemExit(
+                "Isolated startup requires ENABLE_EMAIL_AUTOCONFIRM=true so signup does not send mail."
+            )
+    elif smtp_host in {"127.0.0.1", "localhost", "::1"}:
+        raise SystemExit("Production SMTP_HOST must be a real mail relay, not loopback.")
     if values.get("FUNCTIONS_VERIFY_JWT", "false").lower() != "false":
         raise SystemExit("FUNCTIONS_VERIFY_JWT must remain false for the Stripe webhook.")
     if values.get("POSTGRES_DB") != "postgres":

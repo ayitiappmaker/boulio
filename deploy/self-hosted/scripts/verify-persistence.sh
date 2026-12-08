@@ -2,14 +2,16 @@
 set -eu
 
 DEPLOY_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-COMPOSE="docker compose --env-file ${DEPLOY_ROOT}/.env -f ${DEPLOY_ROOT}/docker-compose.yml"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=docker.sh
+. "${DEPLOY_ROOT}/scripts/docker.sh"
 
 POSTGRES_DB=$("${DEPLOY_ROOT}/scripts/read-env.py" POSTGRES_DB)
 
 marker=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 
 db_psql() {
-  ${COMPOSE} exec -T db psql \
+  boulio_compose exec -T db psql \
     --username postgres \
     --dbname "${POSTGRES_DB}" \
     --no-password \
@@ -27,8 +29,8 @@ db_psql --command "
   insert into boulio_deploy.persistence_probe (marker) values ('${marker}');
 " >/dev/null
 
-${COMPOSE} restart db
-${COMPOSE} up -d --wait db
+boulio_compose restart db
+boulio_compose up -d --wait db
 
 persisted=$(db_psql --command \
   "select count(*) from boulio_deploy.persistence_probe where marker = '${marker}'")
@@ -40,5 +42,5 @@ fi
 db_psql --command \
   "delete from boulio_deploy.persistence_probe where marker = '${marker}'" >/dev/null
 
-${COMPOSE} up -d --wait auth rest functions gateway
+boulio_compose up -d --wait auth rest functions gateway
 echo "PostgreSQL restart persistence verification: PASS"

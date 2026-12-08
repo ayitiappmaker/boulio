@@ -114,3 +114,22 @@ These remain target-deployment acceptance checks:
 
 No Contabo deployment, production migration, DNS change, or public traffic was
 performed.
+
+## Compatibility corrections
+
+The deployment scripts call `sudo docker` unless they are already running as
+root. They do not add `boulioadmin` to the `docker` group or change the Docker
+socket mode. On this worker, `sudo -n docker version` returned Docker 29.1.3.
+
+`verify.sh` now reads `HostConfig.PortBindings`. An unpublished container
+returned `{}` and passed. A container published as `0.0.0.0:18080:8000` returned
+that binding and failed the check. Both test containers were removed. The
+earlier suite row for unpublished internal ports used the previous check, which
+did not inspect port bindings; that suite was not repeated.
+
+Isolated environment validation passed with the documented `127.0.0.1` URLs,
+`ENABLE_EMAIL_AUTOCONFIRM=true`, and `SMTP_HOST=127.0.0.1` / `SMTP_PORT=2525`.
+The same file was rejected without `--allow-localhost`, with a non-loopback
+SMTP host, with email autoconfirm disabled, and in production mode while SMTP
+still pointed at loopback. The temporary `.env` was deleted. No mail listener
+was started.
