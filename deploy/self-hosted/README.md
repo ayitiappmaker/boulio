@@ -250,6 +250,49 @@ The seeded lottery rows are dated July 2026 and come from a mock feed. The
 results screen shows `Rezilta poko disponib.` for a date that has no
 trustworthy row. Payment stays disabled while Stripe credentials are empty.
 
+## Authentication redirects
+
+GoTrue verifies email links at `/auth/v1/verify`, then redirects the browser to
+the `redirect_to` URL. The app keeps `detectSessionInUrl` off and reads that
+redirect only on `/auth/callback`. `index.js` saves the link and removes it
+from the address bar before Expo Router loads, so the router does not keep
+the confirmation hash. Web registration and password recovery use
+the current site origin plus `/auth/callback`. Native registration and recovery
+use `https://boulio.app/auth/callback`. That page must forward the query and
+hash to `boulio://auth/callback` and must not accept another destination.
+
+Production allowlist, set exactly, with no wildcard:
+
+```sh
+SITE_URL=https://boulio.app
+ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback,boulio://auth/callback
+```
+
+Do not add a localhost origin to the production allowlist. A local web preview
+needs its own GoTrue allowlist entry, for example
+`http://127.0.0.1:8081/auth/callback`, only on an isolated server.
+
+`boulio.app` does not have to serve the Expo application. The minimum hosted
+file is `deploy/auth-callback/index.html`, served at
+`https://boulio.app/auth/callback`. Serve it from the apex site, not from
+`api.boulio.app`. Send `Cache-Control: no-store` and `Referrer-Policy:
+no-referrer`. Do not log the request URI, because a confirmation or recovery
+redirect can carry a token in the query or fragment. The fragment stays in the
+browser. The page opens `boulio://auth/callback` with the same query and
+fragment and offers the same link if the app does not open. It ignores every
+redirect parameter.
+
+Leave `MAILER_URLPATHS_CONFIRMATION` and `MAILER_URLPATHS_RECOVERY` at
+`/auth/v1/verify`. Email confirmation stays disabled
+(`ENABLE_EMAIL_AUTOCONFIRM=false`) in production. Unverified users do not keep
+a session. After the gateway and GoTrue are already running, applying this
+allowlist is a `.env` change followed by recreating only the auth service:
+
+```sh
+cd deploy/self-hosted
+sudo docker compose --env-file .env -f docker-compose.yml up -d --no-deps --force-recreate auth
+```
+
 ## Database initialization and migrations
 
 The official PostgreSQL image creates the Supabase roles and extensions. The

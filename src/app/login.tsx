@@ -48,7 +48,11 @@ export default function LoginScreen() {
         router.replace('/account');
       }
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : t('useSupabaseEmailAndPassword'));
+      if (nextError instanceof Error && nextError.message === 'EMAIL_NOT_CONFIRMED') {
+        setError(t('emailNotConfirmed'));
+      } else {
+        setError(nextError instanceof Error ? nextError.message : t('useSupabaseEmailAndPassword'));
+      }
     } finally {
       setLoading(false);
     }

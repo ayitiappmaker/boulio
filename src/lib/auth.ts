@@ -1,6 +1,33 @@
+import { Platform } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 
+import {
+  failureReason,
+  isAuthCallbackUrl,
+  isRecoveryType,
+  parseAuthCallback,
+  type AuthLinkFailure,
+} from '@/lib/authCallbackUrl';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+
+export const PRODUCTION_AUTH_CALLBACK_URL = 'https://boulio.app/auth/callback';
+export const NATIVE_AUTH_CALLBACK_URL = 'boulio://auth/callback';
+
+export type AuthCallbackResult =
+  | { status: 'verified'; recovery: boolean }
+  | { status: 'error'; reason: AuthLinkFailure };
+
+export function getAuthRedirectUrl(): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/auth/callback`;
+  }
+
+  return PRODUCTION_AUTH_CALLBACK_URL;
+}
+
+export function isEmailVerified(session: Session): boolean {
+  return Boolean(session.user.email_confirmed_at ?? session.user.confirmed_at);
+}
 
 export async function getCurrentSession(): Promise<Session | null> {
   if (!isSupabaseConfigured || !supabase) {
@@ -12,7 +39,17 @@ export async function getCurrentSession(): Promise<Session | null> {
     throw new Error(error.message);
   }
 
-  return data.session ?? null;
+  const session = data.session ?? null;
+  if (!session) {
+    return null;
+  }
+
+  if (!isEmailVerified(session)) {
+    await supabase.auth.signOut();
+    return null;
+  }
+
+  return session;
 }
 
 export function subscribeToSessionChanges(onChange: (session: Session | null) => void) {
@@ -21,6 +58,10 @@ export function subscribeToSessionChanges(onChange: (session: Session | null) =>
   }
 
   const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    if (session && !isEmailVerified(session)) {
+      onChange(null);
+      return;
+    }
     onChange(session);
   });
 
@@ -38,7 +79,12 @@ export async function signInWithEmailPassword(email: string, password: string) {
   });
 
   if (error) {
-    throw new Error(error.message);
+    throw authFailure(error.message);
+  }
+
+  if (data.session && !isEmailVerified(data.session)) {
+    await supabase.auth.signOut();
+    throw new Error('EMAIL_NOT_CONFIRMED');
   }
 
   return data.session ?? null;
@@ -52,10 +98,18 @@ export async function signUpWithEmailPassword(email: string, password: string) {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
+    options: {
+      emailRedirectTo: getAuthRedirectUrl(),
+    },
   });
 
   if (error) {
     throw new Error(error.message);
+  }
+
+  if (data.session && !isEmailVerified(data.session)) {
+    await supabase.auth.signOut();
+    return null;
   }
 
   return data.session ?? null;
@@ -66,12 +120,94 @@ export async function sendPasswordResetEmail(email: string) {
     throw new Error('Supabase is not configured.');
   }
 
-  const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined;
-
-  const { error } = await supabase.auth.resetPasswordForEmail(email, redirectTo ? { redirectTo } : undefined);
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: getAuthRedirectUrl(),
+  });
   if (error) {
     throw new Error(error.message);
   }
+}
+
+export async function updatePassword(password: string) {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) {
+    throw new Error('PASSWORD_UPDATE_FAILED');
+  }
+}
+
+let lastCallbackUrl: string | null = null;
+let lastCallbackResult: Promise<AuthCallbackResult> | null = null;
+
+export function completeAuthCallback(rawUrl: string): Promise<AuthCallbackResult> {
+  if (lastCallbackUrl === rawUrl && lastCallbackResult) {
+    return lastCallbackResult;
+  }
+  lastCallbackUrl = rawUrl;
+  lastCallbackResult = finishAuthCallback(rawUrl);
+  return lastCallbackResult;
+}
+
+async function finishAuthCallback(rawUrl: string): Promise<AuthCallbackResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { status: 'error', reason: 'invalid' };
+  }
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      if (new URL(rawUrl).origin !== window.location.origin) {
+        return { status: 'error', reason: 'invalid' };
+      }
+    } catch {
+      return { status: 'error', reason: 'invalid' };
+    }
+  }
+
+  const parsed = parseAuthCallback(rawUrl);
+  if (parsed.kind === 'error') {
+    return { status: 'error', reason: parsed.reason };
+  }
+
+  if (parsed.kind === 'token_hash') {
+    const { data, error } = await supabase.auth.verifyOtp({
+      token_hash: parsed.tokenHash,
+      type: parsed.otpType,
+    });
+    if (error || !data.session || !isEmailVerified(data.session)) {
+      if (data.session) {
+        await supabase.auth.signOut();
+      }
+      return { status: 'error', reason: failureReason(error?.code, error?.message) };
+    }
+    return { status: 'verified', recovery: isRecoveryType(parsed.otpType) };
+  }
+
+  if (parsed.kind === 'code') {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(parsed.code);
+    if (error || !data.session || !isEmailVerified(data.session)) {
+      if (data.session) {
+        await supabase.auth.signOut();
+      }
+      return { status: 'error', reason: failureReason(error?.code, error?.message) };
+    }
+    return { status: 'verified', recovery: isRecoveryType(parsed.type) };
+  }
+
+  const { data, error } = await supabase.auth.setSession({
+    access_token: parsed.accessToken,
+    refresh_token: parsed.refreshToken,
+  });
+  if (error || !data.session || !isEmailVerified(data.session)) {
+    if (data.session) {
+      await supabase.auth.signOut();
+    }
+    return { status: 'error', reason: failureReason(error?.code, error?.message) };
+  }
+
+  return { status: 'verified', recovery: isRecoveryType(parsed.type) };
 }
 
 export async function signOut() {
@@ -83,4 +219,11 @@ export async function signOut() {
   if (error) {
     throw new Error(error.message);
   }
+}
+
+function authFailure(message: string) {
+  if (/email not confirmed/i.test(message)) {
+    return new Error('EMAIL_NOT_CONFIRMED');
+  }
+  return new Error(message);
 }

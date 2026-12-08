@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="Cache-Control" content="no-store" />
+    <title>Boulio</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: sans-serif;
+        background: #f7f8fa;
+        color: #121417;
+      }
+      main {
+        width: min(28rem, calc(100% - 2rem));
+      }
+      a {
+        color: #0b6b4f;
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>Opening Boulio…</p>
+      <p><a id="open-app" href="boulio://auth/callback">Open Boulio</a></p>
+    </main>
+    <script>
+      (function () {
+        var destination = 'boulio://auth/callback' + window.location.search + window.location.hash;
+        var link = document.getElementById('open-app');
+        if (link) {
+          link.setAttribute('href', destination);
+        }
+        window.location.replace(destination);
+      })();
+    </script>
+  </body>
+</html>

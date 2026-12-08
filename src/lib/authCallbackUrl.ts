@@ -1,0 +1,142 @@
+export type AuthLinkFailure = 'expired' | 'invalid' | 'missing';
+
+export type EmailOtpType = 'signup' | 'invite' | 'magiclink' | 'recovery' | 'email_change' | 'email';
+
+export type ParsedAuthCallback =
+  | { kind: 'error'; reason: AuthLinkFailure }
+  | { kind: 'token_hash'; tokenHash: string; otpType: EmailOtpType }
+  | { kind: 'code'; code: string; type: string | null }
+  | { kind: 'session'; accessToken: string; refreshToken: string; type: string | null };
+
+const OTP_TYPES = new Set<EmailOtpType>(['signup', 'invite', 'magiclink', 'recovery', 'email_change', 'email']);
+
+let pendingAuthCallbackUrl: string | null = null;
+
+const PAYLOAD_KEYS = ['error', 'error_code', 'token_hash', 'code', 'access_token', 'refresh_token'] as const;
+
+export function hasAuthPayload(value: string): boolean {
+  const url = parseUrl(value);
+  if (!url || !isAuthCallbackUrl(value)) {
+    return false;
+  }
+
+  const query = url.searchParams;
+  const hash = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
+  return PAYLOAD_KEYS.some((key) => query.get(key) || hash.get(key));
+}
+
+export function noteAuthCallbackUrl(url: string | null) {
+  if (url && hasAuthPayload(url)) {
+    pendingAuthCallbackUrl = url;
+  }
+}
+
+export function takeAuthCallbackUrl(): string | null {
+  const url = pendingAuthCallbackUrl;
+  pendingAuthCallbackUrl = null;
+  return url;
+}
+
+export function isAuthCallbackUrl(value: string): boolean {
+  const url = parseUrl(value);
+  if (!url) {
+    return false;
+  }
+
+  if (url.protocol === 'boulio:') {
+    const path = callbackPath(url);
+    return path === 'auth/callback' || path === 'callback';
+  }
+
+  if (url.protocol === 'exp:' || url.protocol === 'exps:') {
+    return callbackPath(url).endsWith('auth/callback');
+  }
+
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    return url.pathname.replace(/\/+$/, '') === '/auth/callback';
+  }
+
+  return false;
+}
+
+export function parseAuthCallback(value: string): ParsedAuthCallback {
+  if (!isAuthCallbackUrl(value)) {
+    return { kind: 'error', reason: 'invalid' };
+  }
+
+  const url = parseUrl(value);
+  if (!url) {
+    return { kind: 'error', reason: 'invalid' };
+  }
+
+  const query = url.searchParams;
+  const hash = new URLSearchParams(url.hash.startsWith('#') ? url.hash.slice(1) : url.hash);
+  const read = (name: string) => query.get(name) || hash.get(name);
+  const errorCode = read('error_code');
+  const error = read('error');
+
+  if (error || errorCode) {
+    return { kind: 'error', reason: failureReason(errorCode, read('error_description')) };
+  }
+
+  const type = read('type');
+  const tokenHash = read('token_hash');
+  if (tokenHash) {
+    const otpType = toOtpType(type);
+    if (!otpType) {
+      return { kind: 'error', reason: 'invalid' };
+    }
+    return { kind: 'token_hash', tokenHash, otpType };
+  }
+
+  const code = read('code');
+  if (code) {
+    return { kind: 'code', code, type };
+  }
+
+  const accessToken = hash.get('access_token');
+  const refreshToken = hash.get('refresh_token');
+  if (accessToken && refreshToken) {
+    return { kind: 'session', accessToken, refreshToken, type };
+  }
+
+  return { kind: 'error', reason: 'missing' };
+}
+
+export function failureReason(code: string | null | undefined, message: string | null | undefined): AuthLinkFailure {
+  const value = `${code ?? ''} ${message ?? ''}`.toLowerCase();
+  if (
+    value.includes('expired') ||
+    value.includes('already') ||
+    value.includes('not found') ||
+    value.includes('otp_expired') ||
+    value.includes('flow_state')
+  ) {
+    return 'expired';
+  }
+  return 'invalid';
+}
+
+export function toOtpType(value: string | null): EmailOtpType | null {
+  if (value && OTP_TYPES.has(value as EmailOtpType)) {
+    return value as EmailOtpType;
+  }
+  return null;
+}
+
+export function isRecoveryType(value: string | null): boolean {
+  return value === 'recovery';
+}
+
+function parseUrl(value: string): URL | null {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+function callbackPath(url: URL): string {
+  const path = `${url.hostname}${url.pathname}`.replace(/^\/+|\/+$/g, '');
+  return path.replace(/^--\//, '');
+}

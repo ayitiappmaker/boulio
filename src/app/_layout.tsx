@@ -12,6 +12,7 @@ import {
   type TextProps,
 } from 'react-native';
 import { Tabs, usePathname, useRouter } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
@@ -26,6 +27,7 @@ import {
 
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
+import { hasAuthPayload, noteAuthCallbackUrl } from '@/lib/authCallbackUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import type { Session } from '@supabase/supabase-js';
 import { analyticsClient } from '@/lib/analytics';
@@ -39,7 +41,7 @@ export default function RootLayout() {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const hideTabs = pathname === '/login' || pathname.startsWith('/admin/') || pathname === '/checkout-success';
+  const hideTabs = pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const [session, setSession] = useState<Session | null>(null);
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
@@ -54,6 +56,44 @@ export default function RootLayout() {
   useEffect(() => {
     void hydrateLanguage();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const handle = (url: string | null) => {
+      if (!url || !hasAuthPayload(url)) {
+        return;
+      }
+      noteAuthCallbackUrl(url);
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && hasAuthPayload(window.location.href)) {
+        window.history.replaceState(window.history.state, '', '/auth/callback');
+      }
+      if (pathname !== '/auth/callback') {
+        router.push('/auth/callback');
+      }
+    };
+
+    void Linking.getInitialURL().then((url) => {
+      if (active) {
+        handle(url);
+      }
+    });
+    const subscription = Linking.addEventListener('url', (event) => handle(event.url));
+    const onWebLocation = () => handle(window.location.href);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('hashchange', onWebLocation);
+      window.addEventListener('popstate', onWebLocation);
+    }
+
+    return () => {
+      active = false;
+      subscription.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.removeEventListener('hashchange', onWebLocation);
+        window.removeEventListener('popstate', onWebLocation);
+      }
+    };
+  }, [pathname, router]);
 
   useEffect(() => {
     let active = true;
@@ -192,6 +232,7 @@ export default function RootLayout() {
           <Tabs.Screen name="notifications" options={{ href: null }} />
           <Tabs.Screen name="account" options={{ href: null }} />
           <Tabs.Screen name="login" options={{ href: null }} />
+          <Tabs.Screen name="auth/callback" options={{ href: null }} />
           <Tabs.Screen name="[...requestPath]" options={{ href: null }} />
         </Tabs>
 
