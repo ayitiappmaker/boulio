@@ -133,3 +133,22 @@ The same file was rejected without `--allow-localhost`, with a non-loopback
 SMTP host, with email autoconfirm disabled, and in production mode while SMTP
 still pointed at loopback. The temporary `.env` was deleted. No mail listener
 was started.
+
+## Phase 02D Edge Functions
+
+The four existing function directories are mounted read-only. No second copy
+was added. `./scripts/verify-functions.sh --isolated-auth` passed on the
+loopback stack:
+
+- static mounts and per-function secret allowlist
+- `create-payment` preflight and application payload return `PAYMENT_NOT_ENABLED` with no checkout URL
+- `stripe-webhook` without a webhook secret returns `WEBHOOK_NOT_CONFIGURED`
+- `fulfill-topup` rejects a missing authorization header, an invalid payload, and a wrong admin secret
+- `fulfill-topup` dry run for an unknown order returns `ORDER_NOT_FOUND`
+- `admin-fulfillment-action` denies a missing token and a non-allowlisted user
+- an allowlisted probe user can list orders, including a probe row read back from PostgREST
+- `live_manual` with empty DT One credentials returns `DTONE_NOT_CONFIGURED` and leaves `supplier_status` as `not_sent`
+- an unknown function returns `NOT_FOUND`
+- Edge Runtime logs include `main function started` and do not contain configured secrets
+
+The probe user, probe order, and temporary product mapping were removed. Auth users, orders, and mapped products were all zero before the stack and volumes were deleted. No Stripe or DT One request was sent. The completed port, persistence, and external IPv4 checks were not repeated. This worker again needed its temporary bridge-forwarding exception before GoTrue could reach PostgreSQL; that exception is not part of the repository or the Contabo commands.

@@ -220,10 +220,10 @@ stores the configured JWT lifetime.
 7. Start PostgREST, Edge Runtime, and Envoy and wait for health checks.
 8. Run non-transactional routing and privacy verification.
 
-This replay path is only for a clean database. For migration from hosted
-Supabase, use the approved official dump/restore sequence
-`roles -> schema -> data`, then reconcile the migration ledger. Do not blindly
-combine a full schema restore with repository migration replay.
+This replay path is the V1 database. Keep that clean database. Do not import
+hosted Supabase data unless a later authorized inspection shows valuable
+customer or transaction records. Do not combine a full schema restore with
+repository migration replay.
 
 ## Lifecycle and verification
 
@@ -238,6 +238,9 @@ sudo docker compose --env-file .env config --quiet
 
 # Verify five healthy services, private ports, routes, and the privacy RPC.
 ./scripts/verify.sh
+
+# Verify the four Edge Functions without sending a payment or top-up.
+./scripts/verify-functions.sh
 
 # Maintenance-window test: restart PostgreSQL and prove data persisted.
 ./scripts/verify-persistence.sh
@@ -357,9 +360,46 @@ before directing clients back to hosted Supabase.
 New signing keys invalidate hosted sessions, so users must sign in again after
 cutover. Never recover or reuse the hosted project's signing secrets.
 
+## Edge Function updates
+
+Edge Runtime loads the existing function directories from the repository.
+Do not copy them into `deploy/self-hosted/functions`; those directories are
+only mount points. Compose mounts these read-only paths:
+
+- `supabase/functions/create-payment`
+- `supabase/functions/stripe-webhook`
+- `supabase/functions/fulfill-topup`
+- `supabase/functions/admin-fulfillment-action`
+
+The router in `deploy/self-hosted/functions/main` gives each worker only the
+environment names read by that function. `JWT_SECRET`, `SUPABASE_DB_URL`, and
+`POSTGRES_PASSWORD` stay on the runtime container and are not passed to a
+function. Stripe, webhook, DT One, and fulfillment-admin values are separated
+by function. `FUNCTIONS_VERIFY_JWT` stays `false` because the Stripe webhook
+is unsigned by a user; each function still enforces its own authorization.
+
+On Contabo, check out the reviewed commit and recreate only the function
+runtime and gateway. Run these commands as `boulioadmin`. They use `sudo
+docker` and do not change Docker group membership or socket permissions.
+
+```sh
+cd /opt/boulio/repository
+git fetch origin
+git checkout --detach '<approved-phase-02d-commit>'
+cd deploy/self-hosted
+sudo docker compose --env-file .env up -d --no-deps --force-recreate --wait functions
+sudo docker compose --env-file .env up -d --no-deps --wait gateway
+./scripts/verify-functions.sh
+```
+
+`./scripts/verify-functions.sh --isolated-auth` creates and then deletes a
+probe user. Use it only on the documented loopback stack with
+`ENABLE_EMAIL_AUTOCONFIRM=true` and `SMTP_HOST=127.0.0.1`. Do not use that
+flag on Contabo.
+
 ## Deliberately deferred
 
-- Contabo installation and production database migration
+- Public Contabo cutover and hosted customer-data import
 - DNS and public HTTPS
 - Host reverse-proxy configuration and public rate limits
 - Production SMTP, Stripe, and DT One credentials
