@@ -1,10 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import {
   failureReason,
   hasAuthPayload,
   isAuthCallbackUrl,
   isRecoveryType,
+  isUnverifiedAppScheme,
   parseAuthCallback,
 } from '../src/lib/authCallbackUrl.ts';
+import { isPasswordLongEnough, isPasswordTooShortMessage, MINIMUM_PASSWORD_LENGTH } from '../src/lib/passwordPolicy.ts';
 
 let failed = 0;
 
@@ -22,9 +28,15 @@ const session = parseAuthCallback(sessionUrl);
 check('implicit session', session.kind === 'session' && session.type === 'signup' && !isRecoveryType(session.type));
 check('session tokens present', session.kind === 'session' && session.accessToken === 'access-sample' && session.refreshToken === 'refresh-sample');
 
-const recoveryUrl = 'boulio://auth/callback#access_token=access-sample&refresh_token=refresh-sample&type=recovery';
+const recoveryUrl = 'https://boulio.app/auth/callback?token_hash=hash-sample&type=recovery';
 const recovery = parseAuthCallback(recoveryUrl);
-check('native recovery', recovery.kind === 'session' && recovery.type === 'recovery' && isRecoveryType(recovery.type));
+check('https recovery code', recovery.kind === 'token_hash' && recovery.otpType === 'recovery' && isRecoveryType(recovery.otpType));
+
+const schemeSession = parseAuthCallback('boulio://auth/callback#access_token=access-sample&refresh_token=refresh-sample&type=recovery');
+check('custom scheme session is rejected', schemeSession.kind === 'error' && schemeSession.reason === 'invalid');
+const schemeCode = parseAuthCallback('boulio://auth/callback?token_hash=hash-sample&type=email');
+check('custom scheme one-time code is rejected', schemeCode.kind === 'error' && schemeCode.reason === 'invalid');
+check('custom scheme is unverified', isUnverifiedAppScheme('boulio://auth/callback') && isUnverifiedAppScheme('exp://127.0.0.1:8081/--/auth/callback'));
 
 const expiredUrl = 'http://127.0.0.1:8081/auth/callback?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired';
 const expired = parseAuthCallback(expiredUrl);
@@ -39,8 +51,12 @@ check('invalid link', invalid.kind === 'error' && invalid.reason === 'invalid');
 const tokenHash = parseAuthCallback('https://boulio.app/auth/callback?token_hash=hash-sample&type=email');
 check('token hash', tokenHash.kind === 'token_hash' && tokenHash.otpType === 'email' && tokenHash.tokenHash === 'hash-sample');
 
-const code = parseAuthCallback('exp://127.0.0.1:8081/--/auth/callback?code=code-sample&type=signup');
-check('pkce code', code.kind === 'code' && code.code === 'code-sample');
+const code = parseAuthCallback('https://boulio.app/auth/callback?code=code-sample&type=signup');
+check('https pkce code', code.kind === 'code' && code.code === 'code-sample');
+const expoCode = parseAuthCallback('exp://127.0.0.1:8081/--/auth/callback?code=code-sample&type=signup');
+check('expo scheme code is rejected', expoCode.kind === 'error' && expoCode.reason === 'invalid');
+const foreignHost = parseAuthCallback('https://evil.example/auth/callback?token_hash=hash-sample&type=email');
+check('foreign host is rejected', foreignHost.kind === 'error' && foreignHost.reason === 'invalid');
 
 check('rejects other path', parseAuthCallback('https://boulio.app/login#access_token=access-sample&refresh_token=refresh-sample').kind === 'error');
 check('rejects other scheme', !isAuthCallbackUrl('sms://boulio.app/auth/callback'));
@@ -54,6 +70,29 @@ check('failure classifier', failureReason('otp_expired', null) === 'expired' && 
 
 const openRedirect = parseAuthCallback('https://boulio.app/auth/callback?next=https://evil.example&token_hash=hash-sample&type=signup');
 check('ignores next parameter', openRedirect.kind === 'token_hash' && openRedirect.otpType === 'signup');
+
+check('password minimum is 12', MINIMUM_PASSWORD_LENGTH === 12 && isPasswordLongEnough('123456789012') && !isPasswordLongEnough('12345678901'));
+check('password policy message', isPasswordTooShortMessage('Password should be at least 12 characters') && !isPasswordTooShortMessage('Invalid login credentials'));
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const read = (path: string) => readFileSync(join(root, path), 'utf8');
+const callbackPage = read('deploy/auth-callback/index.html');
+check('fallback page does not use a custom scheme', !callbackPage.includes('boulio://') && !callbackPage.includes('location.search'));
+check('fallback page drops reusable session fragments', callbackPage.includes('access_token=') && callbackPage.includes('refresh_token=') && callbackPage.includes('replaceState'));
+
+const confirmationTemplate = read('deploy/auth-email/confirmation.html');
+const recoveryTemplate = read('deploy/auth-email/recovery.html');
+check('confirmation email is a one-time code', confirmationTemplate.includes('{{ .TokenHash }}') && confirmationTemplate.includes('type=email') && !confirmationTemplate.includes('ConfirmationURL') && !confirmationTemplate.includes('access_token'));
+check('recovery email is a one-time code', recoveryTemplate.includes('{{ .TokenHash }}') && recoveryTemplate.includes('type=recovery') && !recoveryTemplate.includes('ConfirmationURL'));
+
+const compose = read('deploy/self-hosted/docker-compose.yml');
+const exampleEnv = read('deploy/self-hosted/.env.example');
+check('gotrue password minimum is 12', compose.includes('GOTRUE_PASSWORD_MIN_LENGTH: "12"'));
+check('gotrue templates are the one-time email files', compose.includes('https://boulio.app/auth/email/confirmation.html') && compose.includes('https://boulio.app/auth/email/recovery.html'));
+check('production allowlist has no custom scheme', exampleEnv.includes('ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback') && !exampleEnv.includes('boulio://'));
+
+const translations = read('src/lib/i18n.ts');
+check('password length copy is 12 in every language', translations.includes("'Use at least 12 characters.'") && translations.includes("'Sèvi ak omwen 12 karaktè.'") && translations.includes("'Utilisez au moins 12 caractères.'") && translations.includes("'Usa al menos 12 caracteres.'") && translations.includes("'Use pelo menos 12 caracteres.'") && !translations.includes('at least 6') && !translations.includes('omwen 6'));
 
 if (failed > 0) {
   console.error(`${failed} failed`);

@@ -8,8 +8,7 @@ import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
 import { completeAuthCallback, updatePassword, type AuthCallbackResult } from '@/lib/auth';
 import { hasAuthPayload, takeAuthCallbackUrl, type AuthLinkFailure } from '@/lib/authCallbackUrl';
 import { t, useLanguage } from '@/lib/i18n';
-
-const MINIMUM_PASSWORD_LENGTH = 6;
+import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 
 type CallbackView =
   | { state: 'checking' }
@@ -105,7 +104,7 @@ export default function AuthCallbackScreen() {
 
   const savePassword = async () => {
     setFormError(null);
-    if (password.length < MINIMUM_PASSWORD_LENGTH) {
+    if (!isPasswordLongEnough(password)) {
       setFormError(t('passwordTooShort'));
       return;
     }
@@ -120,8 +119,8 @@ export default function AuthCallbackScreen() {
       setPassword('');
       setConfirmPassword('');
       setView({ state: 'password-saved' });
-    } catch {
-      setFormError(t('passwordUpdateFailed'));
+    } catch (error) {
+      setFormError(error instanceof Error && error.message === 'PASSWORD_TOO_SHORT' ? t('passwordTooShort') : t('passwordUpdateFailed'));
     } finally {
       setSaving(false);
     }
@@ -153,8 +152,12 @@ export default function AuthCallbackScreen() {
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
                 autoComplete="new-password"
                 textContentType="newPassword"
+                passwordRules="minlength: 12;"
                 style={styles.input}
               />
             </View>
@@ -165,8 +168,12 @@ export default function AuthCallbackScreen() {
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
                 autoComplete="new-password"
                 textContentType="newPassword"
+                passwordRules="minlength: 12;"
                 style={styles.input}
               />
             </View>

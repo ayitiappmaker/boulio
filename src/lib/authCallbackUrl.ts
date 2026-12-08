@@ -59,6 +59,26 @@ export function isAuthCallbackUrl(value: string): boolean {
   return false;
 }
 
+const TRUSTED_HTTPS_HOSTS = new Set(['boulio.app']);
+
+export function isUnverifiedAppScheme(value: string): boolean {
+  const url = parseUrl(value);
+  if (!url) {
+    return false;
+  }
+  return url.protocol === 'boulio:' || url.protocol === 'exp:' || url.protocol === 'exps:';
+}
+
+function isTrustedWebCallback(url: URL): boolean {
+  if (url.protocol === 'http:') {
+    return url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+  }
+  if (url.protocol === 'https:') {
+    return TRUSTED_HTTPS_HOSTS.has(url.hostname);
+  }
+  return false;
+}
+
 export function parseAuthCallback(value: string): ParsedAuthCallback {
   if (!isAuthCallbackUrl(value)) {
     return { kind: 'error', reason: 'invalid' };
@@ -66,6 +86,14 @@ export function parseAuthCallback(value: string): ParsedAuthCallback {
 
   const url = parseUrl(value);
   if (!url) {
+    return { kind: 'error', reason: 'invalid' };
+  }
+
+  // Custom schemes are not verified by the operating system. Another app can
+  // register boulio:// or exp:// and receive whatever the link carries, so
+  // session tokens and one-time codes are accepted only from a trusted HTTPS
+  // callback or a loopback web preview.
+  if (isUnverifiedAppScheme(value) || !isTrustedWebCallback(url)) {
     return { kind: 'error', reason: 'invalid' };
   }
 

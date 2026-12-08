@@ -252,45 +252,91 @@ trustworthy row. Payment stays disabled while Stripe credentials are empty.
 
 ## Authentication redirects
 
-GoTrue verifies email links at `/auth/v1/verify`, then redirects the browser to
-the `redirect_to` URL. The app keeps `detectSessionInUrl` off and reads that
-redirect only on `/auth/callback`. `index.js` saves the link and removes it
-from the address bar before Expo Router loads, so the router does not keep
-the confirmation hash. Web registration and password recovery use
-the current site origin plus `/auth/callback`. Native registration and recovery
-use `https://boulio.app/auth/callback`. That page must forward the query and
-hash to `boulio://auth/callback` and must not accept another destination.
+Confirmation and recovery emails use a one-time `token_hash`. The app
+exchanges that code with `verifyOtp` on `/auth/callback`. The exchange
+response carries the session. The link itself does not carry an access token
+or a refresh token. `detectSessionInUrl` stays off. `index.js` saves a trusted
+HTTPS callback and removes it from the address bar before Expo Router loads.
 
-Production allowlist, set exactly, with no wildcard:
+The app accepts that callback only from `https://boulio.app` or a loopback
+web preview. It rejects `boulio://`, `exp://`, and any other unverified scheme,
+including a link that contains an access token, a refresh token, or a one-time
+code. A custom scheme is not verified by the operating system, so another
+installed app can register it and receive the link.
+
+Web registration and password recovery use the current site origin plus
+`/auth/callback`. Native registration and recovery use
+`https://boulio.app/auth/callback`. Android App Links are declared for that
+host and path. iOS Universal Links still need a bundle identifier and an Apple
+Team ID; this repository does not contain either value.
+
+Production allowlist, set exactly, with no wildcard and no custom scheme:
 
 ```sh
 SITE_URL=https://boulio.app
-ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback,boulio://auth/callback
+ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback
 ```
 
 Do not add a localhost origin to the production allowlist. A local web preview
 needs its own GoTrue allowlist entry, for example
 `http://127.0.0.1:8081/auth/callback`, only on an isolated server.
 
-`boulio.app` does not have to serve the Expo application. The minimum hosted
-file is `deploy/auth-callback/index.html`, served at
-`https://boulio.app/auth/callback`. Serve it from the apex site, not from
-`api.boulio.app`. Send `Cache-Control: no-store` and `Referrer-Policy:
-no-referrer`. Do not log the request URI, because a confirmation or recovery
-redirect can carry a token in the query or fragment. The fragment stays in the
-browser. The page opens `boulio://auth/callback` with the same query and
-fragment and offers the same link if the app does not open. It ignores every
-redirect parameter.
+Passwords for registration and recovery must be at least 12 characters.
+GoTrue enforces that with `GOTRUE_PASSWORD_MIN_LENGTH=12`. There is no extra
+character-class rule, so a password manager can still generate and fill the
+password. Existing shorter passwords can still be used to sign in. Replacing
+one requires 12 characters.
+
+`boulio.app` does not have to serve the Expo application. Host these files on
+the apex site, not on `api.boulio.app`:
+
+- `deploy/auth-email/confirmation.html` at `https://boulio.app/auth/email/confirmation.html`
+- `deploy/auth-email/recovery.html` at `https://boulio.app/auth/email/recovery.html`
+- `deploy/auth-callback/index.html` at `https://boulio.app/auth/callback`
+
+GoTrue fetches the two email templates when it sends mail. Each template puts
+`token_hash` on `{{ .RedirectTo }}`. If the fetch fails, GoTrue falls back to
+its default `/auth/v1/verify` link, which redirects with a session fragment.
+The fallback page must still not copy that fragment anywhere. Serve the
+callback with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+Do not log the request URI. The page does not open a custom scheme. If the
+installed app is verified for `boulio.app`, the operating system opens the app
+before this page is shown. The page removes an access token or refresh token
+from the address bar if a fallback verify redirect reaches the browser.
 
 Leave `MAILER_URLPATHS_CONFIRMATION` and `MAILER_URLPATHS_RECOVERY` at
-`/auth/v1/verify`. Email confirmation stays disabled
+`/auth/v1/verify` for GoTrue's own verify route. Customer emails use the
+templates above instead of that route. Email confirmation stays disabled
 (`ENABLE_EMAIL_AUTOCONFIRM=false`) in production. Unverified users do not keep
-a session. After the gateway and GoTrue are already running, applying this
-allowlist is a `.env` change followed by recreating only the auth service:
+a session. After the gateway and GoTrue are already running, applying the
+allowlist and the template settings is a recreate of only the auth service:
 
 ```sh
 cd deploy/self-hosted
 sudo docker compose --env-file .env -f docker-compose.yml up -d --no-deps --force-recreate auth
+```
+
+Native email links stay in the browser until the association files below are
+hosted and a new native build is installed. Expo Go cannot claim
+`https://boulio.app`.
+
+Android, after `eas credentials -p android` provides the release SHA-256
+fingerprint, publish `deploy/well-known/assetlinks.json.example` as
+`https://boulio.app/.well-known/assetlinks.json` with content type
+`application/json`. Replace `REPLACE_WITH_RELEASE_CERT_SHA256`. The package
+name is `com.luvme03.boulio`.
+
+iOS still needs the bundle identifier and the Apple Team ID. Add this to the
+Expo iOS config once those exist, then publish the association file as
+`https://boulio.app/.well-known/apple-app-site-association` with content type
+`application/json` and no redirect. Start from
+`deploy/well-known/apple-app-site-association.example`.
+
+```json
+{
+  "bundleIdentifier": "REPLACE_WITH_IOS_BUNDLE_ID",
+  "associatedDomains": ["applinks:boulio.app"]
+}
 ```
 
 ## Database initialization and migrations

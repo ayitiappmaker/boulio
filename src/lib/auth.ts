@@ -8,10 +8,10 @@ import {
   parseAuthCallback,
   type AuthLinkFailure,
 } from '@/lib/authCallbackUrl';
+import { isPasswordLongEnough, isPasswordTooShortMessage } from '@/lib/passwordPolicy';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 
 export const PRODUCTION_AUTH_CALLBACK_URL = 'https://boulio.app/auth/callback';
-export const NATIVE_AUTH_CALLBACK_URL = 'boulio://auth/callback';
 
 export type AuthCallbackResult =
   | { status: 'verified'; recovery: boolean }
@@ -95,6 +95,10 @@ export async function signUpWithEmailPassword(email: string, password: string) {
     throw new Error('Supabase is not configured.');
   }
 
+  if (!isPasswordLongEnough(password)) {
+    throw new Error('PASSWORD_TOO_SHORT');
+  }
+
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
@@ -104,7 +108,7 @@ export async function signUpWithEmailPassword(email: string, password: string) {
   });
 
   if (error) {
-    throw new Error(error.message);
+    throw passwordPolicyError(error.message);
   }
 
   if (data.session && !isEmailVerified(data.session)) {
@@ -133,8 +137,15 @@ export async function updatePassword(password: string) {
     throw new Error('Supabase is not configured.');
   }
 
+  if (!isPasswordLongEnough(password)) {
+    throw new Error('PASSWORD_TOO_SHORT');
+  }
+
   const { error } = await supabase.auth.updateUser({ password });
   if (error) {
+    if (isPasswordTooShortMessage(error.message)) {
+      throw new Error('PASSWORD_TOO_SHORT');
+    }
     throw new Error('PASSWORD_UPDATE_FAILED');
   }
 }
@@ -224,6 +235,13 @@ export async function signOut() {
 function authFailure(message: string) {
   if (/email not confirmed/i.test(message)) {
     return new Error('EMAIL_NOT_CONFIRMED');
+  }
+  return new Error(message);
+}
+
+function passwordPolicyError(message: string) {
+  if (isPasswordTooShortMessage(message)) {
+    return new Error('PASSWORD_TOO_SHORT');
   }
   return new Error(message);
 }

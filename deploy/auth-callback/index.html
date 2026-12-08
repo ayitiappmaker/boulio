@@ -20,25 +20,19 @@
       main {
         width: min(28rem, calc(100% - 2rem));
       }
-      a {
-        color: #0b6b4f;
-        font-weight: 600;
-      }
     </style>
   </head>
   <body>
     <main>
-      <p>Opening Boulio…</p>
-      <p><a id="open-app" href="boulio://auth/callback">Open Boulio</a></p>
+      <p>Ouvri lyen sa a nan aplikasyon Boulio a. Si aplikasyon an pa louvri, enstale dènye vèsyon an epi eseye lyen imèl la ankò.</p>
+      <p>Open this link in the Boulio app. If the app did not open, install the latest version and try the email link again.</p>
     </main>
     <script>
       (function () {
-        var destination = 'boulio://auth/callback' + window.location.search + window.location.hash;
-        var link = document.getElementById('open-app');
-        if (link) {
-          link.setAttribute('href', destination);
+        var hash = window.location.hash;
+        if (hash.indexOf('access_token=') !== -1 || hash.indexOf('refresh_token=') !== -1) {
+          window.history.replaceState(null, '', window.location.pathname);
         }
-        window.location.replace(destination);
       })();
     </script>
   </body>
