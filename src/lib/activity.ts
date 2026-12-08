@@ -13,11 +13,7 @@ export async function fetchMyTopUpOrders(): Promise<TopUpOrderRecord[]> {
     return [];
   }
 
-  try {
-    return await fetchStoredTopUpOrders();
-  } catch {
-    return [];
-  }
+  return fetchStoredTopUpOrders();
 }
 
 export async function fetchMyDataRequests(): Promise<DataRequestRecord[]> {
@@ -26,11 +22,7 @@ export async function fetchMyDataRequests(): Promise<DataRequestRecord[]> {
     return [];
   }
 
-  try {
-    return await fetchStoredDataRequests();
-  } catch {
-    return [];
-  }
+  return fetchStoredDataRequests();
 }
 
 export async function fetchMyActivity(): Promise<ActivitySummary> {

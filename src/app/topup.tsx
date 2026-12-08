@@ -22,7 +22,7 @@ import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
 import { TopUpAmountCard } from '@/components/TopUpAmountCard';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
-import { topUpProducts as mockTopUpProducts } from '@/lib/mockData';
+import { isProductMappedForDtone } from '@/lib/dtoneMapping';
 import { fetchActiveTopUpProducts } from '@/lib/publicData';
 import { createSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
 import { t, useLanguage, type LanguageCode } from '@/lib/i18n';
@@ -43,7 +43,6 @@ import {
 import type { Session } from '@supabase/supabase-js';
 import type { TopUpCarrier, TopUpProduct, UserMode } from '@/lib/types';
 import { analyticsCarrier, trackAnalyticsEvent } from '@/lib/analytics';
-import { isSupabaseConfigured } from '@/lib/supabase';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type SendStep = 1 | 2 | 3 | 4;
@@ -379,10 +378,12 @@ export default function TopUpScreen() {
   const copy = airtimeCopy[language];
   const wideLayout = width >= Layout.desktopBreakpoint;
   const [session, setSession] = useState<Session | null>(null);
-  const [products, setProducts] = useState<TopUpProduct[]>(() => (__DEV__ ? mockTopUpProducts : []));
+  const [products, setProducts] = useState<TopUpProduct[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
+  const [productsLoadFailed, setProductsLoadFailed] = useState(false);
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(false);
+  const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
   const [userMode, setUserMode] = useState<UserMode>(() => getStoredUserMode());
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -437,11 +438,13 @@ export default function TopUpScreen() {
       .then((nextProducts) => {
         if (active) {
           setProducts(nextProducts);
+          setProductsLoadFailed(false);
         }
       })
       .catch(() => {
         if (active) {
-          setProducts(__DEV__ ? mockTopUpProducts : []);
+          setProducts([]);
+          setProductsLoadFailed(true);
         }
       })
       .finally(() => {
@@ -460,21 +463,25 @@ export default function TopUpScreen() {
 
     if (!session) {
       setSavedRecipients([]);
+      setSavedRecipientsError(null);
       setSavedRecipientsLoading(false);
       return undefined;
     }
 
     setSavedRecipientsLoading(true);
+    setSavedRecipientsError(null);
 
     void fetchSavedRecipients()
       .then((nextRecipients) => {
         if (active) {
           setSavedRecipients(nextRecipients);
+          setSavedRecipientsError(null);
         }
       })
       .catch(() => {
         if (active) {
           setSavedRecipients([]);
+          setSavedRecipientsError(t('savedRecipientsLoadFailed'));
         }
       })
       .finally(() => {
@@ -557,11 +564,11 @@ export default function TopUpScreen() {
     };
   }, [session]);
 
-  const activeSendProducts = useMemo(
-    () => products.filter((product) => product.active && isUuid(product.id)),
+  const catalogProducts = useMemo(
+    () => products.filter((product) => product.active),
     [products]
   );
-  const displaySendProducts = useMemo(() => dedupeAirtimeProducts(activeSendProducts), [activeSendProducts]);
+  const displaySendProducts = useMemo(() => dedupeAirtimeProducts(catalogProducts), [catalogProducts]);
   const sendPhoneValid = isValidHaitiMobilePhone(sendPhoneNumber);
   const detectedSendCarrier = sendPhoneValid ? detectHaitiCarrierFromPhone(sendPhoneNumber) : null;
   const confirmedSendCarrier = sendCarrierManual ? sendCarrier : (sendCarrier ?? detectedSendCarrier);
@@ -625,16 +632,16 @@ export default function TopUpScreen() {
 
   const selectedSendProductCandidate =
     products.find((product) => product.id === selectedSendProductId && product.active) ?? null;
-  const selectedSendProductIdIsUuid = Boolean(
-    selectedSendProductCandidate && isUuid(selectedSendProductCandidate.id)
-  );
   const selectedRequestProduct =
     requestBundleProducts.find((product) => product.id === selectedRequestProductId) ?? null;
-  const selectedSendProduct =
-    selectedSendProductIdIsUuid
-      ? resolveSelectedTopUpProduct(activeSendProducts, selectedSendProductCandidate, confirmedSendCarrier)
-      : null;
-  const sendProductSelectionInvalid = Boolean(selectedSendProductCandidate && !selectedSendProductIdIsUuid);
+  const selectedSendProduct = selectedSendProductCandidate
+    ? resolveSelectedTopUpProduct(catalogProducts, selectedSendProductCandidate, confirmedSendCarrier)
+    : null;
+  const sendCheckoutBlocked = Boolean(selectedSendProduct && !isCheckoutReadyProduct(selectedSendProduct));
+  const requestCheckoutBlocked = Boolean(selectedRequestProduct && !isCheckoutReadyProduct(selectedRequestProduct));
+  const visibleSendProductsUnavailable =
+    filteredSendProducts.length > 0 &&
+    filteredSendProducts.every((product) => !isCheckoutReadyProduct(product));
   const carrierMismatch = Boolean(
     selectedSendProduct && confirmedSendCarrier && selectedSendProduct.carrier !== confirmedSendCarrier
   );
@@ -838,8 +845,9 @@ export default function TopUpScreen() {
         const nextRecipients = currentRecipients.filter((recipient) => recipient.id !== result.recipient.id);
         return [result.recipient, ...nextRecipients];
       });
+      setSavedRecipientsError(null);
     } catch {
-      onMessage(t('recipientSaved'));
+      onMessage(t('recipientSaveFailed'));
     }
   };
 
@@ -884,13 +892,8 @@ export default function TopUpScreen() {
   const requestStepLabel = requestStep === 4 ? 'SHARE' : ['RECIPIENT', 'PRODUCT', 'REVIEW'][requestStep - 1];
 
   const confirmSendOrder = async (skipProfileCheck = false) => {
-    if (selectedSendProductCandidate && !selectedSendProductIdIsUuid) {
+    if (!selectedSendProduct || !isCheckoutReadyProduct(selectedSendProduct)) {
       setSendError(copy.productUnavailable);
-      return;
-    }
-
-    if (!selectedSendProduct) {
-      setSendError(t('chooseAProductBeforeContinuing'));
       return;
     }
 
@@ -971,8 +974,8 @@ export default function TopUpScreen() {
   };
 
   const createRequest = async (skipProfileCheck = false) => {
-    if (!selectedRequestProduct) {
-      setRequestError(t('chooseAProductBeforeContinuing'));
+    if (!selectedRequestProduct || !isCheckoutReadyProduct(selectedRequestProduct)) {
+      setRequestError(selectedRequestProduct ? copy.productUnavailable : t('chooseAProductBeforeContinuing'));
       return;
     }
 
@@ -1160,12 +1163,13 @@ export default function TopUpScreen() {
             {sendStep === 2 ? (
               <SectionCard title={copy.recipientTitle} subtitle={copy.recipientSubtitle}>
                 <View style={styles.sectionStack}>
-                  {isSignedIn && (savedRecipientsLoading || savedRecipients.length > 0) ? (
+                  {isSignedIn && (savedRecipientsLoading || savedRecipients.length > 0 || savedRecipientsError) ? (
                     <SavedRecipientsPicker
                       title={copy.savedTitle}
                       subtitle={copy.savedSubtitle}
                       recipients={savedRecipients}
                       loading={savedRecipientsLoading}
+                      error={savedRecipientsError}
                       selectedRecipientId={sendSelectedRecipientId}
                       onSelect={selectSendRecipient}
                     />
@@ -1237,9 +1241,6 @@ export default function TopUpScreen() {
                         .replace('{{selected}}', confirmedSendCarrier ?? '')}
                     </Text>
                   ) : null}
-                  {sendProductSelectionInvalid ? (
-                    <Text accessibilityRole="alert" style={styles.errorText}>{copy.productUnavailable}</Text>
-                  ) : null}
                   {isSignedIn && sendRecipientName.trim() && sendPhoneValid && confirmedSendCarrier ? (
                     <RecipientSaveToggle
                       checked={sendSaveRecipient}
@@ -1247,18 +1248,29 @@ export default function TopUpScreen() {
                       onToggle={() => setSendSaveRecipient((current) => !current)}
                     />
                   ) : null}
+                  {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionRow}>
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} style={styles.actionButtonFlex} />
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => {
-                        if (confirmedSendCarrier) {
-                          trackAnalyticsEvent('recipient_phone_valid', {
-                            flow: sendProductType === 'airtime' ? 'phone_credit' : 'data_bundle',
-                            carrier: analyticsCarrier(confirmedSendCarrier),
-                          });
-                        }
-                        setSendStep(3);
+                        void (async () => {
+                          if (confirmedSendCarrier) {
+                            trackAnalyticsEvent('recipient_phone_valid', {
+                              flow: sendProductType === 'airtime' ? 'phone_credit' : 'data_bundle',
+                              carrier: analyticsCarrier(confirmedSendCarrier),
+                            });
+                          }
+                          if (sendSaveRecipient && confirmedSendCarrier) {
+                            await maybeSaveRecipient(
+                              sendRecipientName.trim(),
+                              sendPhoneNumber,
+                              confirmedSendCarrier,
+                              setSendRecipientMessage
+                            );
+                          }
+                          setSendStep(3);
+                        })();
                       }}
                       disabled={!sendPhoneValid || !confirmedSendCarrier}
                       style={styles.actionButtonFlex}
@@ -1286,6 +1298,10 @@ export default function TopUpScreen() {
                       style={styles.input}
                     />
                   </View>
+                  {visibleSendProductsUnavailable ? (
+                    <Text accessibilityRole="alert" style={styles.errorText}>{copy.noCheckoutProducts}</Text>
+                  ) : null}
+                  {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.productGrid}>
                     {filteredSendProducts.length ? (
                       filteredSendProducts.map((product) => (
@@ -1319,9 +1335,9 @@ export default function TopUpScreen() {
                       ))
                     ) : productsLoading ? (
                       <Text style={styles.emptyText}>{copy.loadingProducts}</Text>
-                    ) : !isSupabaseConfigured && !__DEV__ ? (
-                      <Text style={styles.emptyText}>{copy.catalogUnavailable}</Text>
-                    ) : activeSendProducts.length === 0 ? (
+                    ) : productsLoadFailed ? (
+                      <Text accessibilityRole="alert" style={styles.errorText}>{copy.catalogUnavailable}</Text>
+                    ) : catalogProducts.length === 0 ? (
                       <Text style={styles.emptyText}>{copy.noCheckoutProducts}</Text>
                     ) : (
                       <Text style={styles.emptyText}>{copy.noMatchingProducts}</Text>
@@ -1332,7 +1348,7 @@ export default function TopUpScreen() {
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => setSendStep(4)}
-                      disabled={!selectedSendProduct || carrierMismatch}
+                      disabled={!selectedSendProduct || carrierMismatch || sendCheckoutBlocked}
                       style={styles.actionButtonFlex}
                     />
                   </View>
@@ -1356,6 +1372,9 @@ export default function TopUpScreen() {
                       })}
                     </Text>
                   ) : null}
+                  {sendCheckoutBlocked ? (
+                    <Text accessibilityRole="alert" style={styles.errorText}>{copy.productUnavailable}</Text>
+                  ) : null}
                   {sendError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendError}</Text> : null}
                   {sendPaymentNotice ? <Text style={styles.noteText}>{sendPaymentNotice}</Text> : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
@@ -1364,7 +1383,7 @@ export default function TopUpScreen() {
                     <PrimaryButton
                       label={copy.continueToPayment}
                       onPress={() => void confirmSendOrder()}
-                      disabled={sendSubmitting || !selectedSendProduct || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
+                      disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
                       style={styles.actionButtonFlex}
                     />
                   </View>
@@ -1478,6 +1497,10 @@ export default function TopUpScreen() {
                           style={styles.input}
                         />
                       </View>
+                      {filteredRequestProducts.length > 0 &&
+                      filteredRequestProducts.every((product) => !isCheckoutReadyProduct(product)) ? (
+                        <Text accessibilityRole="alert" style={styles.errorText}>{copy.noCheckoutProducts}</Text>
+                      ) : null}
                       <View style={styles.productGrid}>
                         {filteredRequestProducts.length ? (
                           filteredRequestProducts.map((product) => (
@@ -1498,6 +1521,10 @@ export default function TopUpScreen() {
                               }}
                             />
                           ))
+                        ) : productsLoading ? (
+                          <Text style={styles.emptyText}>{copy.loadingProducts}</Text>
+                        ) : productsLoadFailed ? (
+                          <Text accessibilityRole="alert" style={styles.errorText}>{copy.catalogUnavailable}</Text>
                         ) : (
                           <Text style={styles.emptyText}>{t('noMatchingProducts')}</Text>
                         )}
@@ -1533,6 +1560,9 @@ export default function TopUpScreen() {
                         </>
                       ) : (
                         <>
+                          {requestCheckoutBlocked ? (
+                            <Text accessibilityRole="alert" style={styles.errorText}>{copy.productUnavailable}</Text>
+                          ) : null}
                           {requestError ? <Text style={styles.errorText}>{requestError}</Text> : null}
                           <View style={styles.actionRow}>
                             <PrimaryButton
@@ -1543,7 +1573,7 @@ export default function TopUpScreen() {
                             <PrimaryButton
                               label={t('createRequestLink')}
                               onPress={createRequest}
-                              disabled={requestBusy || !selectedRequestProduct || !requestPhoneValid}
+                              disabled={requestBusy || !selectedRequestProduct || requestCheckoutBlocked || !requestPhoneValid}
                               style={styles.actionButtonFlex}
                             />
                           </View>
@@ -1655,6 +1685,7 @@ function SavedRecipientsPicker({
   subtitle,
   recipients,
   loading,
+  error,
   selectedRecipientId,
   onSelect,
 }: {
@@ -1662,6 +1693,7 @@ function SavedRecipientsPicker({
   subtitle: string;
   recipients: SavedRecipientRecord[];
   loading: boolean;
+  error: string | null;
   selectedRecipientId: string | null;
   onSelect: (recipient: SavedRecipientRecord) => void;
 }) {
@@ -1674,7 +1706,10 @@ function SavedRecipientsPicker({
         </View>
       </View>
       {loading ? <Text style={styles.loadingText}>{t('loadingSavedRecipients')}</Text> : null}
-      {!loading && recipients.length === 0 ? (
+      {!loading && error ? (
+        <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+      ) : null}
+      {!loading && !error && recipients.length === 0 ? (
         <Text style={styles.emptyText}>{t('noSavedRecipients')}</Text>
       ) : null}
       <View style={styles.savedRecipientList}>
@@ -1810,6 +1845,10 @@ function formatHaitiPhoneForReview(value: string) {
 
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function isCheckoutReadyProduct(product: TopUpProduct) {
+  return isUuid(product.id) && isProductMappedForDtone(product);
 }
 
 const styles = StyleSheet.create({

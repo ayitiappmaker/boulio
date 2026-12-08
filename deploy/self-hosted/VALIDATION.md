@@ -221,3 +221,10 @@ rejected signup with `Failed to fetch` after the client had initialized. The
 allow list now includes `x-supabase-api-version`. A development-client signup
 then returned a session, and sign-out cleared it. The synthetic auth users
 were deleted. This was not applied to Contabo.
+
+PostgREST reads from the same browser client also send `Accept-Profile`.
+Writes send `Content-Profile` and `Prefer`. Those names were still absent
+from the allow list, so catalog and saved-recipient requests failed in the
+browser with `TypeError: Failed to fetch` while authentication continued to
+work. The allow list now includes `accept-profile`, `content-profile`,
+`prefer`, and `range`. Recreate only the gateway after this change.
