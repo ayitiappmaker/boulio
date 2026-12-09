@@ -47,3 +47,6 @@ example
 /ios
 /android
 supabase/.temp/
+
+# Local encrypted backups must not be committed.
+deploy/self-hosted/backups/

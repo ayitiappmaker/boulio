@@ -107,7 +107,7 @@ These remain target-deployment acceptance checks:
 - external IPv4 and IPv6 probes from a second machine;
 - production SMTP delivery and password-recovery email;
 - host reverse proxy, TLS, HSTS, DNS, and per-client rate limits;
-- encrypted off-host backup and full clean restore drill;
+- production off-site backup destination, cron, and failure alert on Contabo;
 - hosted Supabase roles/schema/data migration;
 - sustained load, swap, disk-growth, restart, RPO, and RTO measurements;
 - live Stripe or DT One calls, which are explicitly outside this phase.
@@ -197,6 +197,42 @@ route check while booting; that check passed and was not treated as a new
 infrastructure investigation. The worker again needed its temporary
 bridge-forwarding exception before GoTrue could reach PostgreSQL. Do not apply
 that exception on Contabo.
+
+## Phase 02F backup and recovery
+
+`scripts/backup.py` and `scripts/drill-backup-restore.sh` ran on an isolated
+stack at 11:02 PM America/Chicago on December 8, 2026. No production container,
+production volume, or `.env` was present. The restore target used a separate
+container, volume, and network, and it published no host port. The stack,
+volumes, environment file, key, and inventory files were removed afterward.
+
+The backup completed in 1.167 seconds and produced 249,536 bytes of ciphertext.
+A deep check decrypted it and listed 558 archive entries, including table data
+for `auth`, `public`, and `boulio_deploy`. The local off-site copy was
+hash-checked. Remote transport is `scp` with strict host-key checking; this
+worker did not copy to a second machine. Database restore completed in 1.070
+seconds. The restored inventory matched the source: 1 auth user, 37 tables, 1
+drill marker row, 10 schemas, 13 roles, role-password fingerprints, grants,
+functions, and row-level security flags. `wal_level` was `logical`,
+`archive_mode` was `off`, and `archive_timeout` was `0`.
+
+Eleven retained copies are 0.002745 decimal GB. Inside Cloudflare R2's 10
+GB-month Standard allowance that estimated storage cost is $0 per month. No R2
+account was created. WAL archiving stays disabled until an archive destination
+is tested. With a daily backup, the recovery point objective is 24 hours. The
+recovery time objective for the database restore is 1.070 seconds; full VPS
+rebuild steps outside that restore were not timed.
+
+This worker again needed its temporary bridge-forwarding exception before
+GoTrue could reach PostgreSQL. Do not apply that exception on Contabo.
+
+Keep the logical restore order, clean restore volumes, the pinned PostgreSQL
+image, seven daily and four weekly copies, the loopback gateway, and the
+12-character password minimum. The scripts, encryption, integrity check,
+off-site copy, failure exit, measured objectives, and secrets bundle are the
+improvement over the previous written procedure. Do not keep an undocumented
+manual dump, and do not enable `archive_mode` before an archive destination
+has been tested.
 
 ## Development web environment
 

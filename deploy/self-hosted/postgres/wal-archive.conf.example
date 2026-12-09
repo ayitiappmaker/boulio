@@ -1,0 +1,17 @@
+# Not loaded by Compose. Do not enable archive_mode until an archive
+# destination has been tested. A failing archive_command fills the disk and
+# stalls commits.
+#
+# Logical backups from scripts/backup.py are the recovery method while Stripe
+# and DT One stay disabled. A daily run has a recovery point objective of up
+# to 24 hours.
+#
+# Before live payments, point-in-time recovery needs archive_mode=on and
+# archive_timeout of 60s (or 300s, which is still under 15 minutes), plus
+# periodic physical base backups. The pinned image already reports
+# wal_level=logical; do not lower it. archive_command must encrypt the
+# segment and fail closed. Keep the encryption key out of this file and out
+# of the archive directory.
+
+archive_mode = on
+archive_timeout = 60s
