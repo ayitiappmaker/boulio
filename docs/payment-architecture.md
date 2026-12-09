@@ -67,7 +67,13 @@ The webhook should:
 
 For a top-up order, `checkout.session.completed` is the only event that can mark the order paid. Before that write, the server checks the webhook signature, the expected livemode, `payment_status=paid`, the Boulio order id, the stored Checkout session id, the integer cent amount, and the currency. A mismatch leaves the order unpaid and does not start supplier fulfillment. `payment_intent.succeeded` does not mark a top-up order paid.
 
-Checkout creation claims the order in the database first. One order has one payable Checkout session. A repeated request reuses that session. An interrupted creation retries the same server-generated Stripe idempotency key. An expired session can be replaced. An already paid order is rejected. The charged amount comes from `topup_orders.total_usd`.
+Checkout creation claims the order in the database first. One order has one payable Checkout session. A repeated request reuses that session. The charged amount comes from `topup_orders.total_usd`.
+
+A locally expired timestamp does not authorize a new session. The server reads the previous session from Stripe. A paid session is recorded with the same amount, currency, and session checks. An open session is reused, or expired through Stripe when it has no reusable URL. A replacement is created only after Stripe reports that the previous session is expired. If Stripe cannot be checked, checkout fails and leaves the order unchanged.
+
+Stripe keeps idempotency results for 24 hours. An interrupted attempt retries its server-generated key only while that attempt is less than 23 hours old. After that, the server searches Stripe before it will create another session.
+
+Webhook signatures must include a timestamp within five minutes of the server clock. A missing, malformed, stale, or future timestamp is rejected. A database failure while recording a successful payment returns an error so the event is not acknowledged.
 
 ## Status transition plan
 

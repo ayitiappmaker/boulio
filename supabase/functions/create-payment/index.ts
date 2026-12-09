@@ -24,6 +24,8 @@ import {
   type CheckoutClaim,
   type SaveCheckoutResult,
   type StripeCheckoutSession,
+  type StripeLookup,
+  type StripeSessionSnapshot,
 } from '../_shared/paymentIntegrity.ts';
 
 type PaymentTargetType = 'topup_order' | 'data_request';
@@ -140,6 +142,30 @@ Deno.serve(async (req) => {
           p_session_id: input.sessionId,
           p_session_url: input.sessionUrl,
           p_expires_at: input.expiresAt,
+        }),
+      retrieveSession: (sessionId) => retrieveStripeCheckoutSession(stripeSecretKey, sessionId),
+      searchSessions: (orderId) => searchStripeCheckoutSessions(stripeSecretKey, orderId),
+      expireSession: (sessionId) => expireStripeCheckoutSession(stripeSecretKey, sessionId),
+      confirmPayment: (input) =>
+        callRpc(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+          p_order_id: input.orderId,
+          p_user_id: input.userId,
+          p_session_id: input.sessionId,
+          p_payment_intent_id: input.paymentIntentId,
+          p_amount_cents: input.amountCents,
+          p_currency: input.currency,
+        }),
+      beginReplacement: (input) =>
+        callRpc<CheckoutClaim>(baseUrl, serviceRoleKey, 'begin_topup_checkout_replacement', {
+          p_order_id: targetId,
+          p_user_id: authUser.id,
+          p_expected_attempt: input.expectedAttempt,
+          p_expected_session_id: input.expectedSessionId,
+        }),
+      claimAgain: () =>
+        callRpc<CheckoutClaim>(baseUrl, serviceRoleKey, 'claim_topup_checkout', {
+          p_order_id: targetId,
+          p_user_id: authUser.id,
         }),
     });
 
@@ -266,6 +292,81 @@ function isEligibleDataRequest(requestRow: DataRequestRow) {
     requestRow.public_status !== 'cancelled' &&
     requestRow.internal_status !== 'completed'
   );
+}
+
+async function retrieveStripeCheckoutSession(stripeSecretKey: string, sessionId: string): Promise<StripeLookup<StripeSessionSnapshot>> {
+  return readStripeLookup(
+    await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { Authorization: `Bearer ${stripeSecretKey}` },
+    })
+  );
+}
+
+async function searchStripeCheckoutSessions(stripeSecretKey: string, orderId: string): Promise<StripeLookup<StripeSessionSnapshot[]>> {
+  const query = `client_reference_id:'${orderId}'`;
+  const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/search?query=${encodeURIComponent(query)}`, {
+    headers: { Authorization: `Bearer ${stripeSecretKey}` },
+  });
+  if (!response.ok) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const body = (await response.json().catch(() => null)) as { data?: unknown[] } | null;
+  if (!body || !Array.isArray(body.data)) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const sessions = body.data.map(readStripeSession).filter((session): session is StripeSessionSnapshot => session !== null);
+  if (sessions.length !== body.data.length) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  return { ok: true, value: sessions };
+}
+
+async function expireStripeCheckoutSession(stripeSecretKey: string, sessionId: string): Promise<StripeLookup<StripeSessionSnapshot>> {
+  return readStripeLookup(
+    await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${stripeSecretKey}` },
+    })
+  );
+}
+
+async function readStripeLookup(response: Response): Promise<StripeLookup<StripeSessionSnapshot>> {
+  if (!response.ok) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const session = readStripeSession(await response.json().catch(() => null));
+  if (!session) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  return { ok: true, value: session };
+}
+
+function readStripeSession(value: unknown): StripeSessionSnapshot | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== 'string' || typeof record.status !== 'string') {
+    return null;
+  }
+  const paymentIntent = record.payment_intent;
+  const paymentIntentId =
+    typeof paymentIntent === 'string'
+      ? paymentIntent
+      : paymentIntent && typeof paymentIntent === 'object' && typeof (paymentIntent as { id?: unknown }).id === 'string'
+        ? (paymentIntent as { id: string }).id
+        : null;
+
+  return {
+    id: record.id,
+    status: record.status,
+    paymentStatus: typeof record.payment_status === 'string' ? record.payment_status : null,
+    amountTotal: typeof record.amount_total === 'number' ? record.amount_total : null,
+    currency: typeof record.currency === 'string' ? record.currency : null,
+    url: typeof record.url === 'string' ? record.url : null,
+    expiresAt: typeof record.expires_at === 'number' ? new Date(record.expires_at * 1000).toISOString() : null,
+    paymentIntentId,
+  };
 }
 
 async function createTopupCheckoutSession({

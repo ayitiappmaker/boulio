@@ -14,7 +14,7 @@
 // stored total, currency, order, and Checkout session all match.
 
 import {
-  confirmationResponse,
+  acknowledgeTopupPayment,
   evaluateTopupCheckoutCompleted,
   parseExpectedLivemode,
   usdToCents,
@@ -106,8 +106,8 @@ Deno.serve(async (req) => {
   const rawBody = await req.text();
   const signature = req.headers.get('stripe-signature');
   const verified = await verifyStripeSignature(rawBody, signature, webhookSecret);
-  if (!verified) {
-    return jsonResponse(400, { ok: false, code: 'INVALID_SIGNATURE' }, corsHeaders);
+  if (!verified.ok) {
+    return jsonResponse(400, { ok: false, code: verified.code }, corsHeaders);
   }
 
   const event = parseStripeEvent(rawBody);
@@ -182,7 +182,7 @@ async function handleCheckoutSessionCompleted(
       p_amount_cents: decision.amountCents,
       p_currency: decision.currency,
     });
-    const response = confirmationResponse(confirmed?.result);
+    const response = acknowledgeTopupPayment(confirmed);
     return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
   }
 
