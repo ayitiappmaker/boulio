@@ -10,12 +10,15 @@
 // Stripe webhook events are the source of truth for payment completion once
 // test checkout is enabled. This function verifies the webhook signature,
 // applies idempotent status updates, and does not trigger fulfillment.
-// A top-up order is marked paid only by checkout.session.completed after the
-// stored total, currency, order, and Checkout session all match.
+// A native top-up payment is marked paid only by payment_intent.succeeded after
+// the stored total, amount received, currency, order, owner, and PaymentIntent
+// all match. A hosted Checkout session still uses the same confirmation
+// function when that session is the order's only payable object.
 
 import {
   acknowledgeTopupPayment,
   evaluateTopupCheckoutCompleted,
+  evaluateTopupPaymentIntentSucceeded,
   parseExpectedLivemode,
   usdToCents,
   verifyStripeSignature,
@@ -43,6 +46,8 @@ type StripeEventObject = {
   payment_status?: string;
   status?: string;
   amount_total?: number | null;
+  amount?: number | null;
+  amount_received?: number | null;
   currency?: string | null;
   payment_intent?: string | { id?: string | null } | null;
   metadata?: Record<string, string | undefined>;
@@ -226,15 +231,30 @@ async function handlePaymentIntentSucceeded(
 
   if (targetType === 'topup_order') {
     const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (order && isPaidOrProcessingTopUpOrder(order)) {
-      return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
+    const decision = evaluateTopupPaymentIntentSucceeded({
+      status: eventObject.status,
+      metadata,
+      paymentIntentId,
+      amount: eventObject.amount,
+      amountReceived: eventObject.amount_received,
+      currency: eventObject.currency,
+      expectedCents: order ? usdToCents(order.total_usd) : null,
+      environment: stripeEnvironment,
+    });
+    if (!decision.confirm || !decision.orderId || !decision.userId || !decision.paymentIntentId || decision.amountCents == null) {
+      return jsonResponse(decision.httpStatus, { ok: decision.ok, code: decision.code, message: decision.message }, corsHeaders);
     }
 
-    return jsonResponse(
-      200,
-      { ok: true, code: 'IGNORED', message: 'Checkout session completion confirms a top-up payment.' },
-      corsHeaders
-    );
+    const confirmed = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+      p_order_id: decision.orderId,
+      p_user_id: decision.userId,
+      p_session_id: null,
+      p_payment_intent_id: decision.paymentIntentId,
+      p_amount_cents: decision.amountCents,
+      p_currency: decision.currency,
+    });
+    const response = acknowledgeTopupPayment(confirmed);
+    return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
   }
 
   const requestRow = await fetchDataRequestByIdOrCode(baseUrl, serviceRoleKey, targetId);

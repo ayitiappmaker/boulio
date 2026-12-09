@@ -65,20 +65,22 @@ The webhook should:
 - be idempotent when Stripe retries the same event
 - reject unverified or live-mode events during the test-mode phase
 
-For a top-up order, `checkout.session.completed` is the only event that can mark the order paid. Before that write, the server checks the webhook signature, the expected livemode, `payment_status=paid`, the Boulio order id, the stored Checkout session id, the integer cent amount, and the currency. A mismatch leaves the order unpaid and does not start supplier fulfillment. `payment_intent.succeeded` does not mark a top-up order paid.
+For a top-up order, `payment_intent.succeeded` is the event that marks a native payment paid. Before that write, the server checks the webhook signature and its five-minute timestamp, the expected livemode, the environment, the order, the owner, the stored PaymentIntent, the integer cent amount, the amount received, and the currency. A mismatch leaves the order unpaid and does not start supplier fulfillment. A failed database write returns an error so Stripe retries the event.
 
-Checkout creation claims the order in the database first. One order has one payable Checkout session. A repeated request reuses that session. The charged amount comes from `topup_orders.total_usd`.
+The approved customer screen shows the recipient value in HTG first and the total customer payment in USD second, on a white background with Boulio emerald `#08664C`. PaymentSheet itself is not part of this change. Stripe continues to collect card details.
 
-A locally expired timestamp does not authorize a new session. The server reads the previous session from Stripe. A paid session is recorded with the same amount, currency, and session checks. An open session is reused, or expired through Stripe when it has no reusable URL. A replacement is created only after Stripe reports that the previous session is expired. If Stripe cannot be checked, checkout fails and leaves the order unchanged.
+Top-up creation claims the order in the database first. One order has one payable Stripe object. A new top-up payment is a PaymentIntent for the stored `total_usd`, in integer cents, with automatic capture and the card payment method. The client secret is returned only to the authenticated owner and is not stored. A repeated request reuses a PaymentIntent that can still be paid. A succeeded PaymentIntent is recorded instead of creating another one. `processing` and any uncertain status stop the request. A replacement is created only after Stripe reports the previous PaymentIntent is canceled, or an existing hosted Checkout session can no longer accept payment. If Stripe cannot be checked, the order stays unchanged.
 
-Stripe keeps idempotency results for 24 hours. An interrupted attempt retries its server-generated key only while that attempt is less than 23 hours old. After that, the server searches Stripe before it will create another session.
+An open hosted Checkout session blocks a PaymentIntent for that same order. Top-up checkout no longer creates a second Checkout Session. Data-request checkout is unchanged.
 
-Webhook signatures must include a timestamp within five minutes of the server clock. A missing, malformed, stale, or future timestamp is rejected. A database failure while recording a successful payment returns an error so the event is not acknowledged.
+Stripe keeps idempotency results for 24 hours. An interrupted attempt retries its server-generated key only while that attempt is less than 23 hours old. After that, the server does not create another PaymentIntent until the previous attempt can be reconciled from its stored id. It does not use Stripe search.
+
+Webhook signatures must include a timestamp within five minutes of the server clock. A missing, malformed, stale, or future timestamp is rejected.
 
 ## Status transition plan
 
 ### Top-up orders
-- `pending_payment` to `paid` after a matching Checkout payment is confirmed
+- `pending_payment` to `paid` after a matching PaymentIntent is confirmed
 - `paid` to `processing` when supplier fulfillment begins
 - `processing` to `completed` when fulfillment succeeds
 - `payment_intent.payment_failed` keeps the order unpaid or failed, depending on final schema rules

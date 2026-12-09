@@ -1,6 +1,6 @@
 // Supabase Edge Function: create-payment
 //
-// Stripe Checkout with an explicit test/live environment guard.
+// Stripe payments with an explicit test/live environment guard.
 // Required environment variables:
 // - SUPABASE_URL
 // - SUPABASE_SERVICE_ROLE_KEY
@@ -9,21 +9,18 @@
 // - CHECKOUT_SUCCESS_URL
 // - CHECKOUT_CANCEL_URL
 //
-// The function reads the stored order/request amount from Supabase and creates
-// a Stripe Checkout Session in test mode. It never trusts client-submitted
-// amounts and never marks anything paid.
-//
-// A top-up order gets one payable Checkout session. The session id and the
-// server-generated idempotency key are stored on that order.
+// The function reads the stored order/request amount from Supabase. A top-up
+// order gets one PaymentIntent. Data requests still use a Checkout Session.
+// It never trusts client-submitted amounts, never stores a client secret, and
+// never marks anything paid.
 
 import {
-  buildStripeCheckoutParams,
+  buildStripePaymentIntentParams,
   parseExpectedLivemode,
-  prepareTopupCheckout,
+  prepareTopupPayment,
   stripeKeyMatchesExpectedMode,
   type CheckoutClaim,
-  type SaveCheckoutResult,
-  type StripeCheckoutSession,
+  type PaymentIntentSnapshot,
   type StripeLookup,
   type StripeSessionSnapshot,
 } from '../_shared/paymentIntegrity.ts';
@@ -122,30 +119,21 @@ Deno.serve(async (req) => {
       return jsonResponse(503, { ok: false, code: 'CHECKOUT_UNAVAILABLE', message: 'Checkout could not be started.' }, corsHeaders);
     }
 
-    const preparation = await prepareTopupCheckout({
+    const preparation = await prepareTopupPayment({
       claim,
       userId: authUser.id,
       environment: stripeEnvironment,
-      createSession: (request) =>
-        createTopupCheckoutSession({
-          stripeSecretKey,
-          successUrl,
-          cancelUrl,
-          request,
-          customerEmail: authUser.email ?? undefined,
-        }),
-      saveSession: (input) =>
-        callRpc<SaveCheckoutResult>(baseUrl, serviceRoleKey, 'save_topup_checkout_session', {
+      createPaymentIntent: (request) => createTopupPaymentIntent(stripeSecretKey, request),
+      savePaymentIntent: (input) =>
+        callRpc(baseUrl, serviceRoleKey, 'save_topup_payment_intent', {
           p_order_id: input.orderId,
           p_user_id: input.userId,
           p_idempotency_key: input.idempotencyKey,
-          p_session_id: input.sessionId,
-          p_session_url: input.sessionUrl,
-          p_expires_at: input.expiresAt,
+          p_payment_intent_id: input.paymentIntentId,
         }),
+      retrievePaymentIntent: (paymentIntentId) => retrieveStripePaymentIntent(stripeSecretKey, paymentIntentId),
+      cancelPaymentIntent: (paymentIntentId) => cancelStripePaymentIntent(stripeSecretKey, paymentIntentId),
       retrieveSession: (sessionId) => retrieveStripeCheckoutSession(stripeSecretKey, sessionId),
-      searchSessions: (orderId) => searchStripeCheckoutSessions(stripeSecretKey, orderId),
-      expireSession: (sessionId) => expireStripeCheckoutSession(stripeSecretKey, sessionId),
       confirmPayment: (input) =>
         callRpc(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
           p_order_id: input.orderId,
@@ -156,10 +144,11 @@ Deno.serve(async (req) => {
           p_currency: input.currency,
         }),
       beginReplacement: (input) =>
-        callRpc<CheckoutClaim>(baseUrl, serviceRoleKey, 'begin_topup_checkout_replacement', {
+        callRpc<CheckoutClaim>(baseUrl, serviceRoleKey, 'begin_topup_payment_replacement', {
           p_order_id: targetId,
           p_user_id: authUser.id,
           p_expected_attempt: input.expectedAttempt,
+          p_expected_payment_intent_id: input.expectedPaymentIntentId,
           p_expected_session_id: input.expectedSessionId,
         }),
       claimAgain: () =>
@@ -176,11 +165,11 @@ Deno.serve(async (req) => {
             ok: true,
             code: preparation.code,
             message:
-              preparation.code === 'CHECKOUT_SESSION_REUSED'
-                ? 'Existing checkout session reused.'
-                : `${stripeEnvironment === 'live' ? 'Live' : 'Test'} checkout session created.`,
-            checkout_url: preparation.checkoutUrl,
-            session_id: preparation.sessionId,
+              preparation.code === 'PAYMENT_INTENT_REUSED'
+                ? 'Existing payment reused.'
+                : `${stripeEnvironment === 'live' ? 'Live' : 'Test'} payment ready.`,
+            client_secret: preparation.clientSecret,
+            payment_intent_id: preparation.paymentIntentId,
           }
         : {
             ok: false,
@@ -294,43 +283,56 @@ function isEligibleDataRequest(requestRow: DataRequestRow) {
   );
 }
 
-async function retrieveStripeCheckoutSession(stripeSecretKey: string, sessionId: string): Promise<StripeLookup<StripeSessionSnapshot>> {
-  return readStripeLookup(
-    await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+async function retrieveStripePaymentIntent(stripeSecretKey: string, paymentIntentId: string): Promise<StripeLookup<PaymentIntentSnapshot>> {
+  return readPaymentIntentLookup(
+    await fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}`, {
       headers: { Authorization: `Bearer ${stripeSecretKey}` },
     })
   );
 }
 
-async function searchStripeCheckoutSessions(stripeSecretKey: string, orderId: string): Promise<StripeLookup<StripeSessionSnapshot[]>> {
-  const query = `client_reference_id:'${orderId}'`;
-  const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/search?query=${encodeURIComponent(query)}`, {
-    headers: { Authorization: `Bearer ${stripeSecretKey}` },
-  });
-  if (!response.ok) {
-    return { ok: false, reason: 'unavailable' };
-  }
-  const body = (await response.json().catch(() => null)) as { data?: unknown[] } | null;
-  if (!body || !Array.isArray(body.data)) {
-    return { ok: false, reason: 'unavailable' };
-  }
-  const sessions = body.data.map(readStripeSession).filter((session): session is StripeSessionSnapshot => session !== null);
-  if (sessions.length !== body.data.length) {
-    return { ok: false, reason: 'unavailable' };
-  }
-  return { ok: true, value: sessions };
-}
-
-async function expireStripeCheckoutSession(stripeSecretKey: string, sessionId: string): Promise<StripeLookup<StripeSessionSnapshot>> {
-  return readStripeLookup(
-    await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}/expire`, {
+async function cancelStripePaymentIntent(stripeSecretKey: string, paymentIntentId: string): Promise<StripeLookup<PaymentIntentSnapshot>> {
+  return readPaymentIntentLookup(
+    await fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}/cancel`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${stripeSecretKey}` },
     })
   );
 }
 
-async function readStripeLookup(response: Response): Promise<StripeLookup<StripeSessionSnapshot>> {
+async function readPaymentIntentLookup(response: Response): Promise<StripeLookup<PaymentIntentSnapshot>> {
+  if (!response.ok) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const intent = readPaymentIntent(await response.json().catch(() => null));
+  if (!intent) {
+    return { ok: false, reason: 'unavailable' };
+  }
+  return { ok: true, value: intent };
+}
+
+function readPaymentIntent(value: unknown): PaymentIntentSnapshot | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== 'string' || typeof record.status !== 'string') {
+    return null;
+  }
+  return {
+    id: record.id,
+    status: record.status,
+    amount: typeof record.amount === 'number' ? record.amount : null,
+    amountReceived: typeof record.amount_received === 'number' ? record.amount_received : null,
+    currency: typeof record.currency === 'string' ? record.currency : null,
+    clientSecret: typeof record.client_secret === 'string' ? record.client_secret : null,
+  };
+}
+
+async function retrieveStripeCheckoutSession(stripeSecretKey: string, sessionId: string): Promise<StripeLookup<StripeSessionSnapshot>> {
+  const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+    headers: { Authorization: `Bearer ${stripeSecretKey}` },
+  });
   if (!response.ok) {
     return { ok: false, reason: 'unavailable' };
   }
@@ -369,38 +371,23 @@ function readStripeSession(value: unknown): StripeSessionSnapshot | null {
   };
 }
 
-async function createTopupCheckoutSession({
-  stripeSecretKey,
-  successUrl,
-  cancelUrl,
-  request,
-  customerEmail,
-}: {
-  stripeSecretKey: string;
-  successUrl: string;
-  cancelUrl: string;
+async function createTopupPaymentIntent(
+  stripeSecretKey: string,
   request: {
     idempotencyKey: string;
     amountCents: number;
-    productName: string;
     orderId: string;
     userId: string;
     environment: 'test' | 'live';
-  };
-  customerEmail?: string;
-}): Promise<StripeCheckoutSession | null> {
-  const params = buildStripeCheckoutParams({
-    successUrl,
-    cancelUrl,
+  }
+): Promise<PaymentIntentSnapshot | null> {
+  const params = buildStripePaymentIntentParams({
     amountCents: request.amountCents,
-    productName: request.productName,
     orderId: request.orderId,
     userId: request.userId,
     environment: request.environment,
-    customerEmail,
   });
-
-  const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+  const response = await fetch('https://api.stripe.com/v1/payment_intents', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${stripeSecretKey}`,
@@ -409,21 +396,10 @@ async function createTopupCheckoutSession({
     },
     body: params.toString(),
   });
-
   if (!response.ok) {
     return null;
   }
-
-  const session = (await response.json().catch(() => null)) as { id?: string; url?: string; expires_at?: number } | null;
-  if (!session?.id || !session.url || typeof session.expires_at !== 'number') {
-    return null;
-  }
-
-  return {
-    id: session.id,
-    url: session.url,
-    expiresAt: new Date(session.expires_at * 1000).toISOString(),
-  };
+  return readPaymentIntent(await response.json().catch(() => null));
 }
 
 async function createStripeCheckoutSession({
