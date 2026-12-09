@@ -586,32 +586,196 @@ failures, or container restarts. Keep at least 30 GiB free.
 
 ## Backup and rollback
 
-Before each configuration or schema change:
+`scripts/backup.py` takes an encrypted logical backup of the running database.
+The archive contains role definitions and password hashes, the whole `postgres`
+database (schemas, table data, owners, and grants), and a copy of `.env` so a
+replacement VPS can recover configuration. The encryption key is not inside
+the archive. It stays in a mode-0600 file outside the backup directory and in
+the operator's password manager.
 
-1. Stop application writes.
-2. Create an encrypted logical backup.
-3. Copy it off the VPS.
-4. Verify restoration in a disposable, isolated stack.
-5. Record auth-user and application table counts.
+Ciphertext uses AES-256-CBC with PBKDF2-HMAC-SHA256 (600,000 iterations) and
+an HMAC-SHA256 manifest. `check` verifies the HMAC and ciphertext hashes
+before decrypting. A backup older than the requested age, a failed HMAC, or a
+missing off-site copy exits non-zero.
 
-Minimum retention is seven daily and four weekly backups. Before payment or
-fulfillment is enabled, add continuous WAL archiving, periodic physical base
-backups, and an agreed RPO no greater than 15 minutes.
+Retention keeps the seven newest daily snapshots and the four newest weekly
+snapshots, both locally and at the off-site destination. The weekly snapshot
+is the first successful backup of that ISO week. Later backups in the same
+week do not change its manifest or ciphertext. Off-site pruning runs only
+after the new copy has been uploaded and its checksums match the manifest,
+and it deletes only `daily/` and `weekly/` snapshots inside the dedicated
+`boulio-backups` directory.
 
-Configuration-only rollback:
+The off-site destination is `BACKUP_OFFSITE_DEST`. An absolute directory is
+copied locally. A remote destination must look like
+`user@host:/absolute/path/boulio-backups` and is copied with `scp` using
+`BatchMode` and `StrictHostKeyChecking=yes`. The path must contain a
+`boulio-backups` directory and must not be `/`, `/tmp`, `/var`, `/home`, or
+`/var/backups`. `check` reads the copied manifest and ciphertext checksums.
+A missing file, a changed byte, or a manifest that does not match the local
+manifest fails the check. The recorded `offsite=copied` status is not treated
+as proof that the copy is still there.
+
+Measured on an isolated stack at 11:02 PM America/Chicago on December 8, 2026.
+The production container and volume names were not used. The restore target
+published no host port. The second copy was a local directory, which is the
+script's local destination; a second machine uses the `scp` form above.
+
+| Measurement | Result |
+| --- | --- |
+| Backup duration | 1.167 seconds |
+| Database restore duration | 1.070 seconds |
+| Ciphertext size | 249,536 bytes |
+| Database archive plaintext | 240,087 bytes |
+| Role archive plaintext | 5,797 bytes |
+| Environment file | 3,573 bytes |
+| Archive entries | 558 |
+| Tables compared | 37 |
+| Schemas compared | 10, including `auth`, `public`, and `boulio_deploy` |
+| Roles compared | 13, including password fingerprints |
+| Auth users and marker row | 1 and 1 |
+| Off-site copy | copied and hash-checked |
+| `wal_level` | `logical` |
+| `archive_mode` | `off` |
+| `archive_timeout` | `0` |
+
+Eleven retained copies of that ciphertext are 2,744,896 bytes, or 0.002745
+decimal GB. That is the current monthly storage footprint.
+
+The recovery point objective is 24 hours, the interval between daily logical
+backups. `archive_mode` is off. Physical base backups, WAL archiving, and
+point-in-time recovery are not implemented, so this backup does not provide a
+15-minute recovery point.
+
+The measured 1.070 seconds is only the time to restore the database archive
+into the isolated PostgreSQL instance. It is not the full disaster-recovery
+time. A VPS replacement also includes provisioning, checkout, copying the
+archive, restoring `.env`, and starting Compose. Those steps were not timed.
+
+`postgres/wal-archive.conf.example` is not mounted. Do not enable
+`archive_mode` until an archive destination has been tested. A failing
+`archive_command` fills the disk and stalls commits. Leave `wal_level=logical`.
+
+Primary off-site storage costs nothing when the destination is a machine the
+operator already controls. If there is no second machine, Cloudflare R2
+Standard is the priced fallback. Do not create an account that can bill
+without approval. As of December 8, 2026, R2 includes 10 GB-month, 1 million
+Class A operations, and 10 million Class B operations, with free egress.
+Standard storage is $0.015 per GB-month for a pay-as-you-go subscription
+opened before January 1, 2027, through March 15, 2027, and $0.0185 per
+GB-month for a subscription opened on or after January 1, 2027. Class A
+operations are $4.50 per million and Class B operations are $0.36 per million.
+The measured footprint is inside the free storage allowance, so the estimate
+is $0 per month. A daily backup plus a daily check is a few Class A and Class
+B operations, also inside the free allowance.
+
+Production activation, after this change is reviewed. Do not run it until
+then. Nothing in Compose changes for the logical backup.
 
 ```sh
-cd /opt/boulio/repository
-git checkout --detach '<previous-reviewed-deployment-commit>'
-cd deploy/self-hosted
-sudo docker compose --env-file .env pull
-sudo docker compose --env-file .env up -d --wait
-./scripts/verify.sh
+umask 077
+openssl rand -base64 48 > /home/boulioadmin/.boulio-backup-key
+chmod 600 /home/boulioadmin/.boulio-backup-key
 ```
 
-Database rollback must restore the pre-change backup into new clean volumes.
-Do not mutate a failed database in place. Keep its volumes stopped and intact
-for diagnosis. Select new volumes before restoration:
+Copy that key into the password manager before the first backup. Then, as
+`boulioadmin`:
+
+```sh
+cd /opt/boulio/repository/deploy/self-hosted
+export BACKUP_DIR=/var/backups/boulio
+export BACKUP_KEY_FILE=/home/boulioadmin/.boulio-backup-key
+export BACKUP_OFFSITE_DEST='user@backup-host:/var/backups/boulio-backups'
+./scripts/backup.py backup
+./scripts/backup.py check --deep --require-offsite --max-age-hours 26
+```
+
+Run the unattended backup as root so it does not prompt for a sudo password.
+Do not add `boulioadmin` to the `docker` group, do not change the Docker
+socket mode, and do not add a sudoers rule. Root already can run Docker and
+can read the mode-0600 key. A non-root run with no terminal uses `sudo -n`
+and exits immediately when a password would have been required.
+
+After this change is reviewed, install the backup programs as root. This
+copies `backup.py` and `backup-alert.sh` to `/usr/local/lib/boulio-backup`,
+owned by `root:root` and mode `0755`. The deployment account cannot replace
+those files. The timers execute that directory, not the checkout.
+
+```sh
+sudo scripts/install-backup.sh
+```
+
+Run that installer again only after a later review changes those two
+programs. The installed program still reads the deployed checkout through
+`BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted`. The manifest
+records `git rev-parse HEAD` from that checkout and the pinned PostgreSQL
+image from its `docker-compose.yml`, and the secrets bundle is that
+checkout's `.env`.
+
+Create a dedicated backup key with no passphrase so the timer can use it.
+Keep it mode `0600` and owned by root. On the backup host, authorize that
+public key only for a dedicated `boulio-backup` account whose writable path
+is `/var/backups/boulio-backups`. Confirm the backup host's SSH fingerprint
+out of band, then store it for this key. The client refuses an unknown or
+changed host key.
+
+```sh
+sudo install -d -o root -g root -m 0700 /root/.ssh
+sudo ssh-keygen -t ed25519 -f /root/.ssh/boulio-backup -N '' -C boulio-backup
+```
+
+On the backup host, read the host key fingerprint from its console:
+
+```sh
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+On the application host, collect the key the network offers and compare that
+fingerprint with the console value before installing it. Do not trust the
+network copy by itself.
+
+```sh
+ssh-keyscan -t ed25519 backup-host > /tmp/boulio-backup-offered
+ssh-keygen -lf /tmp/boulio-backup-offered
+sudo install -o root -g root -m 0600 /tmp/boulio-backup-offered /root/.ssh/boulio-backup-known_hosts
+rm /tmp/boulio-backup-offered
+sudo chmod 600 /root/.ssh/boulio-backup
+```
+
+`BACKUP_SSH_IDENTITY` and `BACKUP_SSH_KNOWN_HOSTS` select that key and
+`IdentitiesOnly=yes`. `StrictHostKeyChecking=yes` and `BatchMode=yes` stay on.
+
+Install the examples in `deploy/self-hosted/examples/` as
+`/etc/systemd/system/boulio-backup.service`, `boulio-backup.timer`,
+`boulio-backup-check.service`, `boulio-backup-check.timer`, and
+`boulio-backup-alert.service`. Their `ExecStart` lines are
+`/usr/local/lib/boulio-backup/backup.py` and
+`/usr/local/lib/boulio-backup/backup-alert.sh`. They run as root and do not
+call sudo. The backup timer runs at 08:15 UTC (2:15 AM America/Chicago). The
+check timer runs at 10:15 UTC and uses
+`check --deep --require-offsite --max-age-hours 26`. Either failure starts
+`boulio-backup-alert.service`. The alert script writes a syslog line with
+`logger` and, when `BACKUP_ALERT_EMAIL` is set and `mail` is installed, sends
+one sentence that contains no secrets. Then enable the two timers. Do not
+enable them until this change is reviewed.
+
+Losing the key makes every archive unreadable. Do not store the key in
+`BACKUP_DIR` or in git.
+
+To recover onto a replacement host, check out the commit recorded in the
+manifest, restore the key from the password manager, and copy the off-site
+`daily/<id>` or `weekly/<week>` directory into `BACKUP_DIR` under that same
+name. Restore configuration without printing it:
+
+```sh
+./scripts/backup.py restore-secrets --output /opt/boulio/repository/deploy/self-hosted/.env
+chmod 600 /opt/boulio/repository/deploy/self-hosted/.env
+```
+
+`restore-secrets` refuses to overwrite an existing file. Database rollback
+must restore into new clean volumes. Do not mutate a failed database in
+place. Keep its volumes stopped and intact for diagnosis. Select new volumes
+before restoration:
 
 ```sh
 cd /opt/boulio/repository/deploy/self-hosted
@@ -638,15 +802,31 @@ path.write_text("\n".join(
 PY
 
 ./scripts/validate-env.py
-sudo docker compose --env-file .env up -d --wait db auth
+sudo docker compose --env-file .env up -d --wait db
+./scripts/backup.py restore --target-container boulio-supabase-db --confirm-isolated
 ```
 
-Restore the encrypted pre-change backup into this clean database using the
-approved official sequence `roles -> schema -> data`, verify it, and only then
-run `./scripts/start.sh`. The previous volume names remain in
-`.env.before-rollback-*`; that file contains secrets and must retain mode 0600.
-If any self-hosted writes occurred after cutover, reconcile that write delta
-before directing clients back to hosted Supabase.
+Restore refuses a target that mounts `boulio-supabase-postgres-data` or
+`boulio-supabase-postgres-config`, and it refuses a target that publishes a
+host port. The database container name can be `boulio-supabase-db` when those
+volume checks pass. `apply-migrations.sh` skips a file whose SHA-256 already
+matches `boulio_deploy.schema_migrations`, so starting the reviewed commit
+after this restore does not replay a changed migration over the restored
+schema. Then run `./scripts/start.sh`. The previous volume names remain in
+`.env.before-rollback-*`; that file contains secrets and must retain mode
+0600. If any self-hosted writes occurred after cutover, reconcile that write
+delta before directing clients back to hosted Supabase.
+
+Configuration-only rollback, when the database does not need to change:
+
+```sh
+cd /opt/boulio/repository
+git checkout --detach '<previous-reviewed-deployment-commit>'
+cd deploy/self-hosted
+sudo docker compose --env-file .env pull
+sudo docker compose --env-file .env up -d --wait
+./scripts/verify.sh
+```
 
 New signing keys invalidate hosted sessions, so users must sign in again after
 cutover. Never recover or reuse the hosted project's signing secrets.
@@ -694,7 +874,7 @@ flag on Contabo.
 - DNS and public HTTPS
 - Applying the documented Caddy and Cloudflare origin rules on the production host
 - Production SMTP, Stripe, and DT One credentials
-- Off-host backup destination and measured restore timing
+- Applying the documented off-site destination and backup schedule on the production host
 - Production load testing
 - Asymmetric signing keys and opaque `sb_` API keys
 

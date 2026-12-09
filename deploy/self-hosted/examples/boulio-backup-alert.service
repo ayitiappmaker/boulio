@@ -1,0 +1,8 @@
+[Unit]
+Description=Notify that a Boulio backup or backup check failed
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/lib/boulio-backup/backup-alert.sh

@@ -1,0 +1,14 @@
+# Not loaded by Compose. Do not enable archive_mode until physical base
+# backups, WAL archiving, and a point-in-time recovery have all been
+# implemented and tested. A failing archive_command fills the disk and stalls
+# commits. This file does not establish a 15-minute recovery point.
+#
+# Logical backups from scripts/backup.py are the recovery method while Stripe
+# and DT One stay disabled. A daily run has a recovery point objective of up
+# to 24 hours.
+#
+# The pinned image already reports wal_level=logical. Do not lower it. Keep
+# the encryption key out of this file and out of the archive directory.
+
+archive_mode = on
+archive_timeout = 60s

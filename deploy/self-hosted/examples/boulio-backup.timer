@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Boulio database backup daily
+
+[Timer]
+OnCalendar=*-*-* 08:15:00 UTC
+Persistent=true
+Unit=boulio-backup.service
+
+[Install]
+WantedBy=timers.target
