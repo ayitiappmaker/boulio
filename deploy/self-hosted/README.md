@@ -266,11 +266,18 @@ including a link that contains an access token, a refresh token, or a one-time
 code. A custom scheme is not verified by the operating system, so another
 installed app can register it and receive the link.
 
-Web registration and password recovery use the current site origin plus
-`/auth/callback`. Native registration and recovery use
+When `EXPO_PUBLIC_SUPABASE_URL` is the production API, `https://api.boulio.app`,
+registration and password recovery request `https://boulio.app/auth/callback`
+on web and on native. The page origin is not used, so a preview host cannot
+send a redirect GoTrue will replace with `SITE_URL`. A loopback API keeps the
+loopback web origin plus `/auth/callback`, and that entry belongs only on the
+isolated server. Native registration and recovery that have no web origin use
 `https://boulio.app/auth/callback`. Android App Links are declared for that
 host and path. iOS Universal Links still need a bundle identifier and an Apple
-Team ID; this repository does not contain either value.
+Team ID; this repository does not contain either value. Opening
+`deploy/auth-callback/index.html` in a browser checks the fallback shown when
+the app is not installed. It does not show that Android App Links or iOS
+Universal Links open the installed app.
 
 Production allowlist, set exactly, with no wildcard and no custom scheme:
 

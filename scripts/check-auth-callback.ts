@@ -9,6 +9,8 @@ import {
   isRecoveryType,
   isUnverifiedAppScheme,
   parseAuthCallback,
+  PRODUCTION_AUTH_CALLBACK_URL,
+  selectAuthRedirectUrl,
 } from '../src/lib/authCallbackUrl.ts';
 import { isPasswordLongEnough, isPasswordTooShortMessage, MINIMUM_PASSWORD_LENGTH } from '../src/lib/passwordPolicy.ts';
 
@@ -90,6 +92,47 @@ const exampleEnv = read('deploy/self-hosted/.env.example');
 check('gotrue password minimum is 12', compose.includes('GOTRUE_PASSWORD_MIN_LENGTH: "12"'));
 check('gotrue templates are the one-time email files', compose.includes('https://boulio.app/auth/email/confirmation.html') && compose.includes('https://boulio.app/auth/email/recovery.html'));
 check('production allowlist has no custom scheme', exampleEnv.includes('ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback') && !exampleEnv.includes('boulio://'));
+const allowlist = exampleEnv.split('\n').find((line) => line.startsWith('ADDITIONAL_REDIRECT_URLS=')) ?? '';
+check('production allowlist is only the approved callback', allowlist === 'ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback');
+
+const approved = PRODUCTION_AUTH_CALLBACK_URL;
+check('approved callback constant', approved === 'https://boulio.app/auth/callback');
+for (const page of [
+  'https://boulio.app',
+  'http://localhost:8081',
+  'http://127.0.0.1:8081',
+  'https://www.boulio.app',
+  'https://evil.example',
+  'https://boulio.app.evil.example',
+  'http://boulio.app',
+  null,
+] as const) {
+  check(`production api ignores ${page ?? 'native'}`, selectAuthRedirectUrl('https://api.boulio.app', page) === approved);
+}
+check('production api with a trailing slash', selectAuthRedirectUrl('https://api.boulio.app/', 'http://localhost:8081') === approved);
+check('production api with a path', selectAuthRedirectUrl('https://api.boulio.app/auth/v1', 'https://preview.example') === approved);
+check('lookalike api does not use its page', selectAuthRedirectUrl('https://api.boulio.app.evil.example', 'https://evil.example') === approved);
+check('userinfo lookalike does not use its page', selectAuthRedirectUrl('https://api.boulio.app@evil.example', 'https://evil.example') === approved);
+check('plain http api host does not use localhost', selectAuthRedirectUrl('http://api.boulio.app', 'http://localhost:8081') === approved);
+check('local preview callback', selectAuthRedirectUrl('http://127.0.0.1:8000', 'http://localhost:8081') === 'http://localhost:8081/auth/callback');
+check('forwarded local preview callback', selectAuthRedirectUrl('http://127.0.0.1:18000', 'http://127.0.0.1:8081') === 'http://127.0.0.1:8081/auth/callback');
+check('localhost api keeps the localhost page', selectAuthRedirectUrl('http://localhost:8000', 'http://localhost:8081') === 'http://localhost:8081/auth/callback');
+check('ipv6 loopback preview callback', selectAuthRedirectUrl('http://[::1]:8000', 'http://[::1]:8081') === 'http://[::1]:8081/auth/callback');
+check('local api without a page uses the approved callback', selectAuthRedirectUrl('http://127.0.0.1:8000', null) === approved);
+check('local api rejects a non-loopback page', selectAuthRedirectUrl('http://127.0.0.1:8000', 'https://evil.example') === approved);
+const localCallback = selectAuthRedirectUrl('http://127.0.0.1:8000', 'http://localhost:8081');
+check('callbacks have no query or hash', !approved.includes('?') && !approved.includes('#') && !localCallback.includes('?') && !localCallback.includes('#'));
+const parsedApproved = parseAuthCallback(approved);
+const parsedLocal = parseAuthCallback(localCallback);
+check('approved callback is a trusted path', parsedApproved.kind === 'error' && parsedApproved.reason === 'missing');
+check('local callback is a trusted path', parsedLocal.kind === 'error' && parsedLocal.reason === 'missing');
+
+const authSource = read('src/lib/auth.ts');
+check('registration requests the selected callback', authSource.includes('emailRedirectTo: getAuthRedirectUrl()'));
+check('recovery requests the selected callback', authSource.includes('redirectTo: getAuthRedirectUrl()'));
+check('callback selection follows the configured api', authSource.includes("selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin)"));
+check('web origin is not returned unconditionally', !authSource.includes('return `${window.location.origin}/auth/callback`'));
+check('fallback page does not transmit the address', !callbackPage.includes('fetch(') && !callbackPage.includes('XMLHttpRequest') && !callbackPage.includes('sendBeacon') && !callbackPage.includes('console.'));
 
 const translations = read('src/lib/i18n.ts');
 check('password length copy is 12 in every language', translations.includes("'Use at least 12 characters.'") && translations.includes("'Sèvi ak omwen 12 karaktè.'") && translations.includes("'Utilisez au moins 12 caractères.'") && translations.includes("'Usa al menos 12 caracteres.'") && translations.includes("'Use pelo menos 12 caracteres.'") && !translations.includes('at least 6') && !translations.includes('omwen 6'));
