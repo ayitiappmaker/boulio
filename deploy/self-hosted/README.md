@@ -696,16 +696,68 @@ socket mode, and do not add a sudoers rule. Root already can run Docker and
 can read the mode-0600 key. A non-root run with no terminal uses `sudo -n`
 and exits immediately when a password would have been required.
 
+After this change is reviewed, install the backup programs as root. This
+copies `backup.py` and `backup-alert.sh` to `/usr/local/lib/boulio-backup`,
+owned by `root:root` and mode `0755`. The deployment account cannot replace
+those files. The timers execute that directory, not the checkout.
+
+```sh
+sudo scripts/install-backup.sh
+```
+
+Run that installer again only after a later review changes those two
+programs. The installed program still reads the deployed checkout through
+`BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted`. The manifest
+records `git rev-parse HEAD` from that checkout and the pinned PostgreSQL
+image from its `docker-compose.yml`, and the secrets bundle is that
+checkout's `.env`.
+
+Create a dedicated backup key with no passphrase so the timer can use it.
+Keep it mode `0600` and owned by root. On the backup host, authorize that
+public key only for a dedicated `boulio-backup` account whose writable path
+is `/var/backups/boulio-backups`. Confirm the backup host's SSH fingerprint
+out of band, then store it for this key. The client refuses an unknown or
+changed host key.
+
+```sh
+sudo install -d -o root -g root -m 0700 /root/.ssh
+sudo ssh-keygen -t ed25519 -f /root/.ssh/boulio-backup -N '' -C boulio-backup
+```
+
+On the backup host, read the host key fingerprint from its console:
+
+```sh
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+On the application host, collect the key the network offers and compare that
+fingerprint with the console value before installing it. Do not trust the
+network copy by itself.
+
+```sh
+ssh-keyscan -t ed25519 backup-host > /tmp/boulio-backup-offered
+ssh-keygen -lf /tmp/boulio-backup-offered
+sudo install -o root -g root -m 0600 /tmp/boulio-backup-offered /root/.ssh/boulio-backup-known_hosts
+rm /tmp/boulio-backup-offered
+sudo chmod 600 /root/.ssh/boulio-backup
+```
+
+`BACKUP_SSH_IDENTITY` and `BACKUP_SSH_KNOWN_HOSTS` select that key and
+`IdentitiesOnly=yes`. `StrictHostKeyChecking=yes` and `BatchMode=yes` stay on.
+
 Install the examples in `deploy/self-hosted/examples/` as
 `/etc/systemd/system/boulio-backup.service`, `boulio-backup.timer`,
 `boulio-backup-check.service`, `boulio-backup-check.timer`, and
-`boulio-backup-alert.service`. The backup timer runs at 08:15 UTC (2:15 AM
-America/Chicago). The check timer runs at 10:15 UTC and uses
+`boulio-backup-alert.service`. Their `ExecStart` lines are
+`/usr/local/lib/boulio-backup/backup.py` and
+`/usr/local/lib/boulio-backup/backup-alert.sh`. They run as root and do not
+call sudo. The backup timer runs at 08:15 UTC (2:15 AM America/Chicago). The
+check timer runs at 10:15 UTC and uses
 `check --deep --require-offsite --max-age-hours 26`. Either failure starts
-`boulio-backup-alert.service`, which runs `scripts/backup-alert.sh`. That
-script writes a syslog line with `logger` and, when `BACKUP_ALERT_EMAIL` is
-set and `mail` is installed, sends one sentence that contains no secrets.
-Then enable the two timers. Do not enable them until this change is reviewed.
+`boulio-backup-alert.service`. The alert script writes a syslog line with
+`logger` and, when `BACKUP_ALERT_EMAIL` is set and `mail` is installed, sends
+one sentence that contains no secrets. Then enable the two timers. Do not
+enable them until this change is reviewed.
 
 Losing the key makes every archive unreadable. Do not store the key in
 `BACKUP_DIR` or in git.

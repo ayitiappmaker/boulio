@@ -230,7 +230,13 @@ daily backup does not change that week's snapshot, off-site checks read the
 copied files, a missing or altered remote file fails without pruning, remote
 retention keeps seven daily and four weekly snapshots inside `boulio-backups`,
 and the manifest signature covers the backup id, Git commit, PostgreSQL image,
-archive entry count, and off-site status.
+archive entry count, and off-site status. The same test checks that the
+systemd examples start `/usr/local/lib/boulio-backup/backup.py` and
+`backup-alert.sh` as root without sudo, that `BOULIO_DEPLOY_ROOT` selects the
+deployed Git commit and PostgreSQL image, and that unattended SSH uses the
+dedicated identity and known-hosts file. `scripts/install-backup.sh` copies
+those two programs to that directory as `root:root` mode `0755`. The timers
+were not enabled on this worker.
 
 This worker again needed its temporary bridge-forwarding exception before
 GoTrue could reach PostgreSQL. Do not apply that exception on Contabo.

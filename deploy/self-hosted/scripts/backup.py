@@ -25,9 +25,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-ROOT = Path(__file__).resolve().parents[1]
-ENV_FILE = ROOT / ".env"
-COMPOSE_FILE = ROOT / "docker-compose.yml"
+INSTALL_ROOT = Path("/usr/local/lib/boulio-backup")
 DAILY_KEEP = 7
 WEEKLY_KEEP = 4
 CIPHER = "aes-256-cbc-pbkdf2-sha256-hmac"
@@ -116,7 +114,22 @@ def redact(text: str) -> str:
     return "\n".join(kept)
 
 
-def load_env(path: Path = ENV_FILE) -> dict[str, str]:
+def deploy_root() -> Path:
+    """Production checkout. The executed program may live outside that checkout."""
+    configured = os.environ.get("BOULIO_DEPLOY_ROOT", "").strip()
+    path = Path(configured).resolve() if configured else Path(__file__).resolve().parents[1]
+    if not (path / "docker-compose.yml").is_file():
+        fail("BOULIO_DEPLOY_ROOT must be the deployed self-hosted directory")
+    return path
+
+
+def env_file() -> Path:
+    return deploy_root() / ".env"
+
+
+def load_env(path: Path | None = None) -> dict[str, str]:
+    if path is None:
+        path = env_file()
     if not path.exists():
         fail(f"Missing {path.name}")
     mode = stat.S_IMODE(path.stat().st_mode)
@@ -255,7 +268,7 @@ def source_container() -> str:
 
 def git_commit() -> str:
     result = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+        ["git", "-C", str(deploy_root()), "rev-parse", "HEAD"],
         capture_output=True, text=True, check=False,
     )
     if result.returncode != 0:
@@ -264,7 +277,7 @@ def git_commit() -> str:
 
 
 def postgres_image() -> str:
-    for line in COMPOSE_FILE.read_text(encoding="utf-8").splitlines():
+    for line in (deploy_root() / "docker-compose.yml").read_text(encoding="utf-8").splitlines():
         if "supabase/postgres:" in line and "@sha256:" in line:
             return line.split("image:", 1)[-1].strip()
     fail("Pinned PostgreSQL image was not found")
@@ -432,11 +445,27 @@ def remote_offsite_dir(root: str, kind: str, name: str) -> str:
     return child
 
 
-def ssh_command(user_host: str, remote_command: str) -> list[str]:
-    return [
-        "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-        user_host, remote_command,
+def ssh_options() -> list[str]:
+    options = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+    identity = os.environ.get("BACKUP_SSH_IDENTITY", "").strip()
+    known_hosts = os.environ.get("BACKUP_SSH_KNOWN_HOSTS", "").strip()
+    if not identity and not known_hosts:
+        return options
+    if not identity or not known_hosts:
+        fail("Set both BACKUP_SSH_IDENTITY and BACKUP_SSH_KNOWN_HOSTS")
+    for label, path in (("SSH identity", identity), ("SSH known hosts", known_hosts)):
+        parts = path.split("/")
+        if not path.startswith("/") or path.endswith("/") or any(part in {"", ".", ".."} for part in parts[1:]):
+            fail(f"Refusing an unsafe {label} path")
+    return options + [
+        "-o", "IdentitiesOnly=yes",
+        "-o", f"UserKnownHostsFile={known_hosts}",
+        "-i", identity,
     ]
+
+
+def ssh_command(user_host: str, remote_command: str) -> list[str]:
+    return ["ssh", *ssh_options(), user_host, remote_command]
 
 
 def ensure_local_dir(path: Path) -> None:
@@ -469,10 +498,7 @@ def copy_remote_files(user_host: str, root: str, source: Path, kind: str, name: 
         if filename not in SNAPSHOT_FILES:
             fail("Refusing to copy an unexpected backup file")
         remote_file = f"{directory}/{filename}"
-        run([
-            "scp", "-p", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-            str(source / filename), f"{user_host}:{remote_file}",
-        ])
+        run(["scp", "-p", *ssh_options(), str(source / filename), f"{user_host}:{remote_file}"])
         run(ssh_command(user_host, f"chmod 600 -- {shell_quote(remote_file)}"))
 
 
@@ -717,7 +743,7 @@ def assert_restore_target(container: str) -> None:
 def command_backup() -> None:
     started = time.monotonic()
     passphrase = read_passphrase(key_file())
-    env_bytes = ENV_FILE.read_bytes()
+    env_bytes = env_file().read_bytes()
     container = source_container()
     globals_plain = dump_globals(container)
     database_plain = dump_database(container)
@@ -1143,7 +1169,7 @@ def command_verify_secrets() -> None:
         backup_id = sys.argv[sys.argv.index("--backup-id") + 1]
     snapshot, _manifest, passphrase = load_snapshot(backup_id)
     plaintext = decrypt_bytes((snapshot / "secrets.env.enc").read_bytes(), passphrase)
-    if plaintext != ENV_FILE.read_bytes():
+    if plaintext != env_file().read_bytes():
         fail("Secrets bundle does not match the current environment file")
     print(json.dumps({"ok": True, "bytes": len(plaintext)}, sort_keys=True))
 
@@ -1216,6 +1242,22 @@ def command_compare() -> None:
         "schemas": len(left["schemas"]),
         "roles": len(left["roles"]),
     }, sort_keys=True))
+
+
+def _verify_service_examples(examples: Path) -> None:
+    for name, program in (
+        ("boulio-backup.service", "backup.py backup"),
+        ("boulio-backup-check.service", "backup.py check"),
+        ("boulio-backup-alert.service", "backup-alert.sh"),
+    ):
+        text = (examples / name).read_text(encoding="utf-8")
+        exec_lines = [line for line in text.splitlines() if line.startswith("ExecStart=")]
+        if not exec_lines or any("sudo" in line or "/opt/boulio/repository" in line for line in exec_lines):
+            fail(f"{name} is not an unattended root service")
+        if f"ExecStart={INSTALL_ROOT}/{program.split()[0]}" not in text:
+            fail(f"{name} does not run the protected backup program")
+        if name != "boulio-backup-alert.service" and "BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted" not in text:
+            fail(f"{name} does not use the deployed configuration")
 
 
 def expect_backup_error(action) -> None:
@@ -1302,7 +1344,8 @@ def command_self_test() -> None:
         fail("Week label failed")
     os.environ["BACKUP_UNATTENDED"] = "1"
     try:
-        if os.geteuid() != 0 and docker_base() != ["sudo", "-n", "docker"]:
+        expected_docker = ["docker"] if os.geteuid() == 0 else ["sudo", "-n", "docker"]
+        if docker_base() != expected_docker:
             fail("Unattended backup must refuse an interactive sudo prompt")
     finally:
         os.environ.pop("BACKUP_UNATTENDED", None)
@@ -1311,6 +1354,20 @@ def command_self_test() -> None:
     expect_backup_error(lambda: normalize_offsite_root("/var/backups/boulio-backups/../../etc"))
     expect_backup_error(lambda: remote_offsite_dir("/var/backups/boulio-backups", "daily", "../etc"))
     expect_backup_error(lambda: remote_offsite_dir("/var/backups/boulio-backups", "daily", "not-an-id"))
+    os.environ["BACKUP_SSH_IDENTITY"] = "/root/.ssh/boulio-backup"
+    os.environ["BACKUP_SSH_KNOWN_HOSTS"] = "/root/.ssh/boulio-backup-known_hosts"
+    ssh_preview = ssh_command("backup@backup-host", "true")
+    if "sudo" in ssh_preview or "StrictHostKeyChecking=yes" not in ssh_preview or "IdentitiesOnly=yes" not in ssh_preview:
+        fail("Unattended SSH is missing its dedicated key or host-key check")
+    if "UserKnownHostsFile=/root/.ssh/boulio-backup-known_hosts" not in ssh_preview or "-i" not in ssh_preview:
+        fail("Unattended SSH is missing its dedicated key or host-key check")
+    os.environ["BACKUP_SSH_IDENTITY"] = "/root/.ssh/../boulio-backup"
+    expect_backup_error(ssh_options)
+    os.environ.pop("BACKUP_SSH_IDENTITY", None)
+    os.environ.pop("BACKUP_SSH_KNOWN_HOSTS", None)
+    os.environ["BACKUP_SSH_KNOWN_HOSTS"] = "/root/.ssh/boulio-backup-known_hosts"
+    expect_backup_error(ssh_options)
+    os.environ.pop("BACKUP_SSH_KNOWN_HOSTS", None)
 
     saved_env = {
         name: os.environ.get(name)
@@ -1489,6 +1546,29 @@ def command_self_test() -> None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    if (examples / "boulio-backup.service").is_file():
+        _verify_service_examples(examples)
+    checkout = Path(tempfile.mkdtemp(prefix="boulio-deploy-root-"))
+    try:
+        deploy = checkout / "deploy" / "self-hosted"
+        deploy.mkdir(parents=True)
+        (deploy / "docker-compose.yml").write_text(
+            "image: supabase/postgres:17.6.1.136@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "init"], cwd=checkout, capture_output=True, check=True)
+        subprocess.run(["git", "config", "user.email", "backup-test@example.com"], cwd=checkout, capture_output=True, check=True)
+        subprocess.run(["git", "config", "user.name", "backup-test"], cwd=checkout, capture_output=True, check=True)
+        subprocess.run(["git", "add", "deploy/self-hosted/docker-compose.yml"], cwd=checkout, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "deploy"], cwd=checkout, capture_output=True, check=True)
+        expected = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, capture_output=True, text=True, check=True).stdout.strip()
+        os.environ["BOULIO_DEPLOY_ROOT"] = str(deploy)
+        if git_commit() != expected or "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" not in postgres_image():
+            fail("Backup did not use the deployed commit and configuration")
+    finally:
+        os.environ.pop("BOULIO_DEPLOY_ROOT", None)
+        shutil.rmtree(checkout)
     print(json.dumps({"ok": True, "self_test": True}, sort_keys=True))
 
 
