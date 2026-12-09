@@ -30,6 +30,10 @@ The destination denomination of 5 USD is what the supplier prices. The
 recipient benefit of 647.21 HTG is what the phone receives. Those are
 different values and are stored in different metadata fields.
 
+Supplier wholesale price, wholesale fee, and supplier retail price are
+recorded in this note only. They are not stored in
+`external_product_metadata`.
+
 ## Customer price
 
 The catalog price is unchanged:
@@ -66,3 +70,21 @@ denomination is `supplier_destination_amount` 5 with
 5 USD as the amount the recipient receives.
 
 Screen layout remains deferred to Issue #29.
+
+## Customer catalog exposure
+
+`fetchActiveTopUpProducts` selects `external_product_metadata` and copies
+that object through unchanged. The policy "Public read active topup products"
+allows select of every active catalog row, and the table has no separate
+supplier-cost column. A customer catalog response therefore contains exactly
+the keys stored in that metadata document. The sandbox mapping stores
+identification, fulfillment, and recipient-display fields only.
+
+## Atomic sandbox scripts
+
+Both sandbox scripts run as one explicit transaction and set psql
+`ON_ERROR_STOP`. Validation runs after the update and before `commit`. A
+failed check aborts the transaction, so the database keeps the state from
+before the script. The apply script updates a row only when that row is
+unmapped or already mapped to DT One product 9762. A different existing
+mapping is left in place.
