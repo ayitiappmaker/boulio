@@ -61,6 +61,39 @@ export function isAuthCallbackUrl(value: string): boolean {
 
 const TRUSTED_HTTPS_HOSTS = new Set(['boulio.app']);
 
+export const PRODUCTION_API_ORIGIN = 'https://api.boulio.app';
+export const PRODUCTION_AUTH_CALLBACK_URL = 'https://boulio.app/auth/callback';
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+}
+
+// Production GoTrue allows only https://boulio.app/auth/callback. A page origin
+// that is not that exact URL is ignored and the email lands on SITE_URL.
+// Loopback development keeps the preview origin because that server has its
+// own allowlist and must not be added to production.
+export function selectAuthRedirectUrl(apiUrl: string, webOrigin: string | null): string {
+  const api = parseUrl(apiUrl.trim());
+  if (api?.origin === PRODUCTION_API_ORIGIN) {
+    return PRODUCTION_AUTH_CALLBACK_URL;
+  }
+
+  const page = webOrigin ? parseUrl(webOrigin) : null;
+  if (
+    api &&
+    page &&
+    (api.protocol === 'http:' || api.protocol === 'https:') &&
+    isLoopbackHost(api.hostname) &&
+    (page.protocol === 'http:' || page.protocol === 'https:') &&
+    isLoopbackHost(page.hostname)
+  ) {
+    return `${page.origin}/auth/callback`;
+  }
+
+  return PRODUCTION_AUTH_CALLBACK_URL;
+}
+
 export function isUnverifiedAppScheme(value: string): boolean {
   const url = parseUrl(value);
   if (!url) {

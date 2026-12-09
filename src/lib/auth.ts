@@ -6,23 +6,26 @@ import {
   isAuthCallbackUrl,
   isRecoveryType,
   parseAuthCallback,
+  PRODUCTION_AUTH_CALLBACK_URL,
+  selectAuthRedirectUrl,
   type AuthLinkFailure,
 } from '@/lib/authCallbackUrl';
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isPasswordLongEnough, isPasswordTooShortMessage } from '@/lib/passwordPolicy';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 
-export const PRODUCTION_AUTH_CALLBACK_URL = 'https://boulio.app/auth/callback';
+export { PRODUCTION_AUTH_CALLBACK_URL };
 
 export type AuthCallbackResult =
   | { status: 'verified'; recovery: boolean }
   | { status: 'error'; reason: AuthLinkFailure };
 
 export function getAuthRedirectUrl(): string {
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/auth/callback`;
-  }
-
-  return PRODUCTION_AUTH_CALLBACK_URL;
+  const webOrigin =
+    Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : null;
+  return selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin);
 }
 
 export function isEmailVerified(session: Session): boolean {
