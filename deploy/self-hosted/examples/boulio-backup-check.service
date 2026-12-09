@@ -1,0 +1,15 @@
+[Unit]
+Description=Verify the newest Boulio backup and its off-site copy
+After=docker.service
+OnFailure=boulio-backup-alert.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/boulio/repository/deploy/self-hosted
+Environment=BACKUP_DIR=/var/backups/boulio
+Environment=BACKUP_KEY_FILE=/home/boulioadmin/.boulio-backup-key
+Environment=BACKUP_OFFSITE_DEST=user@backup-host:/var/backups/boulio-backups
+Environment=BACKUP_UNATTENDED=1
+ExecStart=/opt/boulio/repository/deploy/self-hosted/scripts/backup.py check --deep --require-offsite --max-age-hours 26

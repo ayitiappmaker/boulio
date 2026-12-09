@@ -1,0 +1,9 @@
+[Unit]
+Description=Notify that a Boulio backup or backup check failed
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=BACKUP_ALERT_EMAIL=operator@example.com
+ExecStart=/opt/boulio/repository/deploy/self-hosted/scripts/backup-alert.sh

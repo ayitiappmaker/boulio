@@ -31,6 +31,42 @@ COMPOSE_FILE = ROOT / "docker-compose.yml"
 DAILY_KEEP = 7
 WEEKLY_KEEP = 4
 CIPHER = "aes-256-cbc-pbkdf2-sha256-hmac"
+DAILY_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}")
+WEEKLY_ID = re.compile(r"[0-9]{4}-W[0-9]{2}")
+SIGNED_FIELDS = (
+    "cipher",
+    "created_at",
+    "database_bytes",
+    "database_sha256",
+    "git_commit",
+    "globals_bytes",
+    "globals_sha256",
+    "id",
+    "offsite",
+    "postgres_image",
+    "secrets_bytes",
+    "secrets_sha256",
+    "toc_entries",
+)
+CIPHERTEXT_FILES = (
+    ("globals.sql.enc", "globals_sha256"),
+    ("database.dump.enc", "database_sha256"),
+    ("secrets.env.enc", "secrets_sha256"),
+)
+SNAPSHOT_FILES = tuple(name for name, _field in CIPHERTEXT_FILES) + ("manifest.json",)
+FORBIDDEN_OFFSITE_ROOTS = {
+    "/",
+    "/bin",
+    "/etc",
+    "/home",
+    "/opt",
+    "/root",
+    "/tmp",
+    "/usr",
+    "/var",
+    "/var/backups",
+    "/var/tmp",
+}
 PRODUCTION_DB_CONTAINER = "boulio-supabase-db"
 PRODUCTION_VOLUMES = {
     "boulio-supabase-postgres-data",
@@ -50,6 +86,11 @@ def fail(message: str) -> None:
 def docker_base() -> list[str]:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return ["docker"]
+    # A timer has no terminal. Fail immediately instead of waiting for a
+    # password. This does not grant passwordless sudo.
+    unattended = os.environ.get("BACKUP_UNATTENDED") == "1" or not sys.stdin.isatty()
+    if unattended:
+        return ["sudo", "-n", "docker"]
     return ["sudo", "docker"]
 
 
@@ -156,16 +197,12 @@ def decrypt_bytes(ciphertext: bytes, passphrase: str) -> bytes:
 
 
 def signed_payload(manifest: dict[str, object]) -> bytes:
-    payload = {
-        "cipher": manifest["cipher"],
-        "created_at": manifest["created_at"],
-        "database_bytes": manifest["database_bytes"],
-        "database_sha256": manifest["database_sha256"],
-        "globals_bytes": manifest["globals_bytes"],
-        "globals_sha256": manifest["globals_sha256"],
-        "secrets_bytes": manifest["secrets_bytes"],
-        "secrets_sha256": manifest["secrets_sha256"],
-    }
+    missing = [field for field in SIGNED_FIELDS if field not in manifest]
+    if missing:
+        fail("Backup manifest is missing " + ", ".join(missing))
+    if manifest["offsite"] not in {"copied", "not_configured"}:
+        fail("Backup manifest has an unknown off-site status")
+    payload = {field: manifest[field] for field in SIGNED_FIELDS}
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
 
 
@@ -341,57 +378,211 @@ def toc_summary(container: str, dump: bytes) -> int:
         subprocess.run(docker_base() + ["exec", "-u", "root", container, "rm", "-f", remote], check=False)
 
 
-def copy_offsite(snapshot: Path, passphrase: str) -> str:
-    destination = os.environ.get("BACKUP_OFFSITE_DEST", "").strip()
-    if not destination:
-        return "not_configured"
-    if destination.startswith("/"):
-        target = Path(destination) / snapshot.name
-        if target.exists():
-            fail("Off-site snapshot already exists")
-        target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        os.chmod(target.parent, 0o700)
-        shutil.copytree(snapshot, target, copy_function=shutil.copy2)
-        for path in target.rglob("*"):
-            os.chmod(path, 0o600 if path.is_file() else 0o700)
-        verify_copied_snapshot(target, passphrase)
-        return "copied"
-    if "@" not in destination or ":" not in destination.split("@", 1)[-1]:
+def normalize_offsite_root(path: str) -> str:
+    raw = path.strip()
+    if not raw.startswith("/") or raw.endswith("/"):
+        raw = raw.rstrip("/")
+    if not raw.startswith("/"):
+        fail("Off-site backup path must be a dedicated absolute directory")
+    parts = raw.split("/")
+    if any(part in {"", ".", ".."} for part in parts[1:]):
+        fail("Refusing an unsafe off-site path")
+    if raw in FORBIDDEN_OFFSITE_ROOTS or "boulio-backups" not in parts:
+        fail("Off-site backup path must be a dedicated boulio-backups directory")
+    return raw
+
+
+def parse_offsite() -> tuple[str, object] | None:
+    raw = os.environ.get("BACKUP_OFFSITE_DEST", "").strip()
+    if not raw:
+        return None
+    if raw.startswith("/"):
+        return ("local", Path(normalize_offsite_root(str(Path(raw).resolve()))))
+    if "@" not in raw or ":" not in raw.split("@", 1)[-1]:
         fail("BACKUP_OFFSITE_DEST must be an absolute directory or user@host:/path")
-    user_host, remote_path = destination.rsplit(":", 1)
-    if not remote_path.startswith("/") or remote_path in {"/", "/tmp", "/var", "/home"}:
-        fail("Remote backup path must be a dedicated absolute directory")
-    if "boulio-backups" not in remote_path:
-        fail("Remote backup path must contain boulio-backups")
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", user_host]
-    remote_snapshot = f"{remote_path.rstrip('/')}/{snapshot.name}"
-    run(ssh + [f"mkdir -p -m 700 {shell_quote(remote_path)} {shell_quote(remote_snapshot)}"])
-    for path in sorted(snapshot.iterdir()):
+    user_host, remote_path = raw.rsplit(":", 1)
+    if not re.fullmatch(r"[A-Za-z0-9_.:@-]+", user_host) or user_host.startswith("-") or "@" not in user_host:
+        fail("Refusing an unsafe off-site host")
+    return ("remote", (user_host, normalize_offsite_root(remote_path)))
+
+
+def snapshot_identity(kind: str, name: str) -> None:
+    if kind == "daily" and DAILY_ID.fullmatch(name):
+        return
+    if kind == "weekly" and WEEKLY_ID.fullmatch(name):
+        return
+    fail("Refusing an unsafe backup id")
+
+
+def local_offsite_dir(root: Path, kind: str, name: str) -> Path:
+    snapshot_identity(kind, name)
+    base = Path(normalize_offsite_root(str(root.resolve())))
+    child = (base / kind / name).resolve()
+    if child.parent.parent != base:
+        fail("Refusing to use a backup path outside the dedicated directory")
+    return child
+
+
+def remote_offsite_dir(root: str, kind: str, name: str) -> str:
+    base = normalize_offsite_root(root)
+    snapshot_identity(kind, name)
+    child = f"{base}/{kind}/{name}"
+    if not child.startswith(base + "/"):
+        fail("Refusing to use a backup path outside the dedicated directory")
+    return child
+
+
+def ssh_command(user_host: str, remote_command: str) -> list[str]:
+    return [
+        "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        user_host, remote_command,
+    ]
+
+
+def ensure_local_dir(path: Path) -> None:
+    path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+    if path.parent.exists():
+        os.chmod(path.parent, 0o700)
+
+
+def copy_local_files(source: Path, target: Path, names: tuple[str, ...]) -> None:
+    ensure_local_dir(target)
+    for name in names:
+        if name not in SNAPSHOT_FILES:
+            fail("Refusing to copy an unexpected backup file")
+        destination = target / name
+        shutil.copy2(source / name, destination)
+        os.chmod(destination, 0o600)
+
+
+def ensure_remote_dir(user_host: str, path: str) -> None:
+    run(ssh_command(user_host, f"mkdir -p -m 700 -- {shell_quote(path)}"))
+
+
+def copy_remote_files(user_host: str, root: str, source: Path, kind: str, name: str, names: tuple[str, ...]) -> None:
+    directory = remote_offsite_dir(root, kind, name)
+    ensure_remote_dir(user_host, normalize_offsite_root(root))
+    ensure_remote_dir(user_host, f"{normalize_offsite_root(root)}/{kind}")
+    ensure_remote_dir(user_host, directory)
+    for filename in names:
+        if filename not in SNAPSHOT_FILES:
+            fail("Refusing to copy an unexpected backup file")
+        remote_file = f"{directory}/{filename}"
         run([
             "scp", "-p", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-            str(path), f"{user_host}:{remote_snapshot}/",
+            str(source / filename), f"{user_host}:{remote_file}",
         ])
-    run(ssh + [f"chmod 700 {shell_quote(remote_snapshot)} && chmod 600 {shell_quote(remote_snapshot)}/*"])
-    return "copied"
+        run(ssh_command(user_host, f"chmod 600 -- {shell_quote(remote_file)}"))
+
+
+def copy_snapshot_files(source: Path, kind: str, name: str, names: tuple[str, ...]) -> None:
+    destination = parse_offsite()
+    if destination is None:
+        fail("Off-site destination is not configured")
+    if destination[0] == "local":
+        copy_local_files(source, local_offsite_dir(destination[1], kind, name), names)
+        return
+    user_host, root = destination[1]
+    copy_remote_files(user_host, root, source, kind, name, names)
+
+
+def remote_text(user_host: str, remote_command: str) -> bytes:
+    result = run(ssh_command(user_host, remote_command), check=False)
+    if result.returncode != 0:
+        detail = redact(result.stderr.decode("utf-8", errors="replace")).lower()
+        if "no such file" in detail or "not found" in detail:
+            fail("Off-site backup file is missing")
+        tail = redact(result.stderr.decode("utf-8", errors="replace")).strip().splitlines()
+        fail(tail[-1] if tail else "Off-site backup could not be read")
+    return result.stdout
+
+
+def file_sha256(destination: tuple[str, object], kind: str, name: str, filename: str) -> str:
+    if filename not in SNAPSHOT_FILES:
+        fail("Refusing to read an unexpected backup file")
+    if destination[0] == "local":
+        path = local_offsite_dir(destination[1], kind, name) / filename
+        if not path.is_file():
+            fail("Off-site backup file is missing")
+        return sha256(path.read_bytes())
+    user_host, root = destination[1]
+    remote_file = f"{remote_offsite_dir(root, kind, name)}/{filename}"
+    output = remote_text(user_host, f"sha256sum -- {shell_quote(remote_file)}").decode()
+    token = output.split()
+    if not token or not re.fullmatch(r"[0-9a-f]{64}", token[0]):
+        fail("Off-site checksum was not readable")
+    return token[0]
+
+
+def read_offsite_manifest(destination: tuple[str, object], kind: str, name: str) -> bytes:
+    if destination[0] == "local":
+        path = local_offsite_dir(destination[1], kind, name) / "manifest.json"
+        if not path.is_file():
+            fail("Off-site backup file is missing")
+        return path.read_bytes()
+    user_host, root = destination[1]
+    remote_file = f"{remote_offsite_dir(root, kind, name)}/manifest.json"
+    return remote_text(user_host, f"cat -- {shell_quote(remote_file)}")
+
+
+def verify_offsite_files(source: Path, kind: str, name: str, passphrase: str) -> None:
+    destination = parse_offsite()
+    if destination is None:
+        fail("Off-site destination is not configured")
+    copied = read_offsite_manifest(destination, kind, name)
+    local = (source / "manifest.json").read_bytes()
+    if copied != local:
+        fail("Copied manifest does not match the local manifest")
+    manifest = json.loads(copied.decode("utf-8"))
+    verify_manifest(manifest, passphrase)
+    if manifest.get("offsite") != "copied":
+        fail("Off-site manifest does not record a verified copy")
+    for filename, field in CIPHERTEXT_FILES:
+        if file_sha256(destination, kind, name, filename) != manifest[field]:
+            fail("Off-site ciphertext does not match its manifest")
+        if sha256((source / filename).read_bytes()) != manifest[field]:
+            fail("Local ciphertext does not match the copied manifest")
+
+
+def list_offsite_ids(kind: str) -> list[str]:
+    destination = parse_offsite()
+    if destination is None:
+        return []
+    pattern = DAILY_ID if kind == "daily" else WEEKLY_ID
+    if destination[0] == "local":
+        directory = Path(normalize_offsite_root(str(destination[1].resolve()))) / kind
+        if not directory.is_dir():
+            return []
+        return sorted(path.name for path in directory.iterdir() if path.is_dir() and pattern.fullmatch(path.name))
+    user_host, root = destination[1]
+    directory = f"{normalize_offsite_root(root)}/{kind}"
+    output = remote_text(user_host, f"if [ -d {shell_quote(directory)} ]; then ls -1 -- {shell_quote(directory)}; fi")
+    return sorted(line.strip() for line in output.decode().splitlines() if pattern.fullmatch(line.strip()))
+
+
+def prune_offsite() -> None:
+    destination = parse_offsite()
+    if destination is None:
+        return
+    for kind, limit in (("daily", DAILY_KEEP), ("weekly", WEEKLY_KEEP)):
+        names = list_offsite_ids(kind)
+        keep = select_keep(names, limit)
+        for name in names:
+            if name in keep:
+                continue
+            if destination[0] == "local":
+                shutil.rmtree(local_offsite_dir(destination[1], kind, name))
+                continue
+            user_host, root = destination[1]
+            child = remote_offsite_dir(root, kind, name)
+            run(ssh_command(user_host, f"rm -rf -- {shell_quote(child)}"))
 
 
 def shell_quote(value: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_./@:-]+", value):
         fail("Refusing an unsafe remote path")
     return "'" + value.replace("'", "'\\''") + "'"
-
-
-def verify_copied_snapshot(target: Path, passphrase: str) -> None:
-    manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
-    verify_manifest(manifest, passphrase)
-    for name, field in (
-        ("globals.sql.enc", "globals_sha256"),
-        ("database.dump.enc", "database_sha256"),
-        ("secrets.env.enc", "secrets_sha256"),
-    ):
-        data = (target / name).read_bytes()
-        if sha256(data) != manifest[field]:
-            fail("Copied backup ciphertext does not match its manifest")
 
 
 def iso_week(stamp: str) -> str:
@@ -408,33 +599,95 @@ def select_keep(names: list[str], limit: int) -> set[str]:
 
 
 def prune(root: Path) -> None:
-    daily = root / "daily"
-    weekly = root / "weekly"
-    daily_ids = [path.name for path in daily.iterdir() if path.is_dir()] if daily.exists() else []
-    weekly_ids = [path.name for path in weekly.iterdir() if path.is_dir()] if weekly.exists() else []
-    keep_daily = select_keep(daily_ids, DAILY_KEEP)
-    keep_weekly = select_keep(weekly_ids, WEEKLY_KEEP)
-    for collection, keep in ((daily, keep_daily), (weekly, keep_weekly)):
-        if not collection.exists():
+    rules = (("daily", DAILY_ID, DAILY_KEEP), ("weekly", WEEKLY_ID, WEEKLY_KEEP))
+    for kind, pattern, limit in rules:
+        collection = root / kind
+        if not collection.is_dir():
             continue
-        for path in collection.iterdir():
-            if path.is_dir() and path.name not in keep:
-                shutil.rmtree(path)
+        names = [
+            path.name for path in collection.iterdir()
+            if path.is_dir() and not path.is_symlink() and pattern.fullmatch(path.name)
+        ]
+        keep = select_keep(names, limit)
+        for name in names:
+            if name in keep:
+                continue
+            child = collection / name
+            if child.is_symlink() or child.resolve().parent != collection.resolve():
+                continue
+            shutil.rmtree(child)
 
 
-def link_snapshot(source: Path, destination: Path) -> None:
-    if destination.exists():
-        return
-    destination.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    destination.mkdir(mode=0o700)
-    os.chmod(destination, 0o700)
-    for path in source.iterdir():
-        target = destination / path.name
-        try:
-            os.link(path, target)
-        except OSError:
+def manifest_document(manifest: dict[str, object]) -> bytes:
+    return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+
+
+def write_ciphertext(directory: Path, files: dict[str, bytes]) -> None:
+    directory.mkdir(parents=True, mode=0o700)
+    os.chmod(directory.parent, 0o700)
+    os.chmod(directory, 0o700)
+    allowed = {name for name, _field in CIPHERTEXT_FILES}
+    for name, data in files.items():
+        if name not in allowed:
+            fail("Refusing to store an unexpected backup file")
+        write_private(directory / name, data)
+
+
+def publish_weekly(daily: Path, weekly: Path) -> bool:
+    """Save the first snapshot of an ISO week. Later daily backups leave it unchanged."""
+    if weekly.exists():
+        return False
+    weekly.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    os.chmod(weekly.parent, 0o700)
+    weekly.mkdir(mode=0o700)
+    os.chmod(weekly, 0o700)
+    for path in daily.iterdir():
+        if not path.is_file() or path.name not in SNAPSHOT_FILES:
+            continue
+        target = weekly / path.name
+        if path.name == "manifest.json":
             shutil.copy2(path, target)
+        else:
+            try:
+                os.link(path, target)
+            except OSError:
+                shutil.copy2(path, target)
         os.chmod(target, 0o600)
+    return True
+
+
+def publish_verified_copy(daily: Path, weekly: Path | None, created_weekly: bool, passphrase: str) -> None:
+    verify_offsite_files(daily, "daily", daily.name, passphrase)
+    if created_weekly and weekly is not None:
+        verify_offsite_files(weekly, "weekly", weekly.name, passphrase)
+    prune_offsite()
+
+
+def finalize_snapshot(daily: Path, manifest: dict[str, object], passphrase: str) -> str:
+    if not DAILY_ID.fullmatch(daily.name):
+        fail("Refusing an unsafe backup id")
+    destination = parse_offsite()
+    ciphertext_names = tuple(name for name, _field in CIPHERTEXT_FILES)
+    if destination is not None:
+        copy_snapshot_files(daily, "daily", daily.name, ciphertext_names)
+        for filename, field in CIPHERTEXT_FILES:
+            if file_sha256(destination, "daily", daily.name, filename) != manifest[field]:
+                fail("Off-site ciphertext does not match the new backup")
+        offsite = "copied"
+    else:
+        offsite = "not_configured"
+    signed = dict(manifest)
+    signed["offsite"] = offsite
+    signed = sign_manifest(signed, passphrase)
+    write_private(daily / "manifest.json", manifest_document(signed))
+    weekly = daily.parent.parent / "weekly" / iso_week(daily.name)
+    created_weekly = publish_weekly(daily, weekly)
+    if destination is not None:
+        copy_snapshot_files(daily, "daily", daily.name, ("manifest.json",))
+        if created_weekly:
+            copy_snapshot_files(weekly, "weekly", weekly.name, SNAPSHOT_FILES)
+        publish_verified_copy(daily, weekly if created_weekly else None, created_weekly, passphrase)
+    return offsite
 
 
 def container_mounts(container: str) -> set[str]:
@@ -459,15 +712,6 @@ def assert_restore_target(container: str) -> None:
     bindings = published.stdout.decode().strip()
     if bindings not in {"", "null", "{}"}:
         fail("Refusing to restore into a container that publishes a host port")
-
-
-def write_snapshot_files(directory: Path, files: dict[str, bytes], manifest: dict[str, object]) -> None:
-    directory.mkdir(parents=True, mode=0o700)
-    os.chmod(directory.parent, 0o700)
-    os.chmod(directory, 0o700)
-    for name, data in files.items():
-        write_private(directory / name, data)
-    write_private(directory / "manifest.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
 
 
 def command_backup() -> None:
@@ -503,18 +747,8 @@ def command_backup() -> None:
         "secrets_sha256": sha256(files["secrets.env.enc"]),
         "toc_entries": toc_entries,
     }
-    manifest = sign_manifest(manifest, passphrase)
-    write_snapshot_files(snapshot, files, manifest)
-    weekly_name = iso_week(stamp)
-    weekly_dir = root / "weekly" / weekly_name
-    if not weekly_dir.exists():
-        link_snapshot(snapshot, weekly_dir)
-    offsite = copy_offsite(snapshot, passphrase)
-    manifest["offsite"] = offsite
-    manifest = sign_manifest(manifest, passphrase)
-    write_private(snapshot / "manifest.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
-    if weekly_dir.exists():
-        write_private(weekly_dir / "manifest.json", (snapshot / "manifest.json").read_bytes())
+    write_ciphertext(snapshot, files)
+    offsite = finalize_snapshot(snapshot, manifest, passphrase)
     prune(root)
     latest = {
         "id": stamp,
@@ -539,13 +773,31 @@ def command_backup() -> None:
 
 
 def locate_snapshot(root: Path, backup_id: str) -> Path:
-    if not SAFE_IDENTIFIER.fullmatch(backup_id.replace("-", "_")) and not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}", backup_id):
-        fail("Unsafe backup id")
-    for collection in ("daily", "weekly"):
-        candidate = root / collection / backup_id
+    if DAILY_ID.fullmatch(backup_id):
+        daily = root / "daily" / backup_id
+        if daily.is_dir() and (daily / "manifest.json").is_file():
+            return daily
+        weekly_root = root / "weekly"
+        if weekly_root.is_dir():
+            for path in sorted(weekly_root.iterdir()):
+                if not path.is_dir() or path.is_symlink() or not WEEKLY_ID.fullmatch(path.name):
+                    continue
+                manifest_path = path / "manifest.json"
+                if not manifest_path.is_file():
+                    continue
+                try:
+                    saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    continue
+                if saved.get("id") == backup_id:
+                    return path
+        fail("Backup id was not found")
+    if WEEKLY_ID.fullmatch(backup_id):
+        candidate = root / "weekly" / backup_id
         if candidate.is_dir():
             return candidate
-    fail("Backup id was not found")
+        fail("Backup id was not found")
+    fail("Unsafe backup id")
     return root
 
 
@@ -586,8 +838,15 @@ def command_check() -> None:
     age_hours = (datetime.now(timezone.utc) - created).total_seconds() / 3600
     if age_hours > max_age:
         fail(f"Newest checked backup is {age_hours:.1f} hours old")
-    if require_offsite and manifest.get("offsite") != "copied":
+    destination = parse_offsite()
+    if require_offsite and destination is None:
+        fail("BACKUP_OFFSITE_DEST is required to verify the off-site copy")
+    if manifest.get("offsite") != "copied" and (require_offsite or destination is not None):
         fail("Backup has not been copied off the server")
+    if manifest.get("offsite") == "copied":
+        if destination is None:
+            fail("BACKUP_OFFSITE_DEST is required to verify the off-site copy")
+        verify_offsite_files(snapshot, snapshot.parent.name, snapshot.name, passphrase)
     if deep:
         database = decrypt_bytes((snapshot / "database.dump.enc").read_bytes(), passphrase)
         entries = toc_summary(source_container(), database)
@@ -959,44 +1218,277 @@ def command_compare() -> None:
     }, sort_keys=True))
 
 
+def expect_backup_error(action) -> None:
+    try:
+        action()
+    except BackupError:
+        return
+    fail("Expected a backup integrity failure")
+
+
+def sample_manifest(stamp: str, files: dict[str, bytes]) -> dict[str, object]:
+    created = datetime.now(timezone.utc).replace(microsecond=0)
+    return {
+        "cipher": CIPHER,
+        "created_at": created.isoformat().replace("+00:00", "Z"),
+        "database_bytes": len(files["database.dump.enc"]),
+        "database_plaintext_bytes": 1,
+        "database_sha256": sha256(files["database.dump.enc"]),
+        "git_commit": "abc123",
+        "globals_bytes": len(files["globals.sql.enc"]),
+        "globals_plaintext_bytes": 1,
+        "globals_sha256": sha256(files["globals.sql.enc"]),
+        "id": stamp,
+        "postgres_image": "supabase/postgres:test",
+        "secrets_bytes": len(files["secrets.env.enc"]),
+        "secrets_sha256": sha256(files["secrets.env.enc"]),
+        "toc_entries": 4,
+    }
+
+
+def store_snapshot(root: Path, stamp: str, payload: bytes, passphrase: str) -> Path:
+    daily = root / "daily" / stamp
+    files = {
+        "globals.sql.enc": payload + b"-globals",
+        "database.dump.enc": payload + b"-database",
+        "secrets.env.enc": payload + b"-secrets",
+    }
+    write_ciphertext(daily, files)
+    finalize_snapshot(daily, sample_manifest(stamp, files), passphrase)
+    return daily
+
+
 def command_self_test() -> None:
     passphrase = secrets.token_urlsafe(48)
     plaintext = b"backup-self-test"
     ciphertext = encrypt_bytes(plaintext, passphrase)
     if decrypt_bytes(ciphertext, passphrase) != plaintext:
         fail("Encrypt round trip failed")
-    tampered = bytearray(ciphertext)
-    tampered[-1] ^= 1
-    try:
-        decrypt_bytes(bytes(tampered), passphrase)
-    except BackupError:
-        pass
-    else:
-        fail("Tampered ciphertext decrypted")
+    tampered_bytes = bytearray(ciphertext)
+    tampered_bytes[-1] ^= 1
+    expect_backup_error(lambda: decrypt_bytes(bytes(tampered_bytes), passphrase))
     manifest = sign_manifest({
         "cipher": CIPHER,
         "created_at": "2026-12-09T00:00:00Z",
         "database_bytes": 3,
         "database_sha256": "a",
+        "git_commit": "abc123",
         "globals_bytes": 2,
         "globals_sha256": "b",
+        "id": "20261209T000000Z-aaaaaa",
+        "offsite": "not_configured",
+        "postgres_image": "supabase/postgres:test",
         "secrets_bytes": 1,
         "secrets_sha256": "c",
+        "toc_entries": 4,
     }, passphrase)
     verify_manifest(manifest, passphrase)
-    manifest["database_sha256"] = "z"
-    try:
-        verify_manifest(manifest, passphrase)
-    except BackupError:
-        pass
-    else:
-        fail("Tampered manifest verified")
+    for field, value in (
+        ("database_sha256", "z"),
+        ("id", "20260101T000000Z-ffffff"),
+        ("git_commit", "deadbeef"),
+        ("postgres_image", "other-image"),
+        ("toc_entries", 0),
+        ("offsite", "copied"),
+    ):
+        changed = dict(manifest)
+        changed[field] = value
+        expect_backup_error(lambda item=changed: verify_manifest(item, passphrase))
     kept = select_keep([f"2026120{i}T000000Z-aaaaaa" for i in range(1, 10)], 7)
     if len(kept) != 7 or "20261201T000000Z-aaaaaa" in kept or "20261209T000000Z-aaaaaa" not in kept:
         fail("Retention selection failed")
     week = iso_week("20261209T120000Z-aaaaaa")
     if not re.fullmatch(r"\d{4}-W\d{2}", week):
         fail("Week label failed")
+    os.environ["BACKUP_UNATTENDED"] = "1"
+    try:
+        if os.geteuid() != 0 and docker_base() != ["sudo", "-n", "docker"]:
+            fail("Unattended backup must refuse an interactive sudo prompt")
+    finally:
+        os.environ.pop("BACKUP_UNATTENDED", None)
+    expect_backup_error(lambda: normalize_offsite_root("/tmp"))
+    expect_backup_error(lambda: normalize_offsite_root("/var/backups"))
+    expect_backup_error(lambda: normalize_offsite_root("/var/backups/boulio-backups/../../etc"))
+    expect_backup_error(lambda: remote_offsite_dir("/var/backups/boulio-backups", "daily", "../etc"))
+    expect_backup_error(lambda: remote_offsite_dir("/var/backups/boulio-backups", "daily", "not-an-id"))
+
+    saved_env = {
+        name: os.environ.get(name)
+        for name in ("BACKUP_OFFSITE_DEST", "BACKUP_DIR", "BACKUP_KEY_FILE", "PATH", "FAKE_REMOTE_ROOT")
+    }
+    work = Path(tempfile.mkdtemp(prefix="boulio-backup-test-"))
+    os.chmod(work, 0o700)
+    try:
+        first_id = "20261208T120000Z-aaaaaa"
+        second_id = "20261209T130000Z-bbbbbb"
+        if iso_week(first_id) != iso_week(second_id):
+            fail("Regression dates are not in the same ISO week")
+        local_offsite = work / "boulio-backups"
+        os.environ["BACKUP_OFFSITE_DEST"] = str(local_offsite)
+        root = work / "backups"
+        key_path = work / "key"
+        key_path.write_text(passphrase + "\n", encoding="utf-8")
+        os.chmod(key_path, 0o600)
+        os.environ["BACKUP_DIR"] = str(root)
+        os.environ["BACKUP_KEY_FILE"] = str(key_path)
+        first = store_snapshot(root, first_id, b"first", passphrase)
+        weekly = root / "weekly" / iso_week(first_id)
+        if os.path.samefile(weekly / "manifest.json", first / "manifest.json"):
+            fail("Weekly manifest shares the daily manifest inode")
+        weekly_manifest = (weekly / "manifest.json").read_bytes()
+        weekly_database = sha256((weekly / "database.dump.enc").read_bytes())
+        second = store_snapshot(root, second_id, b"second", passphrase)
+        if (weekly / "manifest.json").read_bytes() != weekly_manifest:
+            fail("A later daily backup overwrote the weekly manifest")
+        if sha256((weekly / "database.dump.enc").read_bytes()) != weekly_database:
+            fail("A later daily backup changed the weekly ciphertext")
+        if json.loads(weekly_manifest.decode())["id"] != first_id:
+            fail("Weekly snapshot does not preserve the first backup")
+        original_daily = (second / "manifest.json").read_bytes()
+        write_private(second / "manifest.json", original_daily + b"\n")
+        if (weekly / "manifest.json").read_bytes() != weekly_manifest:
+            fail("Rewriting a daily manifest changed the weekly manifest")
+        write_private(second / "manifest.json", original_daily)
+        if (local_offsite / "weekly" / iso_week(first_id) / "manifest.json").read_bytes() != weekly_manifest:
+            fail("Off-site weekly manifest does not match the local weekly snapshot")
+        checked = subprocess.run(
+            [sys.executable, __file__, "check", "--require-offsite", "--max-age-hours", "1", "--backup-id", second_id],
+            capture_output=True, check=False,
+        )
+        if checked.returncode != 0:
+            fail("Off-site check did not verify the copied backup")
+        remote_database = local_offsite / "daily" / second_id / "database.dump.enc"
+        original_remote = remote_database.read_bytes()
+        remote_database.write_bytes(original_remote[:-1] + bytes([original_remote[-1] ^ 1]))
+        before_ids = list_offsite_ids("daily")
+        expect_backup_error(lambda: publish_verified_copy(second, None, False, passphrase))
+        if list_offsite_ids("daily") != before_ids:
+            fail("Failed verification pruned off-site backups")
+        remote_database.write_bytes(original_remote)
+        manifest_path = local_offsite / "daily" / second_id / "manifest.json"
+        saved_manifest = manifest_path.read_bytes()
+        manifest_path.unlink()
+        expect_backup_error(lambda: verify_offsite_files(second, "daily", second_id, passphrase))
+        write_private(manifest_path, saved_manifest)
+        shutil.rmtree(root / "daily" / first_id)
+        recovered = locate_snapshot(root, first_id)
+        if recovered != weekly or json.loads((recovered / "manifest.json").read_text())["id"] != first_id:
+            fail("Weekly snapshot was not restorable after the daily copy was removed")
+
+        fake_root = work / "remote-fs"
+        fake_bin = work / "bin"
+        fake_bin.mkdir(mode=0o700)
+        fake_script = fake_bin / "remote-tool"
+        fake_script.write_text(
+            "#!/usr/bin/env python3\n"
+            "import hashlib, os, shutil, sys\n"
+            "from pathlib import Path\n"
+            "store = Path(os.environ['FAKE_REMOTE_ROOT'])\n"
+            "tool = Path(sys.argv[0]).name\n"
+            "def unquote(token):\n"
+            "    return token[1:-1] if len(token) >= 2 and token[0] == \"'\" and token[-1] == \"'\" else token\n"
+            "def mapped(remote):\n"
+            "    if not remote.startswith('/'):\n"
+            "        sys.exit(2)\n"
+            "    return store / remote.lstrip('/')\n"
+            "if tool == 'scp':\n"
+            "    remote = sys.argv[-1].split(':', 1)[1]\n"
+            "    target = mapped(remote)\n"
+            "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    target.write_bytes(Path(sys.argv[-2]).read_bytes())\n"
+            "    sys.exit(0)\n"
+            "command = sys.argv[-1]\n"
+            "if command.startswith('mkdir -p -m 700 -- '):\n"
+            "    mapped(unquote(command.split(' -- ', 1)[1])).mkdir(parents=True, exist_ok=True)\n"
+            "    sys.exit(0)\n"
+            "if command.startswith('chmod 600 -- '):\n"
+            "    sys.exit(0)\n"
+            "if command.startswith('sha256sum -- '):\n"
+            "    path = mapped(unquote(command.split(' -- ', 1)[1]))\n"
+            "    if not path.is_file():\n"
+            "        print('sha256sum: no such file', file=sys.stderr)\n"
+            "        sys.exit(1)\n"
+            "    sys.stdout.write(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + str(path) + '\\n')\n"
+            "    sys.exit(0)\n"
+            "if command.startswith('cat -- '):\n"
+            "    path = mapped(unquote(command.split(' -- ', 1)[1]))\n"
+            "    if not path.is_file():\n"
+            "        print('cat: no such file', file=sys.stderr)\n"
+            "        sys.exit(1)\n"
+            "    sys.stdout.buffer.write(path.read_bytes())\n"
+            "    sys.exit(0)\n"
+            "if command.startswith('rm -rf -- '):\n"
+            "    text = unquote(command.split(' -- ', 1)[1])\n"
+            "    parts = [part for part in text.split('/') if part]\n"
+            "    if 'boulio-backups' not in parts:\n"
+            "        print('refusing rm', file=sys.stderr)\n"
+            "        sys.exit(99)\n"
+            "    index = parts.index('boulio-backups')\n"
+            "    if len(parts) != index + 3 or parts[index + 1] not in {'daily', 'weekly'}:\n"
+            "        print('refusing rm', file=sys.stderr)\n"
+            "        sys.exit(99)\n"
+            "    path = mapped(text)\n"
+            "    if path.is_dir():\n"
+            "        shutil.rmtree(path)\n"
+            "    sys.exit(0)\n"
+            "if command.startswith('if [ -d '):\n"
+            "    quoted = command.split(\"'\", 2)[1]\n"
+            "    path = mapped(quoted)\n"
+            "    if path.is_dir():\n"
+            "        for child in sorted(path.iterdir()):\n"
+            "            print(child.name)\n"
+            "    sys.exit(0)\n"
+            "print('unsupported', file=sys.stderr)\n"
+            "sys.exit(97)\n",
+            encoding="utf-8",
+        )
+        os.chmod(fake_script, 0o755)
+        os.symlink(fake_script, fake_bin / "ssh")
+        os.symlink(fake_script, fake_bin / "scp")
+        os.environ["FAKE_REMOTE_ROOT"] = str(fake_root)
+        os.environ["PATH"] = str(fake_bin) + os.pathsep + os.environ.get("PATH", "")
+        os.environ["BACKUP_OFFSITE_DEST"] = "tester@backup-host:/var/backups/boulio-backups"
+        remote_root = work / "remote-backups"
+        third_id = "20261209T140000Z-cccccc"
+        third = store_snapshot(remote_root, third_id, b"remote", passphrase)
+        note = fake_root / "var/backups/boulio-backups/operator-note"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("keep", encoding="utf-8")
+        odd = fake_root / "var/backups/boulio-backups/daily/not-a-backup"
+        odd.mkdir(exist_ok=True)
+        for index in range(1, 9):
+            (fake_root / "var/backups/boulio-backups/daily" / f"2026010{index}T000000Z-aaaaaa").mkdir(exist_ok=True)
+        for index in range(1, 6):
+            (fake_root / "var/backups/boulio-backups/weekly" / f"2026-W0{index}").mkdir(exist_ok=True)
+        real_week = iso_week(third_id)
+        prune_offsite()
+        daily_ids = list_offsite_ids("daily")
+        weekly_ids = list_offsite_ids("weekly")
+        if len(daily_ids) != DAILY_KEEP or third_id not in daily_ids or "20260101T000000Z-aaaaaa" in daily_ids:
+            fail("Remote daily retention did not keep the seven newest snapshots")
+        if len(weekly_ids) != WEEKLY_KEEP or real_week not in weekly_ids or "2026-W01" in weekly_ids:
+            fail("Remote weekly retention did not keep the four newest snapshots")
+        if not note.is_file() or not odd.is_dir():
+            fail("Remote retention deleted a path outside the backup snapshots")
+        remote_copy = fake_root / "var/backups/boulio-backups/daily" / third_id / "database.dump.enc"
+        original_copy = remote_copy.read_bytes()
+        remote_copy.write_bytes(original_copy[:-1] + bytes([original_copy[-1] ^ 1]))
+        expect_backup_error(lambda: verify_offsite_files(third, "daily", third_id, passphrase))
+        remote_copy.write_bytes(original_copy)
+        (fake_root / "var/backups/boulio-backups/daily" / third_id / "manifest.json").unlink()
+        expect_backup_error(lambda: verify_offsite_files(third, "daily", third_id, passphrase))
+        remote_weekly = fake_root / "var/backups/boulio-backups/weekly" / real_week / "manifest.json"
+        if remote_weekly.read_bytes() != (third / "manifest.json").read_bytes():
+            fail("Remote weekly manifest does not match the local snapshot")
+        if sha256((fake_root / "var/backups/boulio-backups/weekly" / real_week / "database.dump.enc").read_bytes()) != sha256((third / "database.dump.enc").read_bytes()):
+            fail("Remote weekly ciphertext does not match the local snapshot")
+    finally:
+        shutil.rmtree(work)
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
     print(json.dumps({"ok": True, "self_test": True}, sort_keys=True))
 
 

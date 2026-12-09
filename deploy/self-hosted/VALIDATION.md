@@ -218,10 +218,19 @@ functions, and row-level security flags. `wal_level` was `logical`,
 
 Eleven retained copies are 0.002745 decimal GB. Inside Cloudflare R2's 10
 GB-month Standard allowance that estimated storage cost is $0 per month. No R2
-account was created. WAL archiving stays disabled until an archive destination
-is tested. With a daily backup, the recovery point objective is 24 hours. The
-recovery time objective for the database restore is 1.070 seconds; full VPS
-rebuild steps outside that restore were not timed.
+account was created. The recovery point objective is 24 hours because the
+backup is a daily logical dump. Physical base backups, WAL archiving, and
+point-in-time recovery are not implemented, so a 15-minute recovery point is
+not claimed. The 1.070 seconds is the database restore duration only. Full
+disaster-recovery time, including host provisioning and stack startup, was
+not measured.
+
+`scripts/backup.py self-test` covers the later integrity corrections: a second
+daily backup does not change that week's snapshot, off-site checks read the
+copied files, a missing or altered remote file fails without pruning, remote
+retention keeps seven daily and four weekly snapshots inside `boulio-backups`,
+and the manifest signature covers the backup id, Git commit, PostgreSQL image,
+archive entry count, and off-site status.
 
 This worker again needed its temporary bridge-forwarding exception before
 GoTrue could reach PostgreSQL. Do not apply that exception on Contabo.

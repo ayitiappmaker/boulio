@@ -52,7 +52,7 @@ PY
 
 export BACKUP_DIR="${WORK}/backups"
 export BACKUP_KEY_FILE="${WORK}/key"
-export BACKUP_OFFSITE_DEST="${WORK}/offsite"
+export BACKUP_OFFSITE_DEST="${WORK}/boulio-backups"
 mkdir -p "${BACKUP_DIR}" "${BACKUP_OFFSITE_DEST}"
 chmod 700 "${BACKUP_DIR}" "${BACKUP_OFFSITE_DEST}"
 

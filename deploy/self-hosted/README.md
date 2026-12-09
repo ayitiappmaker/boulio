@@ -599,14 +599,22 @@ before decrypting. A backup older than the requested age, a failed HMAC, or a
 missing off-site copy exits non-zero.
 
 Retention keeps the seven newest daily snapshots and the four newest weekly
-snapshots. Weekly copies are hard links of the first successful backup of
-each ISO week. Pruning runs only after that backup succeeds.
+snapshots, both locally and at the off-site destination. The weekly snapshot
+is the first successful backup of that ISO week. Later backups in the same
+week do not change its manifest or ciphertext. Off-site pruning runs only
+after the new copy has been uploaded and its checksums match the manifest,
+and it deletes only `daily/` and `weekly/` snapshots inside the dedicated
+`boulio-backups` directory.
 
 The off-site destination is `BACKUP_OFFSITE_DEST`. An absolute directory is
-copied locally and checked again. A remote destination must look like
+copied locally. A remote destination must look like
 `user@host:/absolute/path/boulio-backups` and is copied with `scp` using
-`BatchMode` and `StrictHostKeyChecking=yes`. Do not point it at `/`, `/tmp`,
-`/var`, or `/home`.
+`BatchMode` and `StrictHostKeyChecking=yes`. The path must contain a
+`boulio-backups` directory and must not be `/`, `/tmp`, `/var`, `/home`, or
+`/var/backups`. `check` reads the copied manifest and ciphertext checksums.
+A missing file, a changed byte, or a manifest that does not match the local
+manifest fails the check. The recorded `offsite=copied` status is not treated
+as proof that the copy is still there.
 
 Measured on an isolated stack at 11:02 PM America/Chicago on December 8, 2026.
 The production container and volume names were not used. The restore target
@@ -634,19 +642,19 @@ script's local destination; a second machine uses the `scp` form above.
 Eleven retained copies of that ciphertext are 2,744,896 bytes, or 0.002745
 decimal GB. That is the current monthly storage footprint.
 
-Recovery point objective with a daily backup is 24 hours while `archive_mode`
-stays off. Recovery time objective for the database restore itself is the
-measured 1.070 seconds. Rebuilding a VPS also includes checkout, copying the
-archive, restoring `.env`, and starting Compose. Those host steps were not
-part of the timed restore.
+The recovery point objective is 24 hours, the interval between daily logical
+backups. `archive_mode` is off. Physical base backups, WAL archiving, and
+point-in-time recovery are not implemented, so this backup does not provide a
+15-minute recovery point.
+
+The measured 1.070 seconds is only the time to restore the database archive
+into the isolated PostgreSQL instance. It is not the full disaster-recovery
+time. A VPS replacement also includes provisioning, checkout, copying the
+archive, restoring `.env`, and starting Compose. Those steps were not timed.
 
 `postgres/wal-archive.conf.example` is not mounted. Do not enable
 `archive_mode` until an archive destination has been tested. A failing
-`archive_command` fills the disk and stalls commits. Before live payments,
-set `archive_mode=on` and `archive_timeout=60s` (300s is still under 15
-minutes) and take periodic physical base backups. Leave `wal_level=logical`.
-That is the setting that meets a recovery point objective of 15 minutes or
-less. It is not active now.
+`archive_command` fills the disk and stalls commits. Leave `wal_level=logical`.
 
 Primary off-site storage costs nothing when the destination is a machine the
 operator already controls. If there is no second machine, Cloudflare R2
@@ -682,16 +690,30 @@ export BACKUP_OFFSITE_DEST='user@backup-host:/var/backups/boulio-backups'
 ./scripts/backup.py check --deep --require-offsite --max-age-hours 26
 ```
 
-Schedule the backup at 08:15 UTC (2:15 AM America/Chicago) and the check
-later the same day. The check exits non-zero when the newest backup is older
-than 26 hours, the HMAC or ciphertext hash fails, or the off-site copy is
-missing. Point that non-zero exit at whatever alert the host already uses.
+Run the unattended backup as root so it does not prompt for a sudo password.
+Do not add `boulioadmin` to the `docker` group, do not change the Docker
+socket mode, and do not add a sudoers rule. Root already can run Docker and
+can read the mode-0600 key. A non-root run with no terminal uses `sudo -n`
+and exits immediately when a password would have been required.
+
+Install the examples in `deploy/self-hosted/examples/` as
+`/etc/systemd/system/boulio-backup.service`, `boulio-backup.timer`,
+`boulio-backup-check.service`, `boulio-backup-check.timer`, and
+`boulio-backup-alert.service`. The backup timer runs at 08:15 UTC (2:15 AM
+America/Chicago). The check timer runs at 10:15 UTC and uses
+`check --deep --require-offsite --max-age-hours 26`. Either failure starts
+`boulio-backup-alert.service`, which runs `scripts/backup-alert.sh`. That
+script writes a syslog line with `logger` and, when `BACKUP_ALERT_EMAIL` is
+set and `mail` is installed, sends one sentence that contains no secrets.
+Then enable the two timers. Do not enable them until this change is reviewed.
+
 Losing the key makes every archive unreadable. Do not store the key in
 `BACKUP_DIR` or in git.
 
 To recover onto a replacement host, check out the commit recorded in the
-manifest, restore the key from the password manager, and copy the ciphertext
-directory into `BACKUP_DIR`. Restore configuration without printing it:
+manifest, restore the key from the password manager, and copy the off-site
+`daily/<id>` or `weekly/<week>` directory into `BACKUP_DIR` under that same
+name. Restore configuration without printing it:
 
 ```sh
 ./scripts/backup.py restore-secrets --output /opt/boulio/repository/deploy/self-hosted/.env
