@@ -54,7 +54,7 @@ export function getRecipientReceivesLabel(product: TopUpProduct): string {
   const amount = getNumericValue(metadata, RECIPIENT_AMOUNT_KEYS);
   const unit = getTextValue(metadata, RECIPIENT_UNIT_KEYS);
   if (amount != null && unit) {
-    return `${formatAmount(amount)} ${unit} credit`;
+    return formatRecipientAmount(amount, unit);
   }
 
   if (amount != null) {
@@ -159,4 +159,15 @@ function getNumericValue(metadata: MetadataRecord | null, keys: readonly string[
 
 function formatAmount(value: number) {
   return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+}
+
+function formatRecipientAmount(amount: number, unit: string): string {
+  const trimmed = unit.trim();
+  const normalized = trimmed.toUpperCase();
+  if (normalized === 'USD' || normalized === '$') {
+    return `${formatAmount(amount)} ${trimmed} credit`;
+  }
+
+  const plain = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+  return `${plain} ${normalized}`;
 }

@@ -1,0 +1,68 @@
+# Natcom Airtime $5 sandbox mapping
+
+This note records one verified DT One sandbox product. It does not change the
+production catalog, customer prices, or payment settings. The mapping SQL in
+`supabase/sql/sandbox/` runs only against a database named `boulio_sandbox`.
+
+The product fields below come from a read-only `GET /v1/products/9762`
+response that returned HTTP 200. This environment did not repeat that request.
+
+## Verified supplier product
+
+| Field | Value |
+| --- | --- |
+| Product ID | 9762 |
+| Operator | Natcom Haiti |
+| Operator ID | 1703 |
+| Country | HTI |
+| Product type | FIXED_VALUE_RECHARGE |
+| Service | Mobile / Airtime |
+| Destination denomination | 5 USD |
+| Recipient benefit | 647.21 HTG CREDITS |
+| Promotion bonus | 0 |
+| Wholesale price | 4.63 USD |
+| Wholesale fee | 0 USD |
+| DT One retail price | 5.15 USD |
+| Required identifier | mobile_number |
+| Availability | INTERNATIONAL |
+
+The destination denomination of 5 USD is what the supplier prices. The
+recipient benefit of 647.21 HTG is what the phone receives. Those are
+different values and are stored in different metadata fields.
+
+## Customer price
+
+The catalog price is unchanged:
+
+| Field | Amount |
+| --- | --- |
+| Airtime price | 5.00 USD |
+| Service fee | 0.99 USD |
+| Total customer payment | 5.99 USD |
+
+The DT One retail price of 5.15 USD is not the Boulio customer price.
+
+## Transaction economics
+
+| Item | Amount | Status |
+| --- | --- | --- |
+| Customer payment | 5.99 USD | Catalog price |
+| Supplier cost | 4.63 USD | Verified wholesale price; wholesale fee is 0 |
+| Gross profit before payment processing | 1.36 USD | 5.99 − 4.63 |
+| Stripe processing cost | — | Unverified |
+| Other direct costs | none identified | — |
+| Net transaction contribution | — | Unverified until the Stripe cost is known |
+| Contribution margin | — | Unverified until the Stripe cost is known |
+
+The 0.99 USD service fee is not profit. Gross profit is the customer total
+minus the verified wholesale cost.
+
+## Display fields
+
+`external_product_metadata.recipient_receives` is `647.21 HTG`.
+`benefit_amount` is 647.21 and `recipient_currency` is HTG. The supplier
+denomination is `supplier_destination_amount` 5 with
+`supplier_destination_currency` USD, so the recipient helper does not treat
+5 USD as the amount the recipient receives.
+
+Screen layout remains deferred to Issue #29.
