@@ -65,10 +65,22 @@ The webhook should:
 - be idempotent when Stripe retries the same event
 - reject unverified or live-mode events during the test-mode phase
 
+For a top-up order, `payment_intent.succeeded` is the event that marks a native payment paid. Before that write, the server checks the webhook signature and its five-minute timestamp, the expected livemode, the environment, the order, the owner, the stored PaymentIntent, the integer cent amount, the amount received, and the currency. A mismatch leaves the order unpaid and does not start supplier fulfillment. A failed database write returns an error so Stripe retries the event.
+
+The approved customer screen shows the recipient value in HTG first and the total customer payment in USD second, on a white background with Boulio emerald `#08664C`. PaymentSheet itself is not part of this change. Stripe continues to collect card details.
+
+Top-up creation claims the order in the database first. One order has one payable Stripe object. A new top-up payment is a PaymentIntent for the stored `total_usd`, in integer cents, with automatic capture and the card payment method. The client secret is returned only to the authenticated owner and is not stored. A repeated request reuses a PaymentIntent that can still be paid. A succeeded PaymentIntent is recorded instead of creating another one. `processing` and any uncertain status stop the request. A replacement is created only after Stripe reports the previous PaymentIntent is canceled, or reports the hosted Checkout session as expired. A completed Checkout session that is not paid stays blocked. Before reusing a client secret or recording a retrieved payment, the server checks the Stripe object's own id, metadata, livemode, amount, and currency against the stored order. A mismatch stops the request. If Stripe cannot be checked, the order stays unchanged.
+
+An open hosted Checkout session blocks a PaymentIntent for that same order. Top-up checkout no longer creates a second Checkout Session. Data-request checkout is unchanged.
+
+Stripe keeps idempotency results for 24 hours. An interrupted attempt retries its server-generated key only while that attempt is less than 23 hours old. After that, the server does not create another PaymentIntent until the previous attempt can be reconciled from its stored id. It does not use Stripe search.
+
+Webhook signatures must include a timestamp within five minutes of the server clock. A missing, malformed, stale, or future timestamp is rejected.
+
 ## Status transition plan
 
 ### Top-up orders
-- `pending_payment` to `paid` after Stripe confirms payment
+- `pending_payment` to `paid` after a matching PaymentIntent is confirmed
 - `paid` to `processing` when supplier fulfillment begins
 - `processing` to `completed` when fulfillment succeeds
 - `payment_intent.payment_failed` keeps the order unpaid or failed, depending on final schema rules

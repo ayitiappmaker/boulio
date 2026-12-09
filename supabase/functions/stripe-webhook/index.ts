@@ -10,6 +10,19 @@
 // Stripe webhook events are the source of truth for payment completion once
 // test checkout is enabled. This function verifies the webhook signature,
 // applies idempotent status updates, and does not trigger fulfillment.
+// A native top-up payment is marked paid only by payment_intent.succeeded after
+// the stored total, amount received, currency, order, owner, and PaymentIntent
+// all match. A hosted Checkout session still uses the same confirmation
+// function when that session is the order's only payable object.
+
+import {
+  acknowledgeTopupPayment,
+  evaluateTopupCheckoutCompleted,
+  evaluateTopupPaymentIntentSucceeded,
+  parseExpectedLivemode,
+  usdToCents,
+  verifyStripeSignature,
+} from '../_shared/paymentIntegrity.ts';
 
 type StripeWebhookEvent =
   | 'checkout.session.completed'
@@ -32,6 +45,10 @@ type StripeEventObject = {
   livemode?: boolean;
   payment_status?: string;
   status?: string;
+  amount_total?: number | null;
+  amount?: number | null;
+  amount_received?: number | null;
+  currency?: string | null;
   payment_intent?: string | { id?: string | null } | null;
   metadata?: Record<string, string | undefined>;
   request?: { id?: string | null } | null;
@@ -45,6 +62,7 @@ type TopUpOrderRow = {
   status: string;
   payment_status: string;
   supplier_status: string;
+  total_usd: number | string;
   stripe_checkout_session_id: string | null;
   stripe_payment_intent_id: string | null;
 };
@@ -93,8 +111,8 @@ Deno.serve(async (req) => {
   const rawBody = await req.text();
   const signature = req.headers.get('stripe-signature');
   const verified = await verifyStripeSignature(rawBody, signature, webhookSecret);
-  if (!verified) {
-    return jsonResponse(400, { ok: false, code: 'INVALID_SIGNATURE' }, corsHeaders);
+  if (!verified.ok) {
+    return jsonResponse(400, { ok: false, code: verified.code }, corsHeaders);
   }
 
   const event = parseStripeEvent(rawBody);
@@ -109,7 +127,7 @@ Deno.serve(async (req) => {
   const eventObject = event.data?.object ?? {};
   const metadata = normalizeMetadata(eventObject.metadata);
   const targetType = metadata.target_type as PaymentTargetType | undefined;
-  const targetId = metadata.target_id?.trim() || eventObject.id?.trim();
+  const targetId = metadata.target_id?.trim() ?? '';
 
   if (!targetType || !targetId) {
     return jsonResponse(200, { ok: true, code: 'IGNORED', message: 'Missing payment target metadata.' }, corsHeaders);
@@ -147,24 +165,30 @@ async function handleCheckoutSessionCompleted(
 
   if (targetType === 'topup_order') {
     const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (!order) {
-      return jsonResponse(200, { ok: true, code: 'IGNORED', message: 'Order not found.' }, corsHeaders);
-    }
-
-    if (isPaidOrProcessingTopUpOrder(order)) {
-      return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
-    }
-
-    await updateTopUpOrder(baseUrl, serviceRoleKey, targetId, {
-      payment_status: 'paid',
-      status: 'processing',
-      paid_at: new Date().toISOString(),
-      stripe_checkout_session_id: sessionId,
-      stripe_payment_intent_id: paymentIntentId,
-      payment_provider: 'stripe',
+    const decision = evaluateTopupCheckoutCompleted({
+      paymentStatus: eventObject.payment_status,
+      metadata,
+      sessionId,
+      paymentIntentId,
+      amountTotal: eventObject.amount_total,
+      currency: eventObject.currency,
+      expectedCents: order ? usdToCents(order.total_usd) : null,
+      environment: stripeEnvironment,
     });
+    if (!decision.confirm || !decision.orderId || !decision.userId || !decision.sessionId || decision.amountCents == null) {
+      return jsonResponse(decision.httpStatus, { ok: decision.ok, code: decision.code, message: decision.message }, corsHeaders);
+    }
 
-    return jsonResponse(200, { ok: true, code: 'ORDER_UPDATED' }, corsHeaders);
+    const confirmed = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+      p_order_id: decision.orderId,
+      p_user_id: decision.userId,
+      p_session_id: decision.sessionId,
+      p_payment_intent_id: decision.paymentIntentId,
+      p_amount_cents: decision.amountCents,
+      p_currency: decision.currency,
+    });
+    const response = acknowledgeTopupPayment(confirmed);
+    return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
   }
 
   const requestRow = await fetchDataRequestByIdOrCode(baseUrl, serviceRoleKey, targetId);
@@ -207,24 +231,30 @@ async function handlePaymentIntentSucceeded(
 
   if (targetType === 'topup_order') {
     const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (!order) {
-      return jsonResponse(200, { ok: true, code: 'IGNORED' }, corsHeaders);
-    }
-
-    if (isPaidOrProcessingTopUpOrder(order)) {
-      return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
-    }
-
-    await updateTopUpOrder(baseUrl, serviceRoleKey, targetId, {
-      payment_status: 'paid',
-      status: 'processing',
-      paid_at: new Date().toISOString(),
-      stripe_checkout_session_id: sessionId ?? order.stripe_checkout_session_id,
-      stripe_payment_intent_id: paymentIntentId,
-      payment_provider: 'stripe',
+    const decision = evaluateTopupPaymentIntentSucceeded({
+      status: eventObject.status,
+      metadata,
+      paymentIntentId,
+      amount: eventObject.amount,
+      amountReceived: eventObject.amount_received,
+      currency: eventObject.currency,
+      expectedCents: order ? usdToCents(order.total_usd) : null,
+      environment: stripeEnvironment,
     });
+    if (!decision.confirm || !decision.orderId || !decision.userId || !decision.paymentIntentId || decision.amountCents == null) {
+      return jsonResponse(decision.httpStatus, { ok: decision.ok, code: decision.code, message: decision.message }, corsHeaders);
+    }
 
-    return jsonResponse(200, { ok: true, code: 'ORDER_UPDATED' }, corsHeaders);
+    const confirmed = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+      p_order_id: decision.orderId,
+      p_user_id: decision.userId,
+      p_session_id: null,
+      p_payment_intent_id: decision.paymentIntentId,
+      p_amount_cents: decision.amountCents,
+      p_currency: decision.currency,
+    });
+    const response = acknowledgeTopupPayment(confirmed);
+    return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
   }
 
   const requestRow = await fetchDataRequestByIdOrCode(baseUrl, serviceRoleKey, targetId);
@@ -264,18 +294,15 @@ async function handlePaymentFailed(
 
   if (targetType === 'topup_order') {
     const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (!order || order.payment_status === 'paid') {
+    if (order?.payment_status === 'paid') {
       return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
     }
 
-    await updateTopUpOrder(baseUrl, serviceRoleKey, targetId, {
-      payment_status: 'failed',
-      status: 'failed',
-      stripe_payment_intent_id: normalizePaymentIntentId(eventObject.payment_intent) ?? order.stripe_payment_intent_id,
-      payment_provider: 'stripe',
-    });
-
-    return jsonResponse(200, { ok: true, code: 'ORDER_FAILED' }, corsHeaders);
+    return jsonResponse(
+      200,
+      { ok: true, code: 'IGNORED', message: 'A failed payment does not change a top-up order.' },
+      corsHeaders
+    );
   }
 
   const requestRow = await fetchDataRequestByIdOrCode(baseUrl, serviceRoleKey, targetId);
@@ -307,14 +334,23 @@ async function handleCheckoutExpired(
   }
 
   if (targetType === 'topup_order') {
-    const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (!order || order.payment_status === 'paid') {
-      return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
+    const sessionId = eventObject.id?.trim() ?? '';
+    if (!sessionId) {
+      return jsonResponse(200, { ok: true, code: 'IGNORED' }, corsHeaders);
     }
 
-    // Top-up orders do not have an expired status yet, so we keep them
-    // pending/unpaid until the payment flow or schema changes later.
-    return jsonResponse(200, { ok: true, code: 'ORDER_EXPIRED_IGNORED' }, corsHeaders);
+    const expired = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'expire_topup_checkout', {
+      p_order_id: targetId,
+      p_session_id: sessionId,
+    });
+    if (expired?.result === 'already_paid') {
+      return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
+    }
+    if (expired?.result === 'expired') {
+      return jsonResponse(200, { ok: true, code: 'ORDER_EXPIRED' }, corsHeaders);
+    }
+
+    return jsonResponse(200, { ok: true, code: 'IGNORED' }, corsHeaders);
   }
 
   const requestRow = await fetchDataRequestByIdOrCode(baseUrl, serviceRoleKey, targetId);
@@ -334,17 +370,6 @@ async function handleCheckoutExpired(
   return jsonResponse(200, { ok: true, code: 'REQUEST_EXPIRED' }, corsHeaders);
 }
 
-function parseExpectedLivemode(value: string | undefined) {
-  const normalized = value?.trim().toLowerCase();
-  if (normalized === 'true') {
-    return true;
-  }
-  if (normalized === 'false') {
-    return false;
-  }
-  return null;
-}
-
 function parseStripeEvent(rawBody: string): StripeEventPayload | null {
   if (!rawBody.trim()) {
     return null;
@@ -357,72 +382,9 @@ function parseStripeEvent(rawBody: string): StripeEventPayload | null {
   }
 }
 
-async function verifyStripeSignature(
-  rawBody: string,
-  headerValue: string | null,
-  webhookSecret: string
-) {
-  if (!headerValue) {
-    return false;
-  }
-
-  const parts = Object.fromEntries(
-    headerValue
-      .split(',')
-      .map((part) => part.trim().split('=', 2))
-      .filter(([key, value]) => key && value)
-      .map(([key, value]) => [key, value])
-  ) as Record<string, string>;
-
-  const timestamp = parts.t;
-  const signatures = headerValue
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => part.startsWith('v1='))
-    .map((part) => part.slice(3));
-
-  if (!timestamp || signatures.length === 0) {
-    return false;
-  }
-
-  const payload = `${timestamp}.${rawBody}`;
-  const expected = await computeHmacHex(payload, webhookSecret);
-  return signatures.some((signature) => timingSafeEqual(signature, expected));
-}
-
-async function computeHmacHex(message: string, secret: string) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
-  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
-  return toHex(signature);
-}
-
-function toHex(buffer: ArrayBuffer) {
-  return [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function timingSafeEqual(left: string, right: string) {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  let result = 0;
-  for (let index = 0; index < left.length; index += 1) {
-    result |= left.charCodeAt(index) ^ right.charCodeAt(index);
-  }
-
-  return result === 0;
-}
-
 async function fetchTopUpOrderById(baseUrl: string, serviceRoleKey: string, orderId: string) {
   const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,status,payment_status,supplier_status,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
+    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,status,payment_status,supplier_status,total_usd,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     }
@@ -459,19 +421,6 @@ async function fetchDataRequest(baseUrl: string, serviceRoleKey: string, filter:
 
   const rows = (await response.json().catch(() => [])) as DataRequestRow[];
   return rows[0] ?? null;
-}
-
-async function updateTopUpOrder(
-  baseUrl: string,
-  serviceRoleKey: string,
-  orderId: string,
-  patch: Record<string, string | null>
-) {
-  await fetch(`${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}`, {
-    method: 'PATCH',
-    headers: buildServiceHeaders(serviceRoleKey),
-    body: JSON.stringify(patch),
-  });
 }
 
 async function updateDataRequest(
@@ -525,6 +474,20 @@ function isPaidOrProcessingDataRequest(row: DataRequestRow) {
     row.internal_status === 'processing' ||
     row.internal_status === 'completed'
   );
+}
+
+async function callRpc<T>(baseUrl: string, serviceRoleKey: string, name: string, args: Record<string, unknown>) {
+  const response = await fetch(`${baseUrl}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: buildServiceHeaders(serviceRoleKey),
+    body: JSON.stringify(args),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  return (await response.json().catch(() => null)) as T | null;
 }
 
 function buildServiceHeaders(serviceRoleKey: string) {
