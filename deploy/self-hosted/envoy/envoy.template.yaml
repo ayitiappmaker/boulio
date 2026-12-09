@@ -16,6 +16,7 @@ static_resources:
                 merge_slashes: true
                 path_with_escaped_slashes_action: REJECT_REQUEST
                 use_remote_address: true
+                skip_xff_append: true
                 stream_idle_timeout: 300s
                 common_http_protocol_options:
                   headers_with_underscores_action: REJECT_REQUEST
@@ -61,14 +62,21 @@ static_resources:
                                 regex: "^/auth/v1/"
                               substitution: "/"
                             timeout: 15s
+                          # Instance-wide flood backstop. Per-client verify limits
+                          # are enforced by GoTrue, not by this shared bucket.
                           typed_per_filter_config:
                             envoy.filters.http.local_ratelimit:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
                               stat_prefix: auth_open_rate_limit
                               token_bucket:
-                                max_tokens: 60
-                                tokens_per_fill: 60
+                                max_tokens: 180
+                                tokens_per_fill: 180
                                 fill_interval: 60s
+                              response_headers_to_add:
+                                - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                                  header:
+                                    key: x-local-rate-limit
+                                    value: "true"
                               filter_enabled:
                                 default_value:
                                   numerator: 100
@@ -85,14 +93,21 @@ static_resources:
                             cluster: auth
                             prefix_rewrite: /
                             timeout: 15s
+                          # Instance-wide flood backstop. Per-client signup, login,
+                          # recovery, and refresh limits are enforced by GoTrue.
                           typed_per_filter_config:
                             envoy.filters.http.local_ratelimit:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
                               stat_prefix: auth_rate_limit
                               token_bucket:
-                                max_tokens: 60
-                                tokens_per_fill: 60
+                                max_tokens: 600
+                                tokens_per_fill: 600
                                 fill_interval: 60s
+                              response_headers_to_add:
+                                - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                                  header:
+                                    key: x-local-rate-limit
+                                    value: "true"
                               filter_enabled:
                                 default_value:
                                   numerator: 100
@@ -206,10 +221,95 @@ static_resources:
                           ["public-data-request-lookup"] = true,
                           ["rest-v1-protected"] = true,
                         }
+                        local CLIENT_IP_HEADER = "x-boulio-client-ip"
+                        local SPOOFABLE_IP_HEADERS = {
+                          "x-forwarded-for",
+                          "x-real-ip",
+                          "cf-connecting-ip",
+                          "true-client-ip",
+                          "x-client-ip",
+                          "forwarded",
+                          "sb-forwarded-for",
+                          CLIENT_IP_HEADER,
+                        }
+
+                        local function ipv4(value)
+                          local a, b, c, d = string.match(value, "^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+                          if a == nil then
+                            return false
+                          end
+                          local function octet(part)
+                            local number = tonumber(part)
+                            return number ~= nil and number >= 0 and number <= 255 and tostring(number) == part
+                          end
+                          return octet(a) and octet(b) and octet(c) and octet(d)
+                        end
+
+                        local function ipv6(value)
+                          if string.len(value) > 39 then
+                            return false
+                          end
+                          if string.match(value, "^[0-9A-Fa-f:]+$") == nil then
+                            return false
+                          end
+                          if string.find(value, ":::", 1, true) ~= nil then
+                            return false
+                          end
+                          local _, colons = string.gsub(value, ":", "")
+                          return colons >= 2
+                        end
+
+                        local function single_ip(value)
+                          if value == nil or value == "" then
+                            return false
+                          end
+                          return ipv4(value) or ipv6(value)
+                        end
+
+                        local function host_from_address(address)
+                          if address == nil or address == "" then
+                            return nil
+                          end
+                          if string.sub(address, 1, 1) == "[" then
+                            return string.match(address, "^%[([^%]]+)%]")
+                          end
+                          local host = string.match(address, "^(.-):%d+$")
+                          if host == nil or host == "" then
+                            return address
+                          end
+                          return host
+                        end
+
+                        local PROXY_PEERS = {
+                          ["127.0.0.1"] = true,
+                          ["::1"] = true,
+                          -- Docker publishes the gateway on the host loopback, and
+                          -- its proxy connects from the compose-network gateway.
+                          ["${BOULIO_PROXY_PEER}"] = true,
+                        }
+
+                        local function apply_client_ip(handle, headers)
+                          local supplied = headers:get(CLIENT_IP_HEADER)
+                          for _, name in ipairs(SPOOFABLE_IP_HEADERS) do
+                            headers:remove(name)
+                          end
+
+                          local peer = host_from_address(handle:streamInfo():downstreamDirectRemoteAddress())
+                          local trusted_proxy = PROXY_PEERS[peer] == true
+                          local client = peer
+                          if trusted_proxy and single_ip(supplied) then
+                            client = supplied
+                          end
+                          if client == nil or client == "" then
+                            client = "unknown"
+                          end
+                          headers:replace(CLIENT_IP_HEADER, client)
+                        end
 
                         function envoy_on_request(handle)
                           local route = handle:streamInfo():routeName()
                           local headers = handle:headers()
+                          apply_client_ip(handle, headers)
                           local key = headers:get("apikey")
 
                           if route == "rest-v1-openapi-protected" and key ~= SERVICE_ROLE_KEY then

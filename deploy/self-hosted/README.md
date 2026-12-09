@@ -47,8 +47,10 @@ The app remains compatible through:
   administrative paths return 404.
 - The REST OpenAPI root requires the service-role key. Normal Auth and REST
   routes require either the anonymous or service-role key.
-- Envoy applies baseline local limits of 60 Auth requests/minute and 30 public
-  request-code lookups/minute. These limits are per gateway instance.
+- GoTrue applies per-client limits for registration, login, confirmation
+  resend, password recovery, token verification, and session refresh. Envoy
+  keeps a coarser instance-wide Auth backstop and a limit of 30 public
+  request-code lookups/minute. See Authentication rate limits.
 - Edge Runtime globally uses `FUNCTIONS_VERIFY_JWT=false` because Stripe
   webhook ingress is anonymous. Existing per-function authorization remains
   authoritative.
@@ -63,10 +65,10 @@ The app remains compatible through:
   temporary filesystem.
 
 Before public exposure, a host TLS reverse proxy must terminate TLS 1.2+ and
-proxy only to `127.0.0.1:8000`. Configure HSTS after HTTPS validation, request
-limits, and per-client rate limits at that proxy in addition to Envoy's
-instance-wide baseline. The proxy is intentionally not part of this
-five-service configuration.
+proxy only to `127.0.0.1:8000`. The proxy must replace `X-Boulio-Client-IP`
+as documented under Authentication rate limits. Configure HSTS after HTTPS
+validation. The proxy is intentionally not part of this five-service
+configuration. Do not publish port 8000.
 
 ## Required environment variables
 
@@ -339,6 +341,154 @@ Expo iOS config once those exist, then publish the association file as
 }
 ```
 
+## Authentication rate limits
+
+GoTrue v2.199.0 does not apply its per-client limiters unless
+`GOTRUE_RATE_LIMIT_HEADER` names a header that contains the client address.
+The pinned defaults below are what the image uses when that header is unset.
+Signup, confirmation resend, and password recovery each have a separate
+limiter. Password login and session refresh share one limiter. The burst of
+every per-client limiter except anonymous sign-in is fixed at 30 inside this
+GoTrue version; only the refill rate is configurable. Anonymous sign-in and
+SMS stay disabled.
+
+| Limit | Pinned default | Configured value | What it limits |
+| --- | --- | --- | --- |
+| Header | empty, so per-client limits are skipped | `X-Boulio-Client-IP` | Bucket key |
+| `GOTRUE_RATE_LIMIT_OTP` | 30 per 5 minutes | 120 per 5 minutes | Signup, resend, and recovery, separately |
+| `GOTRUE_RATE_LIMIT_VERIFY` | 30 per 5 minutes | 120 per 5 minutes | `/verify` |
+| `GOTRUE_RATE_LIMIT_TOKEN_REFRESH` | 150 per 5 minutes | 600 per 5 minutes | Password login and refresh |
+| `GOTRUE_RATE_LIMIT_EMAIL_SENT` | 30 per hour, global | 600 per hour, global | Mail sends for the whole instance |
+| `GOTRUE_RATE_LIMIT_SMS_SENT` | 30 per hour, global | 30 per hour, global | Unused while phone auth is off |
+| `GOTRUE_RATE_LIMIT_ANONYMOUS_USERS` | 30 per hour | 30 per hour | Unused while anonymous auth is off |
+| `Sb-Forwarded-For` | disabled | disabled | Not a client identity |
+| Envoy `auth-v1-protected` | 60 per minute, one shared bucket | 600 per minute, one shared bucket | Flood backstop for `/auth/v1/` |
+| Envoy `auth-v1-open` | 60 per minute, one shared bucket | 180 per minute, one shared bucket | Flood backstop for verify and callbacks |
+| Envoy public request-code lookup | 30 per minute | 30 per minute | Unchanged |
+
+After the burst of 30, a shared carrier address refills login and refresh at
+2 requests per second, and signup, resend, recovery, and verify at 0.4
+requests per second. The global mail cap is not per address. Raise it if
+legitimate mail waits; do not raise it by trusting a client-supplied IP
+header. `GOTRUE_PASSWORD_MIN_LENGTH` stays 12.
+
+Envoy ignores `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`,
+`True-Client-IP`, `X-Client-IP`, `Forwarded`, and `Sb-Forwarded-For` for the
+bucket key and removes them before the request reaches GoTrue. It also does
+not append the peer address onto `X-Forwarded-For`. The only address GoTrue
+uses is `X-Boulio-Client-IP`, and Envoy sets that itself:
+
+- Docker publishes the gateway on host loopback, so Caddy's connection
+  arrives from the compose-network gateway address. The gateway container
+  reads that address from its default route at startup. Envoy keeps a
+  supplied `X-Boulio-Client-IP` only from that address, `127.0.0.1`, or
+  `::1`, and only when the value is one IPv4 or IPv6 address with no list
+  and no spaces. Any other value is discarded and the peer address is used.
+- For every other peer, including another container on the compose network,
+  Envoy discards the supplied header and uses the TCP peer. A caller that
+  reaches Envoy directly cannot pick a new bucket.
+
+The gateway stays bound to `127.0.0.1`. A process on the host that can
+connect to that port is trusted the same way Caddy is, because Docker's
+proxy presents both as the compose-network gateway. Do not run an untrusted
+process on the host. Until Caddy sets the header, every customer shares that
+proxy peer's bucket. That fails closed: it does not let a customer choose a
+fresh bucket.
+
+Cloudflare DNS is currently DNS only, so Caddy's TCP peer is the customer.
+Use this site block for `api.boulio.app`. Do not trust `CF-Connecting-IP`
+while the record is DNS only.
+
+```caddy
+api.boulio.app {
+	reverse_proxy 127.0.0.1:8000 {
+		header_up -X-Forwarded-For
+		header_up -X-Real-IP
+		header_up -CF-Connecting-IP
+		header_up -True-Client-IP
+		header_up -X-Client-IP
+		header_up -Forwarded
+		header_up -Sb-Forwarded-For
+		header_up -X-Boulio-Client-IP
+		header_up X-Boulio-Client-IP {remote_host}
+	}
+}
+```
+
+Add HSTS only after HTTPS answers correctly. Do not open host port 8000 and
+do not change the gateway's loopback publish. A client that bypasses Caddy
+and talks to the origin on port 8000 is already rejected because nothing
+listens on a public interface.
+
+If the Cloudflare proxy is turned on later, `{remote_host}` becomes a
+Cloudflare edge address and many customers share one bucket. Switch only
+after both of these are true:
+
+1. The host firewall accepts public 80 and 443 solely from the current
+   ranges published at `https://www.cloudflare.com/ips-v4` and
+   `https://www.cloudflare.com/ips-v6`. Drop every other source, including
+   the previous open policy. Refresh those ranges when Cloudflare publishes
+   a change.
+2. Caddy copies `CF-Connecting-IP` only for those peers and rejects everyone
+   else. A direct connection to the origin IP must not be able to supply
+   that header.
+
+```caddy
+api.boulio.app {
+	@cloudflare remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+	handle @cloudflare {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up -X-Forwarded-For
+			header_up -X-Real-IP
+			header_up -True-Client-IP
+			header_up -X-Client-IP
+			header_up -Forwarded
+			header_up -Sb-Forwarded-For
+			header_up -X-Boulio-Client-IP
+			header_up X-Boulio-Client-IP {http.request.header.CF-Connecting-IP}
+		}
+	}
+	handle {
+		respond "origin access denied" 403
+	}
+}
+```
+
+Replace the `remote_ip` list with the lists fetched from the two Cloudflare
+URLs on the day the proxy is enabled. The copy above matches those pages on
+December 8, 2026 and will go stale. The firewall rule has to match
+that same set. Either control alone is not enough: a Caddy matcher without
+the firewall still accepts the connection, and a firewall without the
+matcher does not tell Caddy which header is safe.
+
+Applying the GoTrue and Envoy settings recreates the auth service and then
+the gateway. It does not publish the API.
+
+```sh
+cd deploy/self-hosted
+sudo docker compose --env-file .env -f docker-compose.yml up -d --no-deps --force-recreate --wait auth
+sudo docker compose --env-file .env -f docker-compose.yml up -d --no-deps --force-recreate --wait gateway
+```
+
+`./scripts/check-auth-rate-limit.py --static` checks the committed
+configuration. `./scripts/check-auth-rate-limit.py` also calls a loopback
+gateway. The live run needs `ENABLE_EMAIL_AUTOCONFIRM=true`,
+`SMTP_HOST=127.0.0.1`, and `SMTP_PORT=2525`. Its spoofed-header checks run
+from the database container, which is not the trusted proxy peer. Do not run
+the live check on production.
+
+Decisions for this limiter:
+
+- Keep the pinned images, the loopback gateway, the anonymous-key check, the
+  12-character password rule, SMS disabled, and the Envoy access log that
+  omits query strings.
+- Improve the previous behavior by setting explicit GoTrue limits, a single
+  trusted client address, and a higher login refill for a shared carrier
+  address.
+- Eliminate the unset rate-limit header, which silently skipped per-client
+  limits, and eliminate any use of the first `X-Forwarded-For` value as the
+  client identity.
+
 ## Database initialization and migrations
 
 The official PostgreSQL image creates the Supabase roles and extensions. The
@@ -542,7 +692,7 @@ flag on Contabo.
 
 - Public Contabo cutover and hosted customer-data import
 - DNS and public HTTPS
-- Host reverse-proxy configuration and public rate limits
+- Applying the documented Caddy and Cloudflare origin rules on the production host
 - Production SMTP, Stripe, and DT One credentials
 - Off-host backup destination and measured restore timing
 - Production load testing

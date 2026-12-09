@@ -95,6 +95,21 @@ services:
       GOTRUE_MAILER_TEMPLATES_RECOVERY: "https://boulio.app/auth/email/recovery.html"
       GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
       GOTRUE_SMS_AUTOCONFIRM: "false"
+      # Per-client limits are skipped unless this header is present. Envoy sets
+      # it from the TCP peer, or from Caddy when the peer is host loopback.
+      # Sb-Forwarded-For stays off so a client cannot choose the bucket.
+      GOTRUE_SECURITY_SB_FORWARDED_FOR_ENABLED: "false"
+      GOTRUE_RATE_LIMIT_HEADER: "X-Boulio-Client-IP"
+      # Each value is events per 5 minutes. GoTrue v2.199.0 hardcodes burst 30.
+      # Signup, resend, and recovery each have their own limiter at the OTP rate.
+      GOTRUE_RATE_LIMIT_OTP: "120"
+      GOTRUE_RATE_LIMIT_VERIFY: "120"
+      # Password grants and refresh tokens share this limiter.
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: "600"
+      # Global mail cap per hour, not per IP. Phone and anonymous stay disabled.
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "600"
+      GOTRUE_RATE_LIMIT_SMS_SENT: "30"
+      GOTRUE_RATE_LIMIT_ANONYMOUS_USERS: "30"
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:9999/health"]
       interval: 5s
