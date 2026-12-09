@@ -8,7 +8,11 @@
     "scheme": "boulio",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/images/branding/boulio-app-icon.png"
+      "icon": "./assets/images/branding/boulio-app-icon.png",
+      "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
+        "CFBundleLocalizations": ["en", "fr", "es", "pt", "ht"]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -29,7 +33,10 @@
               "pathPrefix": "/auth/callback"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
       ]
     },
@@ -50,7 +57,14 @@
       ],
       "expo-status-bar",
       "expo-image",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-dev-client",
+      [
+        "@stripe/stripe-react-native",
+        {
+          "enableGooglePay": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

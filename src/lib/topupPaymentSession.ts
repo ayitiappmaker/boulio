@@ -1,0 +1,366 @@
+import type { TopUpOrderRecord } from '@/lib/topupOrders';
+
+export type PaymentPlatform = 'ios' | 'android' | 'web' | 'macos' | 'windows';
+
+export type PaymentAttemptPhase =
+  | 'preparing'
+  | 'unavailable'
+  | 'web_unavailable'
+  | 'canceled'
+  | 'unsuccessful'
+  | 'processing'
+  | 'confirmed';
+
+export type SheetError = { code: string; message: string } | null;
+
+export type NativePaymentSheetClient = {
+  initPaymentSheet: (clientSecret: string) => Promise<SheetError>;
+  presentPaymentSheet: () => Promise<SheetError>;
+};
+
+export type TopUpPaymentRequest = {
+  status: 'payment_intent_ready' | 'already_paid' | 'unavailable' | 'error';
+  clientSecret?: string | null;
+};
+
+export type TopUpReviewRow = {
+  label: string;
+  value: string;
+  prominent?: boolean;
+  strong?: boolean;
+};
+
+export type TopUpPaymentSessionResult = {
+  phase: PaymentAttemptPhase;
+  order: TopUpOrderRecord | null;
+  createdOrder: boolean;
+  requestedPayment: boolean;
+  initializedSheet: boolean;
+  presentedSheet: boolean;
+  markedPaidLocally: false;
+  delivered: boolean;
+};
+
+export type PaymentAttemptLock = { current: boolean };
+
+const SECRET_KEY_PATTERN = /^(sk|rk)_(test|live)_/i;
+const SENSITIVE_PATTERN = /(sk_live_|sk_test_|rk_live_|rk_test_|pi_[A-Za-z0-9]+_secret_[A-Za-z0-9]+|client_secret)/gi;
+
+export function beginPaymentAttempt(lock: PaymentAttemptLock) {
+  if (lock.current) {
+    return false;
+  }
+  lock.current = true;
+  return true;
+}
+
+export function endPaymentAttempt(lock: PaymentAttemptLock) {
+  lock.current = false;
+}
+
+export function isNativePaymentPlatform(platform: PaymentPlatform) {
+  return platform === 'ios' || platform === 'android';
+}
+
+export function canUsePublishableKey(publishableKey: string) {
+  const key = publishableKey.trim();
+  return key.startsWith('pk_test_') && !SECRET_KEY_PATTERN.test(key);
+}
+
+export function orderCanBeReused(
+  order: TopUpOrderRecord | null,
+  purchase: { productId: string; recipientPhone: string }
+) {
+  if (!order || order.productId !== purchase.productId || order.recipientPhone !== purchase.recipientPhone) {
+    return false;
+  }
+  if (isBackendPaymentConfirmed(order)) {
+    return false;
+  }
+  return order.status === 'pending_payment' || order.status === 'draft';
+}
+
+export function isBackendPaymentConfirmed(order: TopUpOrderRecord) {
+  return (
+    order.paymentStatus === 'paid' ||
+    order.status === 'paid' ||
+    order.status === 'processing' ||
+    order.status === 'completed'
+  );
+}
+
+export function isAirtimeDelivered(order: TopUpOrderRecord) {
+  return order.status === 'completed' || order.supplierStatus === 'successful';
+}
+
+export function classifySheetError(error: SheetError): 'completed' | 'canceled' | 'failed' {
+  if (!error) {
+    return 'completed';
+  }
+  if (error.code === 'Canceled') {
+    return 'canceled';
+  }
+  return 'failed';
+}
+
+export function restartDecision(order: TopUpOrderRecord | null): 'resume' | 'confirmed' | 'discard' {
+  if (!order) {
+    return 'discard';
+  }
+  if (isBackendPaymentConfirmed(order)) {
+    return 'confirmed';
+  }
+  if (order.status === 'pending_payment' || order.status === 'draft') {
+    return 'resume';
+  }
+  return 'discard';
+}
+
+export function redactPaymentText(value: string) {
+  return value.replace(SENSITIVE_PATTERN, '[redacted]');
+}
+
+export function paymentEventProperties(input: {
+  phase: Exclude<PaymentAttemptPhase, 'preparing'>;
+  priceUsd: number;
+}) {
+  return {
+    phase: input.phase,
+    price_usd: input.priceUsd,
+  };
+}
+
+export function containsSensitivePaymentData(value: unknown) {
+  const text = JSON.stringify(value);
+  return /sk_(live|test)_|rk_(live|test)_|pi_[A-Za-z0-9]+_secret_[A-Za-z0-9]+|client_secret/i.test(text);
+}
+
+export function buildTopUpReviewRows(input: {
+  recipientLabel: string | null;
+  recipientName: string;
+  phone: string;
+  carrier: string;
+  productName: string;
+  amountUsd: number;
+  serviceFeeUsd: number;
+  totalUsd: number;
+  labels: {
+    recipientReceives: string;
+    customerPays: string;
+    servicePrice: string;
+    serviceFee: string;
+    phoneNumber: string;
+    recipientName: string;
+    carrier: string;
+    product: string;
+  };
+  formatMoney: (value: number) => string;
+}): TopUpReviewRow[] {
+  const rows: TopUpReviewRow[] = [];
+  if (input.recipientLabel) {
+    rows.push({ label: input.labels.recipientReceives, value: input.recipientLabel, prominent: true });
+  }
+  rows.push({ label: input.labels.carrier, value: input.carrier });
+  rows.push({ label: input.labels.phoneNumber, value: input.phone });
+  if (input.recipientName.trim()) {
+    rows.push({ label: input.labels.recipientName, value: input.recipientName.trim() });
+  }
+  rows.push({ label: input.labels.product, value: input.productName });
+  rows.push({ label: input.labels.customerPays, value: input.formatMoney(input.totalUsd), strong: true });
+  rows.push({ label: input.labels.servicePrice, value: input.formatMoney(input.amountUsd) });
+  rows.push({ label: input.labels.serviceFee, value: input.formatMoney(input.serviceFeeUsd) });
+  return rows;
+}
+
+export async function resumeUnresolvedTopUpOrder(input: {
+  readOrderId: () => Promise<string | null>;
+  fetchOrder: (orderId: string) => Promise<TopUpOrderRecord | null>;
+  clearOrderId: () => Promise<void>;
+}): Promise<{ decision: 'resume' | 'confirmed' | 'discard'; order: TopUpOrderRecord | null }> {
+  const orderId = await input.readOrderId();
+  if (!orderId) {
+    return { decision: 'discard', order: null };
+  }
+  const order = await input.fetchOrder(orderId);
+  const decision = restartDecision(order);
+  if (decision === 'discard') {
+    await input.clearOrderId();
+    return { decision, order: null };
+  }
+  return { decision, order };
+}
+
+export async function runTopUpPayment(input: {
+  platform: PaymentPlatform;
+  publishableKey: string;
+  purchase: { productId: string; recipientPhone: string };
+  existingOrder: TopUpOrderRecord | null;
+  inFlight: boolean;
+  createOrder: () => Promise<TopUpOrderRecord>;
+  requestPayment: (orderId: string) => Promise<TopUpPaymentRequest>;
+  initPaymentSheet: (clientSecret: string) => Promise<SheetError>;
+  presentPaymentSheet: () => Promise<SheetError>;
+  refreshOrder: (orderId: string) => Promise<TopUpOrderRecord>;
+  rememberOrderId: (orderId: string | null) => Promise<void>;
+  wait: (ms: number) => Promise<void>;
+  confirmationAttempts?: number;
+  confirmationDelayMs?: number;
+}): Promise<TopUpPaymentSessionResult> {
+  if (input.inFlight) {
+    return emptyResult('preparing', input.existingOrder);
+  }
+
+  if (!isNativePaymentPlatform(input.platform)) {
+    return emptyResult('web_unavailable', input.existingOrder);
+  }
+
+  if (!canUsePublishableKey(input.publishableKey)) {
+    return emptyResult('unavailable', input.existingOrder);
+  }
+
+  if (
+    input.existingOrder &&
+    input.existingOrder.productId === input.purchase.productId &&
+    input.existingOrder.recipientPhone === input.purchase.recipientPhone &&
+    isBackendPaymentConfirmed(input.existingOrder)
+  ) {
+    return {
+      ...emptyResult('confirmed', input.existingOrder),
+      delivered: isAirtimeDelivered(input.existingOrder),
+    };
+  }
+
+  let order = orderCanBeReused(input.existingOrder, input.purchase) ? input.existingOrder : null;
+  let createdOrder = false;
+  if (!order) {
+    try {
+      order = await input.createOrder();
+      createdOrder = true;
+    } catch {
+      return emptyResult('unsuccessful', null);
+    }
+  }
+
+  await input.rememberOrderId(order.id);
+  let payment: TopUpPaymentRequest;
+  try {
+    payment = await input.requestPayment(order.id);
+  } catch {
+    return { ...emptyResult('unavailable', order), createdOrder, requestedPayment: true };
+  }
+
+  if (payment.status === 'already_paid') {
+    return finishFromBackend(order, createdOrder, true, false, false, input);
+  }
+
+  if (payment.status !== 'payment_intent_ready' || !payment.clientSecret) {
+    return {
+      ...emptyResult(payment.status === 'unavailable' ? 'unavailable' : 'unsuccessful', order),
+      createdOrder,
+      requestedPayment: true,
+    };
+  }
+
+  const clientSecret = payment.clientSecret;
+  const initError = await input.initPaymentSheet(clientSecret);
+  if (initError) {
+    return { ...emptyResult('unsuccessful', order), createdOrder, requestedPayment: true, initializedSheet: true };
+  }
+
+  const presentError = await input.presentPaymentSheet();
+  const presented = classifySheetError(presentError);
+  if (presented === 'canceled') {
+    return {
+      ...emptyResult('canceled', order),
+      createdOrder,
+      requestedPayment: true,
+      initializedSheet: true,
+      presentedSheet: true,
+    };
+  }
+  if (presented === 'failed') {
+    return {
+      ...emptyResult('unsuccessful', order),
+      createdOrder,
+      requestedPayment: true,
+      initializedSheet: true,
+      presentedSheet: true,
+    };
+  }
+
+  return finishFromBackend(order, createdOrder, true, true, true, input);
+}
+
+async function finishFromBackend(
+  order: TopUpOrderRecord,
+  createdOrder: boolean,
+  requestedPayment: boolean,
+  initializedSheet: boolean,
+  presentedSheet: boolean,
+  input: {
+    refreshOrder: (orderId: string) => Promise<TopUpOrderRecord>;
+    rememberOrderId: (orderId: string | null) => Promise<void>;
+    wait: (ms: number) => Promise<void>;
+    confirmationAttempts?: number;
+    confirmationDelayMs?: number;
+  }
+): Promise<TopUpPaymentSessionResult> {
+  const attempts = input.confirmationAttempts ?? 4;
+  let latest = order;
+  try {
+    latest = await input.refreshOrder(order.id);
+    for (let attempt = 1; attempt < attempts && !isBackendPaymentConfirmed(latest); attempt += 1) {
+      await input.wait(input.confirmationDelayMs ?? 1000);
+      latest = await input.refreshOrder(order.id);
+    }
+  } catch {
+    return {
+      phase: 'processing',
+      order,
+      createdOrder,
+      requestedPayment,
+      initializedSheet,
+      presentedSheet,
+      markedPaidLocally: false,
+      delivered: false,
+    };
+  }
+
+  if (!isBackendPaymentConfirmed(latest)) {
+    return {
+      phase: 'processing',
+      order: latest,
+      createdOrder,
+      requestedPayment,
+      initializedSheet,
+      presentedSheet,
+      markedPaidLocally: false,
+      delivered: false,
+    };
+  }
+
+  await input.rememberOrderId(null);
+  return {
+    phase: 'confirmed',
+    order: latest,
+    createdOrder,
+    requestedPayment,
+    initializedSheet,
+    presentedSheet,
+    markedPaidLocally: false,
+    delivered: isAirtimeDelivered(latest),
+  };
+}
+
+function emptyResult(phase: PaymentAttemptPhase, order: TopUpOrderRecord | null): TopUpPaymentSessionResult {
+  return {
+    phase,
+    order,
+    createdOrder: false,
+    requestedPayment: false,
+    initializedSheet: false,
+    presentedSheet: false,
+    markedPaidLocally: false,
+    delivered: order ? isAirtimeDelivered(order) : false,
+  };
+}

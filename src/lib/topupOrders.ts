@@ -111,6 +111,31 @@ export async function fetchMyTopUpOrders(): Promise<TopUpOrderRecord[]> {
   return (data ?? []).map((row) => mapTopUpOrderRow(row as TopUpOrderRow));
 }
 
+export async function fetchMyTopUpOrder(orderId: string): Promise<TopUpOrderRecord | null> {
+  const session = await getCurrentSession();
+  if (!session?.user?.id) {
+    throw new Error('Sign in is required to view top-up orders.');
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
+  const { data, error } = await supabase
+    .from('topup_orders')
+    .select(
+      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
+    )
+    .eq('id', orderId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data ? mapTopUpOrderRow(data as TopUpOrderRow) : null;
+}
+
 function mapTopUpOrderRow(row: TopUpOrderRow): TopUpOrderRecord {
   return {
     id: row.id,
