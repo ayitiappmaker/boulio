@@ -65,10 +65,14 @@ The webhook should:
 - be idempotent when Stripe retries the same event
 - reject unverified or live-mode events during the test-mode phase
 
+For a top-up order, `checkout.session.completed` is the only event that can mark the order paid. Before that write, the server checks the webhook signature, the expected livemode, `payment_status=paid`, the Boulio order id, the stored Checkout session id, the integer cent amount, and the currency. A mismatch leaves the order unpaid and does not start supplier fulfillment. `payment_intent.succeeded` does not mark a top-up order paid.
+
+Checkout creation claims the order in the database first. One order has one payable Checkout session. A repeated request reuses that session. An interrupted creation retries the same server-generated Stripe idempotency key. An expired session can be replaced. An already paid order is rejected. The charged amount comes from `topup_orders.total_usd`.
+
 ## Status transition plan
 
 ### Top-up orders
-- `pending_payment` to `paid` after Stripe confirms payment
+- `pending_payment` to `paid` after a matching Checkout payment is confirmed
 - `paid` to `processing` when supplier fulfillment begins
 - `processing` to `completed` when fulfillment succeeds
 - `payment_intent.payment_failed` keeps the order unpaid or failed, depending on final schema rules

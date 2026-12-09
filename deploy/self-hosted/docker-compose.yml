@@ -163,6 +163,7 @@ services:
         condition: service_healthy
     volumes:
       - ./functions:/home/deno/functions:ro
+      - ../../supabase/functions/_shared:/home/deno/functions/_shared:ro
       - ../../supabase/functions/create-payment:/home/deno/functions/create-payment:ro
       - ../../supabase/functions/stripe-webhook:/home/deno/functions/stripe-webhook:ro
       - ../../supabase/functions/fulfill-topup:/home/deno/functions/fulfill-topup:ro

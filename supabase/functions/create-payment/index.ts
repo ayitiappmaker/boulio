@@ -12,6 +12,19 @@
 // The function reads the stored order/request amount from Supabase and creates
 // a Stripe Checkout Session in test mode. It never trusts client-submitted
 // amounts and never marks anything paid.
+//
+// A top-up order gets one payable Checkout session. The session id and the
+// server-generated idempotency key are stored on that order.
+
+import {
+  buildStripeCheckoutParams,
+  parseExpectedLivemode,
+  prepareTopupCheckout,
+  stripeKeyMatchesExpectedMode,
+  type CheckoutClaim,
+  type SaveCheckoutResult,
+  type StripeCheckoutSession,
+} from '../_shared/paymentIntegrity.ts';
 
 type PaymentTargetType = 'topup_order' | 'data_request';
 
@@ -23,18 +36,6 @@ type CreatePaymentRequest = {
 type SupabaseUser = {
   id: string;
   email?: string | null;
-};
-
-type TopUpOrderRow = {
-  id: string;
-  user_id: string;
-  status: string;
-  payment_status: string;
-  total_usd: number | string;
-  carrier: string;
-  product_name: string;
-  recipient_phone: string;
-  recipient_name: string | null;
 };
 
 type DataRequestRow = {
@@ -108,49 +109,58 @@ Deno.serve(async (req) => {
 
   if (targetType === 'topup_order') {
     if (!authUser) {
-      return jsonResponse(200, PLACEHOLDER_RESPONSE, corsHeaders);
+      return jsonResponse(401, { ok: false, code: 'UNAUTHENTICATED', message: 'Sign in is required to pay this order.' }, corsHeaders);
     }
 
-    const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (!order || order.user_id !== authUser.id || !isEligibleTopUpOrder(order)) {
-      return jsonResponse(200, PLACEHOLDER_RESPONSE, corsHeaders);
+    const claim = await callRpc<CheckoutClaim>(baseUrl, serviceRoleKey, 'claim_topup_checkout', {
+      p_order_id: targetId,
+      p_user_id: authUser.id,
+    });
+    if (!claim) {
+      return jsonResponse(503, { ok: false, code: 'CHECKOUT_UNAVAILABLE', message: 'Checkout could not be started.' }, corsHeaders);
     }
 
-    const totalUsd = parseMoney(order.total_usd);
-    if (!Number.isFinite(totalUsd) || totalUsd <= 0) {
-      return jsonResponse(200, PLACEHOLDER_RESPONSE, corsHeaders);
-    }
-
-    const stripeSession = await createStripeCheckoutSession({
-      stripeSecretKey,
-      successUrl,
-      cancelUrl,
-      amountUsd: totalUsd,
-      productName: order.product_name,
-      targetType,
-      targetId: order.id,
-      metadata: {
-        target_type: targetType,
-        target_id: order.id,
-        user_id: authUser.id,
-        environment: stripeEnvironment,
-      },
-      customerEmail: authUser.email ?? undefined,
+    const preparation = await prepareTopupCheckout({
+      claim,
+      userId: authUser.id,
+      environment: stripeEnvironment,
+      createSession: (request) =>
+        createTopupCheckoutSession({
+          stripeSecretKey,
+          successUrl,
+          cancelUrl,
+          request,
+          customerEmail: authUser.email ?? undefined,
+        }),
+      saveSession: (input) =>
+        callRpc<SaveCheckoutResult>(baseUrl, serviceRoleKey, 'save_topup_checkout_session', {
+          p_order_id: input.orderId,
+          p_user_id: input.userId,
+          p_idempotency_key: input.idempotencyKey,
+          p_session_id: input.sessionId,
+          p_session_url: input.sessionUrl,
+          p_expires_at: input.expiresAt,
+        }),
     });
 
-    if (!stripeSession) {
-      return jsonResponse(200, PLACEHOLDER_RESPONSE, corsHeaders);
-    }
-
     return jsonResponse(
-      200,
-      {
-        ok: true,
-        code: 'CHECKOUT_SESSION_CREATED',
-        message: `${stripeEnvironment === 'live' ? 'Live' : 'Test'} checkout session created.`,
-        checkout_url: stripeSession.url,
-        session_id: stripeSession.id,
-      },
+      preparation.httpStatus,
+      preparation.ok
+        ? {
+            ok: true,
+            code: preparation.code,
+            message:
+              preparation.code === 'CHECKOUT_SESSION_REUSED'
+                ? 'Existing checkout session reused.'
+                : `${stripeEnvironment === 'live' ? 'Live' : 'Test'} checkout session created.`,
+            checkout_url: preparation.checkoutUrl,
+            session_id: preparation.sessionId,
+          }
+        : {
+            ok: false,
+            code: preparation.code,
+            message: preparation.message,
+          },
       corsHeaders
     );
   }
@@ -198,25 +208,6 @@ Deno.serve(async (req) => {
   );
 });
 
-function parseExpectedLivemode(value: string | undefined) {
-  const normalized = value?.trim().toLowerCase();
-  if (normalized === 'true') {
-    return true;
-  }
-  if (normalized === 'false') {
-    return false;
-  }
-  return null;
-}
-
-function stripeKeyMatchesExpectedMode(secretKey: string, expectedLivemode: boolean) {
-  if (expectedLivemode) {
-    return secretKey.startsWith('sk_live_') || secretKey.startsWith('rk_live_');
-  }
-
-  return secretKey.startsWith('sk_test_') || secretKey.startsWith('rk_test_');
-}
-
 function getBearerToken(headerValue: string | null) {
   if (!headerValue) {
     return null;
@@ -240,22 +231,6 @@ async function fetchAuthenticatedUser(baseUrl: string, serviceRoleKey: string, a
 
   const data = (await response.json().catch(() => null)) as SupabaseUser | null;
   return data?.id ? data : null;
-}
-
-async function fetchTopUpOrderById(baseUrl: string, serviceRoleKey: string, orderId: string) {
-  const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,status,payment_status,total_usd,carrier,product_name,recipient_phone,recipient_name&limit=1`,
-    {
-      headers: buildServiceHeaders(serviceRoleKey),
-    }
-  );
-
-  if (!response.ok) {
-    return null;
-  }
-
-  const rows = (await response.json().catch(() => [])) as TopUpOrderRow[];
-  return rows[0] ?? null;
 }
 
 async function fetchDataRequestByIdOrCode(baseUrl: string, serviceRoleKey: string, targetId: string) {
@@ -283,13 +258,6 @@ async function fetchDataRequest(baseUrl: string, serviceRoleKey: string, filter:
   return rows[0] ?? null;
 }
 
-function isEligibleTopUpOrder(order: TopUpOrderRow) {
-  return (
-    (order.status === 'pending_payment' || order.status === 'draft') &&
-    (order.payment_status === 'unpaid' || order.payment_status === 'pending')
-  );
-}
-
 function isEligibleDataRequest(requestRow: DataRequestRow) {
   return (
     (requestRow.public_status === 'open' || requestRow.internal_status === 'payment_pending') &&
@@ -298,6 +266,63 @@ function isEligibleDataRequest(requestRow: DataRequestRow) {
     requestRow.public_status !== 'cancelled' &&
     requestRow.internal_status !== 'completed'
   );
+}
+
+async function createTopupCheckoutSession({
+  stripeSecretKey,
+  successUrl,
+  cancelUrl,
+  request,
+  customerEmail,
+}: {
+  stripeSecretKey: string;
+  successUrl: string;
+  cancelUrl: string;
+  request: {
+    idempotencyKey: string;
+    amountCents: number;
+    productName: string;
+    orderId: string;
+    userId: string;
+    environment: 'test' | 'live';
+  };
+  customerEmail?: string;
+}): Promise<StripeCheckoutSession | null> {
+  const params = buildStripeCheckoutParams({
+    successUrl,
+    cancelUrl,
+    amountCents: request.amountCents,
+    productName: request.productName,
+    orderId: request.orderId,
+    userId: request.userId,
+    environment: request.environment,
+    customerEmail,
+  });
+
+  const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${stripeSecretKey}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Idempotency-Key': request.idempotencyKey,
+    },
+    body: params.toString(),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const session = (await response.json().catch(() => null)) as { id?: string; url?: string; expires_at?: number } | null;
+  if (!session?.id || !session.url || typeof session.expires_at !== 'number') {
+    return null;
+  }
+
+  return {
+    id: session.id,
+    url: session.url,
+    expiresAt: new Date(session.expires_at * 1000).toISOString(),
+  };
 }
 
 async function createStripeCheckoutSession({
@@ -372,6 +397,20 @@ function buildProductName(targetType: PaymentTargetType, productName: string) {
 
 function parseMoney(value: number | string) {
   return typeof value === 'number' ? value : Number(value);
+}
+
+async function callRpc<T>(baseUrl: string, serviceRoleKey: string, name: string, args: Record<string, unknown>) {
+  const response = await fetch(`${baseUrl}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: buildServiceHeaders(serviceRoleKey),
+    body: JSON.stringify(args),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  return (await response.json().catch(() => null)) as T | null;
 }
 
 function buildServiceHeaders(serviceRoleKey: string) {
