@@ -17,7 +17,9 @@ import {
   verifyStripeSignature,
   type CheckoutClaim,
   type PaymentIntentSnapshot,
+  type PaymentPreparation,
   type StripeCheckoutRequest,
+  type StripeSessionSnapshot,
 } from '../supabase/functions/_shared/paymentIntegrity.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -209,19 +211,115 @@ const blockedCheckout = await prepareTopupPayment({
   savePaymentIntent: async () => null,
   retrieveSession: async () => ({
     ok: true,
-    value: {
-      id: 'cs_open',
-      status: 'open',
-      paymentStatus: 'unpaid',
-      amountTotal: 599,
-      currency: 'usd',
-      url: 'https://checkout.test/cs_open',
-      expiresAt: null,
-      paymentIntentId: null,
-    },
+    value: sessionSnapshot('cs_open', 'open', 'unpaid'),
   }),
 });
 check('an open hosted checkout blocks a second payable payment', !blockedCheckout.ok && blockedCheckout.code === 'PAYMENT_CHANNEL_BLOCKED' && blockedCreates === 0);
+
+const wrongOrder = await reuseRetrievedIntent(matchingIntent('pi_old', { metadata: orderMetadata(missingOrderId) }));
+check(
+  'retrieved PaymentIntent with another order is rejected',
+  !wrongOrder.result.ok && wrongOrder.result.code === 'PAYMENT_REJECTED' && wrongOrder.created === 0 && !hasClientSecret(wrongOrder.result)
+);
+const wrongOwner = await reuseRetrievedIntent(matchingIntent('pi_old', { metadata: orderMetadata(orderId, otherId) }));
+check(
+  'retrieved PaymentIntent with another owner is rejected',
+  !wrongOwner.result.ok && wrongOwner.result.code === 'PAYMENT_REJECTED' && wrongOwner.created === 0 && !hasClientSecret(wrongOwner.result)
+);
+const wrongEnvironment = await reuseRetrievedIntent(matchingIntent('pi_old', { metadata: orderMetadata(orderId, ownerId, 'live') }));
+const wrongLivemode = await reuseRetrievedIntent(matchingIntent('pi_old', { livemode: true }));
+check(
+  'retrieved PaymentIntent with another environment or livemode is rejected',
+  !wrongEnvironment.result.ok &&
+    wrongEnvironment.result.code === 'PAYMENT_REJECTED' &&
+    !wrongLivemode.result.ok &&
+    wrongLivemode.result.code === 'PAYMENT_REJECTED' &&
+    wrongEnvironment.created === 0 &&
+    wrongLivemode.created === 0 &&
+    !hasClientSecret(wrongEnvironment.result) &&
+    !hasClientSecret(wrongLivemode.result)
+);
+const wrongId = await reuseRetrievedIntent(matchingIntent('pi_other'));
+check(
+  'retrieved Stripe object id must match the stored payment reference',
+  !wrongId.result.ok && wrongId.result.code === 'PAYMENT_REJECTED' && wrongId.created === 0 && !hasClientSecret(wrongId.result)
+);
+check('a mismatched PaymentIntent does not return a client secret', !hasClientSecret(wrongOrder.result) && !hasClientSecret(wrongId.result));
+
+let unpaidCreates = 0;
+const unpaidCheckout = await prepareTopupPayment({
+  claim: checkoutClaim('cs_unpaid'),
+  userId: ownerId,
+  environment: 'test',
+  createPaymentIntent: async () => {
+    unpaidCreates += 1;
+    return null;
+  },
+  savePaymentIntent: async () => null,
+  retrieveSession: async () => ({ ok: true, value: sessionSnapshot('cs_unpaid', 'complete', 'unpaid') }),
+  beginReplacement: async () => {
+    unpaidCreates += 1;
+    return { result: 'create', idempotency_key: 'should_not_run', order_id: orderId, total_usd: '5.99', product_name: 'Natcom', checkout_attempt: 2 };
+  },
+});
+check(
+  'a completed unpaid Checkout session stays blocked',
+  !unpaidCheckout.ok && unpaidCheckout.code === 'PAYMENT_CHANNEL_BLOCKED' && unpaidCreates === 0
+);
+
+let replacementCreates = 0;
+const expiredCheckout = await prepareTopupPayment({
+  claim: checkoutClaim('cs_expired'),
+  userId: ownerId,
+  environment: 'test',
+  createPaymentIntent: async (request) => {
+    replacementCreates += 1;
+    return matchingIntent('pi_replacement', {
+      clientSecret: 'secret_replacement',
+      amount: request.amountCents,
+      metadata: orderMetadata(request.orderId, request.userId, request.environment),
+    });
+  },
+  savePaymentIntent: async () => ({ result: 'saved', payment_intent_id: 'pi_replacement' }),
+  retrieveSession: async () => ({ ok: true, value: sessionSnapshot('cs_expired', 'expired', 'unpaid') }),
+  beginReplacement: async () => ({
+    result: 'create',
+    idempotency_key: 'boulio_replacement',
+    order_id: orderId,
+    total_usd: '5.99',
+    product_name: 'Natcom Airtime $5',
+    checkout_attempt: 2,
+  }),
+});
+check(
+  'an expired Checkout session can be replaced by one PaymentIntent',
+  expiredCheckout.ok && expiredCheckout.code === 'PAYMENT_INTENT_CREATED' && expiredCheckout.paymentIntentId === 'pi_replacement' && replacementCreates === 1
+);
+
+let paidConfirms = 0;
+let paidCreates = 0;
+const paidCheckout = await prepareTopupPayment({
+  claim: checkoutClaim('cs_paid'),
+  userId: ownerId,
+  environment: 'test',
+  createPaymentIntent: async () => {
+    paidCreates += 1;
+    return null;
+  },
+  savePaymentIntent: async () => null,
+  retrieveSession: async () => ({
+    ok: true,
+    value: sessionSnapshot('cs_paid', 'complete', 'paid', 'pi_paid_legacy'),
+  }),
+  confirmPayment: async () => {
+    paidConfirms += 1;
+    return { result: 'paid' };
+  },
+});
+check(
+  'a paid legacy Checkout session is reconciled without a new PaymentIntent',
+  !paidCheckout.ok && paidCheckout.code === 'ORDER_ALREADY_PAID' && paidConfirms === 1 && paidCreates === 0
+);
 check('fulfillment claim function remains present', fulfillmentSource.includes('claim_topup_fulfillment'));
 
 await runDatabaseChecks();
@@ -384,6 +482,8 @@ async function runDatabaseChecks() {
         amountReceived: 0,
         currency: 'usd',
         clientSecret: `secret_${request.idempotencyKey}`,
+        livemode: false,
+        metadata: orderMetadata(request.orderId, request.userId, request.environment),
       };
       intents.set(request.idempotencyKey, created);
       return created;
@@ -593,25 +693,22 @@ async function pay(
         return { ok: false, reason: 'unavailable' as const };
       }
       const mode = paymentIntentId === stripe.specialId ? stripe.intent : 'reusable';
-      return { ok: true as const, value: intentSnapshot(paymentIntentId, mode) };
+      return { ok: true as const, value: intentSnapshot(paymentIntentId, mode, targetOrderId) };
     },
-    cancelPaymentIntent: async (paymentIntentId) => ({ ok: true, value: intentSnapshot(paymentIntentId, 'canceled') }),
+    cancelPaymentIntent: async (paymentIntentId) => ({ ok: true, value: intentSnapshot(paymentIntentId, 'canceled', targetOrderId) }),
     retrieveSession: async (sessionId) => {
       if (stripe.session === 'unavailable') {
         return { ok: false, reason: 'unavailable' as const };
       }
       return {
         ok: true as const,
-        value: {
-          id: sessionId,
-          status: stripe.session === 'expired' ? 'expired' : 'open',
-          paymentStatus: 'unpaid',
-          amountTotal: 599,
-          currency: 'usd',
-          url: stripe.session === 'open' ? `https://checkout.test/${sessionId}` : null,
-          expiresAt: null,
-          paymentIntentId: null,
-        },
+        value: sessionSnapshot(
+          sessionId,
+          stripe.session === 'expired' ? 'expired' : 'open',
+          'unpaid',
+          null,
+          targetOrderId
+        ),
       };
     },
     confirmPayment: (input) =>
@@ -631,21 +728,122 @@ async function pay(
 
 function intentSnapshot(
   id: string,
-  mode: 'reusable' | 'processing' | 'canceled' | 'succeeded' | 'succeeded-short'
+  mode: 'reusable' | 'processing' | 'canceled' | 'succeeded' | 'succeeded-short',
+  targetOrderId = orderId
 ): PaymentIntentSnapshot {
+  const identity = {
+    livemode: false as boolean | null,
+    metadata: orderMetadata(targetOrderId),
+  };
   if (mode === 'processing') {
-    return { id, status: 'processing', amount: 599, amountReceived: 0, currency: 'usd', clientSecret: null };
+    return { id, status: 'processing', amount: 599, amountReceived: 0, currency: 'usd', clientSecret: null, ...identity };
   }
   if (mode === 'canceled') {
-    return { id, status: 'canceled', amount: 599, amountReceived: 0, currency: 'usd', clientSecret: null };
+    return { id, status: 'canceled', amount: 599, amountReceived: 0, currency: 'usd', clientSecret: null, ...identity };
   }
   if (mode === 'succeeded') {
-    return { id, status: 'succeeded', amount: 599, amountReceived: 599, currency: 'usd', clientSecret: null };
+    return { id, status: 'succeeded', amount: 599, amountReceived: 599, currency: 'usd', clientSecret: null, ...identity };
   }
   if (mode === 'succeeded-short') {
-    return { id, status: 'succeeded', amount: 599, amountReceived: 598, currency: 'usd', clientSecret: null };
+    return { id, status: 'succeeded', amount: 599, amountReceived: 598, currency: 'usd', clientSecret: null, ...identity };
   }
-  return { id, status: 'requires_payment_method', amount: 599, amountReceived: 0, currency: 'usd', clientSecret: `secret_reuse_${id}` };
+  return {
+    id,
+    status: 'requires_payment_method',
+    amount: 599,
+    amountReceived: 0,
+    currency: 'usd',
+    clientSecret: `secret_reuse_${id}`,
+    ...identity,
+  };
+}
+
+function orderMetadata(targetId = orderId, userId = ownerId, environment: 'test' | 'live' = 'test') {
+  return {
+    target_type: 'topup_order',
+    target_id: targetId,
+    user_id: userId,
+    environment,
+  };
+}
+
+function matchingIntent(id: string, patch: Partial<PaymentIntentSnapshot> = {}): PaymentIntentSnapshot {
+  return {
+    ...intentSnapshot(id, 'reusable'),
+    ...patch,
+  };
+}
+
+function sessionSnapshot(
+  id: string,
+  status: string,
+  paymentStatus: string,
+  paymentIntentId: string | null = null,
+  targetOrderId = orderId
+): StripeSessionSnapshot {
+  return {
+    id,
+    status,
+    paymentStatus,
+    amountTotal: 599,
+    currency: 'usd',
+    url: status === 'open' ? `https://checkout.test/${id}` : null,
+    expiresAt: null,
+    paymentIntentId,
+    livemode: false,
+    metadata: orderMetadata(targetOrderId),
+  };
+}
+
+function checkoutClaim(sessionId: string): CheckoutClaim {
+  return {
+    result: 'reconcile_checkout',
+    order_id: orderId,
+    total_usd: '5.99',
+    product_name: 'Natcom Airtime $5',
+    idempotency_key: 'boulio_old',
+    session_id: sessionId,
+    checkout_attempt: 1,
+  };
+}
+
+async function reuseRetrievedIntent(intent: PaymentIntentSnapshot) {
+  let created = 0;
+  const result = await prepareTopupPayment({
+    claim: {
+      result: 'reconcile_intent',
+      order_id: orderId,
+      total_usd: '5.99',
+      product_name: 'Natcom Airtime $5',
+      idempotency_key: 'boulio_old',
+      payment_intent_id: 'pi_old',
+      checkout_attempt: 1,
+    },
+    userId: ownerId,
+    environment: 'test',
+    createPaymentIntent: async () => {
+      created += 1;
+      return null;
+    },
+    savePaymentIntent: async () => null,
+    retrievePaymentIntent: async () => ({ ok: true, value: intent }),
+    beginReplacement: async () => {
+      created += 1;
+      return {
+        result: 'create',
+        idempotency_key: 'should_not_run',
+        order_id: orderId,
+        total_usd: '5.99',
+        product_name: 'Natcom',
+        checkout_attempt: 2,
+      };
+    },
+  });
+  return { result, created };
+}
+
+function hasClientSecret(result: PaymentPreparation) {
+  return result.ok && typeof result.clientSecret === 'string' && result.clientSecret.length > 0;
 }
 
 function callClaim(userId: string, targetOrderId = orderId) {

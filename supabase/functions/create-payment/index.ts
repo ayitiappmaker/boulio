@@ -326,6 +326,8 @@ function readPaymentIntent(value: unknown): PaymentIntentSnapshot | null {
     amountReceived: typeof record.amount_received === 'number' ? record.amount_received : null,
     currency: typeof record.currency === 'string' ? record.currency : null,
     clientSecret: typeof record.client_secret === 'string' ? record.client_secret : null,
+    livemode: typeof record.livemode === 'boolean' ? record.livemode : null,
+    metadata: readStripeMetadata(record.metadata),
   };
 }
 
@@ -368,7 +370,22 @@ function readStripeSession(value: unknown): StripeSessionSnapshot | null {
     url: typeof record.url === 'string' ? record.url : null,
     expiresAt: typeof record.expires_at === 'number' ? new Date(record.expires_at * 1000).toISOString() : null,
     paymentIntentId,
+    livemode: typeof record.livemode === 'boolean' ? record.livemode : null,
+    metadata: readStripeMetadata(record.metadata),
   };
+}
+
+function readStripeMetadata(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+  const metadata: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') {
+      metadata[key] = entry;
+    }
+  }
+  return metadata;
 }
 
 async function createTopupPaymentIntent(

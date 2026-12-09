@@ -54,6 +54,8 @@ export type StripeSessionSnapshot = {
   url: string | null;
   expiresAt: string | null;
   paymentIntentId: string | null;
+  livemode: boolean | null;
+  metadata: Record<string, string>;
 };
 
 export type StripeLookup<T> = { ok: true; value: T } | { ok: false; reason: 'unavailable' };
@@ -74,6 +76,8 @@ export type PaymentIntentSnapshot = {
   amountReceived: number | null;
   currency: string | null;
   clientSecret: string | null;
+  livemode: boolean | null;
+  metadata: Record<string, string>;
 };
 
 export type PaymentPreparation =
@@ -333,6 +337,9 @@ async function reconcileIntent(
     return { done: true, preparation: paymentUnavailable('The previous payment could not be checked.') };
   }
   const intent = lookup.value;
+  if (!retrievedPaymentMatches(intent, claim.payment_intent_id, claim, options)) {
+    return { done: true, preparation: paymentIdentityRejected() };
+  }
   if (intent.status === 'succeeded') {
     return { done: true, preparation: await reconcileSucceededIntent(claim, intent, options) };
   }
@@ -343,16 +350,6 @@ async function reconcileIntent(
     return replaceResolvedPayment(claim, intent.id, claim.session_id ?? null, options);
   }
   if (REUSABLE_INTENT_STATUSES.has(intent.status)) {
-    if (!intentMatchesOrder(intent, claim)) {
-      if (!options.cancelPaymentIntent) {
-        return { done: true, preparation: paymentUnavailable('The previous payment could not be canceled.') };
-      }
-      const canceled = await options.cancelPaymentIntent(intent.id);
-      if (!canceled.ok || canceled.value.status !== 'canceled') {
-        return { done: true, preparation: paymentUnavailable('The previous payment could not be canceled.') };
-      }
-      return replaceResolvedPayment(claim, intent.id, claim.session_id ?? null, options);
-    }
     if (!intent.clientSecret) {
       return { done: true, preparation: paymentUnavailable('The existing payment cannot be reused.') };
     }
@@ -382,22 +379,25 @@ async function reconcileHostedCheckout(
     return { done: true, preparation: paymentUnavailable('The hosted checkout could not be checked.') };
   }
   const session = lookup.value;
-  if (session.status === 'open') {
+  if (!retrievedSessionMatches(session, claim.session_id, claim, options)) {
+    return { done: true, preparation: paymentIdentityRejected() };
+  }
+  if (session.status === 'complete' && session.paymentStatus === 'paid') {
+    return { done: true, preparation: await reconcilePaidSession(claim, session, options) };
+  }
+  if (session.status === 'expired') {
+    return replaceResolvedPayment(claim, null, session.id, options);
+  }
+  if (session.status === 'open' || session.status === 'complete') {
     return {
       done: true,
       preparation: {
         ok: false,
         httpStatus: 409,
         code: 'PAYMENT_CHANNEL_BLOCKED',
-        message: 'This order already has a hosted checkout payment.',
+        message: 'The previous checkout can still succeed or its outcome is unresolved.',
       },
     };
-  }
-  if (session.status === 'complete' && session.paymentStatus === 'paid') {
-    return { done: true, preparation: await reconcilePaidSession(claim, session, options) };
-  }
-  if (session.status === 'expired' || (session.status === 'complete' && session.paymentStatus !== 'paid')) {
-    return replaceResolvedPayment(claim, null, session.id, options);
   }
   return { done: true, preparation: paymentUnavailable('The hosted checkout status is uncertain.') };
 }
@@ -412,12 +412,7 @@ async function reconcileSucceededIntent(
   }
   const decision = evaluateTopupPaymentIntentSucceeded({
     status: intent.status,
-    metadata: {
-      target_type: 'topup_order',
-      target_id: claim.order_id,
-      user_id: options.userId,
-      environment: options.environment,
-    },
+    metadata: intent.metadata,
     paymentIntentId: intent.id,
     amount: intent.amount,
     amountReceived: intent.amountReceived,
@@ -454,12 +449,7 @@ async function reconcilePaidSession(
   }
   const decision = evaluateTopupCheckoutCompleted({
     paymentStatus: session.paymentStatus,
-    metadata: {
-      target_type: 'topup_order',
-      target_id: claim.order_id,
-      user_id: options.userId,
-      environment: options.environment,
-    },
+    metadata: session.metadata,
     sessionId: session.id,
     paymentIntentId: session.paymentIntentId,
     amountTotal: session.amountTotal,
@@ -537,6 +527,9 @@ async function createClaimedIntent(
       message: 'The payment could not be started. Retry the same order.',
     };
   }
+  if (!retrievedPaymentMatches(intent, intent.id, claim, options)) {
+    return paymentIdentityRejected();
+  }
   const saved = await options.savePaymentIntent({
     orderId: claim.order_id,
     userId: options.userId,
@@ -576,8 +569,75 @@ function acknowledgedPreparation(confirmed: { result?: string } | null): Payment
   };
 }
 
-function intentMatchesOrder(intent: PaymentIntentSnapshot, claim: CheckoutClaim) {
-  return matchingCents(intent.amount, usdToCents(claim.total_usd)) && intent.currency?.toLowerCase() === 'usd';
+function retrievedPaymentMatches(
+  intent: PaymentIntentSnapshot,
+  storedId: string | null | undefined,
+  claim: CheckoutClaim,
+  options: { userId: string; environment: 'test' | 'live' }
+) {
+  return retrievedObjectMatches({
+    id: intent.id,
+    storedId,
+    metadata: intent.metadata,
+    livemode: intent.livemode,
+    amount: intent.amount,
+    currency: intent.currency,
+    claim,
+    userId: options.userId,
+    environment: options.environment,
+  });
+}
+
+function retrievedSessionMatches(
+  session: StripeSessionSnapshot,
+  storedId: string | null | undefined,
+  claim: CheckoutClaim,
+  options: { userId: string; environment: 'test' | 'live' }
+) {
+  return retrievedObjectMatches({
+    id: session.id,
+    storedId,
+    metadata: session.metadata,
+    livemode: session.livemode,
+    amount: session.amountTotal,
+    currency: session.currency,
+    claim,
+    userId: options.userId,
+    environment: options.environment,
+  });
+}
+
+function retrievedObjectMatches(input: {
+  id: string;
+  storedId: string | null | undefined;
+  metadata: Record<string, string> | null | undefined;
+  livemode: boolean | null;
+  amount: number | null;
+  currency: string | null;
+  claim: CheckoutClaim;
+  userId: string;
+  environment: 'test' | 'live';
+}) {
+  if (!input.storedId || input.id !== input.storedId) {
+    return false;
+  }
+  const metadata = input.metadata ?? {};
+  if (metadata.target_type !== 'topup_order' || metadata.target_id !== input.claim.order_id || metadata.user_id !== input.userId) {
+    return false;
+  }
+  if (metadata.environment !== input.environment || input.livemode !== (input.environment === 'live')) {
+    return false;
+  }
+  return matchingCents(input.amount, usdToCents(input.claim.total_usd)) && input.currency?.trim().toLowerCase() === 'usd';
+}
+
+function paymentIdentityRejected(): PaymentPreparation {
+  return {
+    ok: false,
+    httpStatus: 409,
+    code: 'PAYMENT_REJECTED',
+    message: 'The retrieved payment does not match this order.',
+  };
 }
 
 function matchingCents(amount: number | null | undefined, expected: number | null) {
