@@ -1,7 +1,9 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { getCurrentSession } from '@/lib/auth';
-import { assertProfileCompleteForService } from '@/lib/profile';
+import { orderErrorCode } from '@/lib/orderErrors';
 import type { TopUpCarrier } from '@/lib/types';
+
+export { orderErrorCode } from '@/lib/orderErrors';
 
 export type TopUpOrderStatus =
   | 'draft'
@@ -31,6 +33,9 @@ export type TopUpOrderRecord = {
   paymentStatus: TopUpPaymentStatus;
   supplierStatus: TopUpSupplierStatus;
   supplierReference: string | null;
+  senderPhone: string | null;
+  senderEmail: string | null;
+  senderPhoneVerifiedAt: string | null;
   createdAt: string;
   updatedAt: string | null;
 };
@@ -39,6 +44,8 @@ export type CreatePendingTopUpOrderInput = {
   productId: string;
   recipientPhone: string;
   recipientName?: string | null;
+  senderPhone: string;
+  senderEmail?: string | null;
 };
 
 type TopUpOrderRow = {
@@ -56,6 +63,9 @@ type TopUpOrderRow = {
   payment_status: TopUpPaymentStatus;
   supplier_status: TopUpSupplierStatus;
   supplier_reference: string | null;
+  sender_phone: string | null;
+  sender_email: string | null;
+  sender_phone_verified_at: string | null;
   created_at: string;
   updated_at: string | null;
 };
@@ -65,10 +75,8 @@ export async function createPendingTopUpOrder(
 ): Promise<TopUpOrderRecord> {
   const session = await getCurrentSession();
   if (!session?.user?.id) {
-    throw new Error('Sign in is required before placing a top-up order.');
+    throw new Error('GUEST_SESSION_UNAVAILABLE');
   }
-
-  await assertProfileCompleteForService();
 
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase is not configured.');
@@ -78,10 +86,12 @@ export async function createPendingTopUpOrder(
     p_product_id: input.productId,
     p_recipient_phone: input.recipientPhone,
     p_recipient_name: input.recipientName?.trim() || null,
+    p_sender_phone: input.senderPhone,
+    p_sender_email: input.senderEmail ?? null,
   });
 
   if (error) {
-    throw new Error(error.message);
+    throw new Error(orderErrorCode(error.message));
   }
 
   return mapTopUpOrderRow(data as TopUpOrderRow);
@@ -100,7 +110,7 @@ export async function fetchMyTopUpOrders(): Promise<TopUpOrderRecord[]> {
   const { data, error } = await supabase
     .from('topup_orders')
     .select(
-      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
+      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, sender_phone, sender_email, sender_phone_verified_at, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
     )
     .order('created_at', { ascending: false });
 
@@ -124,7 +134,7 @@ export async function fetchMyTopUpOrder(orderId: string): Promise<TopUpOrderReco
   const { data, error } = await supabase
     .from('topup_orders')
     .select(
-      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
+      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, sender_phone, sender_email, sender_phone_verified_at, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
     )
     .eq('id', orderId)
     .maybeSingle();
@@ -152,6 +162,9 @@ function mapTopUpOrderRow(row: TopUpOrderRow): TopUpOrderRecord {
     paymentStatus: row.payment_status,
     supplierStatus: row.supplier_status,
     supplierReference: row.supplier_reference,
+    senderPhone: row.sender_phone,
+    senderEmail: row.sender_email,
+    senderPhoneVerifiedAt: row.sender_phone_verified_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

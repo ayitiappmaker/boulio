@@ -11,6 +11,7 @@ import {
   type AuthLinkFailure,
 } from '@/lib/authCallbackUrl';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { isAcceptableCustomerSession, isEmailConfirmedSession } from '@/lib/customerSession';
 import { isPasswordLongEnough, isPasswordTooShortMessage } from '@/lib/passwordPolicy';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 
@@ -29,7 +30,7 @@ export function getAuthRedirectUrl(): string {
 }
 
 export function isEmailVerified(session: Session): boolean {
-  return Boolean(session.user.email_confirmed_at ?? session.user.confirmed_at);
+  return isEmailConfirmedSession(session);
 }
 
 export async function getCurrentSession(): Promise<Session | null> {
@@ -47,12 +48,12 @@ export async function getCurrentSession(): Promise<Session | null> {
     return null;
   }
 
-  if (!isEmailVerified(session)) {
-    await supabase.auth.signOut();
-    return null;
+  if (isAcceptableCustomerSession(session)) {
+    return session;
   }
 
-  return session;
+  await supabase.auth.signOut();
+  return null;
 }
 
 export function subscribeToSessionChanges(onChange: (session: Session | null) => void) {
@@ -61,7 +62,7 @@ export function subscribeToSessionChanges(onChange: (session: Session | null) =>
   }
 
   const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-    if (session && !isEmailVerified(session)) {
+    if (session && !isAcceptableCustomerSession(session)) {
       onChange(null);
       return;
     }

@@ -1,6 +1,9 @@
 import { PostHog } from 'posthog-react-native';
 
+import { customerIdentity, type CustomerKind } from '@/lib/customerAnalytics';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+
+export { customerIdentity, customerKindFromSession, payingRelationship, type CustomerKind, type PayingRelationship } from '@/lib/customerAnalytics';
 
 type Carrier = 'digicel' | 'natcom';
 type Flow = 'phone_credit' | 'data_bundle' | 'request_data';
@@ -22,6 +25,7 @@ type AnalyticsEvents = {
     target_type: 'topup_order' | 'data_request';
     carrier: Carrier;
     price_usd: number;
+    customer_kind?: 'guest' | 'registered';
   };
   request_created: { carrier: Carrier; price_usd: number };
   request_shared: { method: 'whatsapp' | 'native_share' | 'copy_link' };
@@ -30,6 +34,8 @@ type AnalyticsEvents = {
   payment_sheet_result: {
     phase: 'canceled' | 'unsuccessful' | 'processing' | 'confirmed' | 'unavailable' | 'web_unavailable';
     price_usd: number;
+    customer_kind?: 'guest' | 'registered';
+    paying_relationship?: 'first' | 'returning';
   };
 };
 
@@ -43,6 +49,15 @@ export const analyticsClient = new PostHog(posthogKey || 'posthog_not_configured
   captureAppLifecycleEvents: false,
   enableSessionReplay: false,
 });
+
+export function identifyCustomer(input: { userId: string; customerKind: CustomerKind }) {
+  const identity = customerIdentity(input);
+  try {
+    analyticsClient.identify(identity.distinctId, identity.properties);
+  } catch {
+    // Analytics must never interrupt the product flow.
+  }
+}
 
 export function trackAnalyticsEvent<EventName extends keyof AnalyticsEvents>(
   event: EventName,
