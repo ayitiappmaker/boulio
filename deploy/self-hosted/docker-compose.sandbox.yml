@@ -1,0 +1,35 @@
+# Isolated transaction sandbox. Use with docker-compose.yml.
+# Distinct container, network, and cache names so a production stack on the
+# same host is not replaced. The gateway publish address stays in the base
+# file: 127.0.0.1 only. Database and config volume names come from
+# .env.sandbox and must use the boulio-sandbox- prefix.
+
+services:
+  db:
+    container_name: boulio-sandbox-db
+
+  auth:
+    container_name: boulio-sandbox-auth
+    environment:
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/boulio_sandbox
+
+  rest:
+    container_name: boulio-sandbox-rest
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/boulio_sandbox
+
+  functions:
+    container_name: boulio-sandbox-functions
+    environment:
+      SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/boulio_sandbox
+
+  gateway:
+    container_name: boulio-sandbox-gateway
+
+networks:
+  backend:
+    name: boulio-sandbox-backend
+
+volumes:
+  deno-cache:
+    name: boulio-sandbox-deno-cache
