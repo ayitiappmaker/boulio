@@ -207,18 +207,20 @@ Safety rules:
 - the request must include `x-fulfillment-admin-secret`
 - the header value must match `FULFILLMENT_ADMIN_SECRET`
 - the order must already exist and be paid
-- the order must have `supplier_status` of `pending` or `processing`
-- the lookup uses `supplier_reference` or the derived `bt_<uuid_without_hyphens>` value
+- the order must already have `supplier_reference`
+- `supplier_status` may be `pending`, `processing`, or `failed`
+- the lookup uses that stored supplier reference
 - the function must only read DT One status, not create a transaction
-- `live_manual` must not be called again
-- DT One may return an array for the lookup; use the first transaction object
-  when one is present and treat an empty array as not found
+- `check_status` does not authorize `live_manual` to send again
+- HTTP 200 with an empty list, or HTTP 404 with error code `1008004` only, means the reference was not accepted
+- any other HTTP 404, error, or unmatched list is ambiguous and blocks a resend
+- a transaction is reconciled only when its `external_id` matches the stored reference
+- status class `COMPLETED` marks the order completed
+- status class `CREATED`, `CONFIRMED`, or `SUBMITTED` keeps the order processing
+- status class `REJECTED`, `DECLINED`, or `CANCELLED` marks the order failed and does not send
+- status class `REVERSED` stays blocked from resending
 
-Status handling:
-
-- successful DT One status -> `supplier_status = successful`, `status = completed`
-- pending or processing DT One status -> keep `supplier_status = pending`, `status = processing`
-- failed DT One status -> `supplier_status = failed`, `status = failed`
+A separate `live_manual` call may retry only after its own fresh lookup. It reuses the same reference when DT One did not accept it. A terminally rejected transaction gets one new external id, claimed atomically, and the previous reference remains in the audit log. No Stripe charge is created.
 
 The lookup endpoint is built from:
 

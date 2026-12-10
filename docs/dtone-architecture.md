@@ -204,11 +204,16 @@ Manual status check:
 - is server-side only
 - is not triggered from Stripe
 - is not exposed as a user-facing button
-- only works for orders with `supplier_status` set to `pending` or `processing`
-- uses `supplier_reference`, or the derived `bt_<uuid_without_hyphens>` value if needed, to look up the DT One transaction
+- works for a paid order whose `supplier_status` is `pending`, `processing`, or `failed` when `supplier_reference` is already stored
+- looks up that stored supplier reference only
 - performs a status lookup only
 - does not create a new DT One transaction
-- does not call `live_manual` again
+- does not authorize `live_manual` to resend
+- treats HTTP 200 with an empty transaction list, or HTTP 404 whose only error code is `1008004`, as evidence the reference was not accepted
+- treats any other HTTP 404, HTTP error, unreadable total, or unmatched list as ambiguous and does not resend
+- a completed or in-progress DT One transaction cannot be resent
+- a terminally rejected DT One transaction can be retried only by a separate `live_manual` call, which looks up again and claims one new external id
+- a reference that was not accepted can be retried with the same external id, still through that separate claim
 - may receive an array response from DT One; the first transaction object is
   used when present
 - keeps the order in `processing` when DT One is still pending
