@@ -78,7 +78,8 @@ services:
       GOTRUE_JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       GOTRUE_JWT_ISSUER: ${API_EXTERNAL_URL:?Set API_EXTERNAL_URL}
       GOTRUE_EXTERNAL_EMAIL_ENABLED: ${ENABLE_EMAIL_SIGNUP:?Set ENABLE_EMAIL_SIGNUP}
-      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      # Production stays off. Set ENABLE_ANONYMOUS_USERS=true only on an isolated stack.
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: ${ENABLE_ANONYMOUS_USERS:-false}
       GOTRUE_MAILER_AUTOCONFIRM: ${ENABLE_EMAIL_AUTOCONFIRM:?Set ENABLE_EMAIL_AUTOCONFIRM}
       GOTRUE_SMTP_ADMIN_EMAIL: ${SMTP_ADMIN_EMAIL:?Set SMTP_ADMIN_EMAIL}
       GOTRUE_SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
@@ -106,7 +107,8 @@ services:
       GOTRUE_RATE_LIMIT_VERIFY: "120"
       # Password grants and refresh tokens share this limiter.
       GOTRUE_RATE_LIMIT_TOKEN_REFRESH: "600"
-      # Global mail cap per hour, not per IP. Phone and anonymous stay disabled.
+      # Global mail cap per hour, not per IP. Phone auth stays disabled.
+      # Anonymous sign-in uses the 30/hour client limit when ENABLE_ANONYMOUS_USERS=true.
       GOTRUE_RATE_LIMIT_EMAIL_SENT: "600"
       GOTRUE_RATE_LIMIT_SMS_SENT: "30"
       GOTRUE_RATE_LIMIT_ANONYMOUS_USERS: "30"

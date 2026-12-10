@@ -39,6 +39,7 @@ export type TopUpPaymentSessionResult = {
   presentedSheet: boolean;
   markedPaidLocally: false;
   delivered: boolean;
+  failureMessage?: string | null;
 };
 
 export type PaymentAttemptLock = { current: boolean };
@@ -67,14 +68,27 @@ export function canUsePublishableKey(publishableKey: string) {
   return key.startsWith('pk_test_') && !SECRET_KEY_PATTERN.test(key);
 }
 
-export function orderCanBeReused(
+export function purchaseMatchesOrder(
   order: TopUpOrderRecord | null,
-  purchase: { productId: string; recipientPhone: string }
+  purchase: { productId: string; recipientPhone: string; senderPhone?: string | null; senderEmail?: string | null }
 ) {
   if (!order || order.productId !== purchase.productId || order.recipientPhone !== purchase.recipientPhone) {
     return false;
   }
-  if (isBackendPaymentConfirmed(order)) {
+  if (purchase.senderPhone && order.senderPhone !== purchase.senderPhone) {
+    return false;
+  }
+  if (purchase.senderEmail !== undefined && (order.senderEmail ?? null) !== (purchase.senderEmail || null)) {
+    return false;
+  }
+  return true;
+}
+
+export function orderCanBeReused(
+  order: TopUpOrderRecord | null,
+  purchase: { productId: string; recipientPhone: string; senderPhone?: string | null; senderEmail?: string | null }
+) {
+  if (!purchaseMatchesOrder(order, purchase) || !order || isBackendPaymentConfirmed(order)) {
     return false;
   }
   return order.status === 'pending_payment' || order.status === 'draft';
@@ -123,10 +137,14 @@ export function redactPaymentText(value: string) {
 export function paymentEventProperties(input: {
   phase: Exclude<PaymentAttemptPhase, 'preparing'>;
   priceUsd: number;
+  customerKind?: 'guest' | 'registered';
+  payingRelationship?: 'first' | 'returning';
 }) {
   return {
     phase: input.phase,
     price_usd: input.priceUsd,
+    ...(input.customerKind ? { customer_kind: input.customerKind } : {}),
+    ...(input.payingRelationship ? { paying_relationship: input.payingRelationship } : {}),
   };
 }
 
@@ -153,7 +171,11 @@ export function buildTopUpReviewRows(input: {
     recipientName: string;
     carrier: string;
     product: string;
+    senderPhone?: string;
+    senderEmail?: string;
   };
+  senderPhone?: string | null;
+  senderEmail?: string | null;
   formatMoney: (value: number) => string;
 }): TopUpReviewRow[] {
   const rows: TopUpReviewRow[] = [];
@@ -161,7 +183,13 @@ export function buildTopUpReviewRows(input: {
     rows.push({ label: input.labels.recipientReceives, value: input.recipientLabel, prominent: true });
   }
   rows.push({ label: input.labels.carrier, value: input.carrier });
+  if (input.senderPhone && input.labels.senderPhone) {
+    rows.push({ label: input.labels.senderPhone, value: input.senderPhone });
+  }
   rows.push({ label: input.labels.phoneNumber, value: input.phone });
+  if (input.senderEmail && input.labels.senderEmail) {
+    rows.push({ label: input.labels.senderEmail, value: input.senderEmail });
+  }
   if (input.recipientName.trim()) {
     rows.push({ label: input.labels.recipientName, value: input.recipientName.trim() });
   }
@@ -193,7 +221,7 @@ export async function resumeUnresolvedTopUpOrder(input: {
 export async function runTopUpPayment(input: {
   platform: PaymentPlatform;
   publishableKey: string;
-  purchase: { productId: string; recipientPhone: string };
+  purchase: { productId: string; recipientPhone: string; senderPhone?: string | null; senderEmail?: string | null };
   existingOrder: TopUpOrderRecord | null;
   inFlight: boolean;
   createOrder: () => Promise<TopUpOrderRecord>;
@@ -219,9 +247,8 @@ export async function runTopUpPayment(input: {
   }
 
   if (
+    purchaseMatchesOrder(input.existingOrder, input.purchase) &&
     input.existingOrder &&
-    input.existingOrder.productId === input.purchase.productId &&
-    input.existingOrder.recipientPhone === input.purchase.recipientPhone &&
     isBackendPaymentConfirmed(input.existingOrder)
   ) {
     return {
@@ -236,8 +263,11 @@ export async function runTopUpPayment(input: {
     try {
       order = await input.createOrder();
       createdOrder = true;
-    } catch {
-      return emptyResult('unsuccessful', null);
+    } catch (error) {
+      return {
+        ...emptyResult('unsuccessful', null),
+        failureMessage: error instanceof Error ? error.message : null,
+      };
     }
   }
 

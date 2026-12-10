@@ -356,8 +356,10 @@ The pinned defaults below are what the image uses when that header is unset.
 Signup, confirmation resend, and password recovery each have a separate
 limiter. Password login and session refresh share one limiter. The burst of
 every per-client limiter except anonymous sign-in is fixed at 30 inside this
-GoTrue version; only the refill rate is configurable. Anonymous sign-in and
-SMS stay disabled.
+GoTrue version; only the refill rate is configurable. SMS stays disabled.
+Anonymous sign-in stays off unless `ENABLE_ANONYMOUS_USERS` is true. The
+committed default is false, so production does not activate it. The 30-per-hour
+anonymous limit is already configured for an isolated stack that turns it on.
 
 | Limit | Pinned default | Configured value | What it limits |
 | --- | --- | --- | --- |
@@ -367,7 +369,7 @@ SMS stay disabled.
 | `GOTRUE_RATE_LIMIT_TOKEN_REFRESH` | 150 per 5 minutes | 600 per 5 minutes | Password login and refresh |
 | `GOTRUE_RATE_LIMIT_EMAIL_SENT` | 30 per hour, global | 600 per hour, global | Mail sends for the whole instance |
 | `GOTRUE_RATE_LIMIT_SMS_SENT` | 30 per hour, global | 30 per hour, global | Unused while phone auth is off |
-| `GOTRUE_RATE_LIMIT_ANONYMOUS_USERS` | 30 per hour | 30 per hour | Unused while anonymous auth is off |
+| `GOTRUE_RATE_LIMIT_ANONYMOUS_USERS` | 30 per hour | 30 per hour | Per client IP when anonymous auth is enabled. Inactive while `ENABLE_ANONYMOUS_USERS` is false |
 | `Sb-Forwarded-For` | disabled | disabled | Not a client identity |
 | Envoy `auth-v1-protected` | 60 per minute, one shared bucket | 600 per minute, one shared bucket | Flood backstop for `/auth/v1/` |
 | Envoy `auth-v1-open` | 60 per minute, one shared bucket | 180 per minute, one shared bucket | Flood backstop for verify and callbacks |

@@ -63,6 +63,10 @@ export async function upsertMyProfile(input: UpsertProfileInput): Promise<Profil
     throw new Error('Sign in is required before saving your profile.');
   }
 
+  if (session.user.is_anonymous || !session.user.email?.trim()) {
+    throw new Error('PROFILE_NOT_AVAILABLE_FOR_GUEST');
+  }
+
   if (!isSupabaseConfigured || !supabase) {
     return {
       userId: session.user.id,

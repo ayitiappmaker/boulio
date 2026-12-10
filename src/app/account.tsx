@@ -128,7 +128,7 @@ export default function AccountScreen() {
   useEffect(() => {
     let active = true;
 
-    if (!session) {
+    if (!session || session.user.is_anonymous) {
       void Promise.resolve().then(() => {
         if (!active) return;
         setProfile(null);
@@ -278,6 +278,11 @@ export default function AccountScreen() {
   };
 
   const handleProfileSave = async () => {
+    if (session?.user.is_anonymous) {
+      setProfileError(t('guestAccountBody'));
+      return;
+    }
+
     if (
       !profileForm.fullName.trim() ||
       !profileForm.phoneNumber.trim() ||
@@ -497,12 +502,20 @@ export default function AccountScreen() {
           ) : null}
 
           {activeSection === 'information' ? (
-            <SectionCard title={t('myInformation')} subtitle={t('completeProfileToContinue')}>
+            <SectionCard
+              title={t('myInformation')}
+              subtitle={session?.user.is_anonymous ? t('guestAccountBody') : t('completeProfileToContinue')}>
               {!session ? (
                 <View style={styles.emptyState}>
                   <Text style={styles.sectionTitle}>{t('accountSignedOut')}</Text>
                   <Text style={styles.helper}>{t('signInToContinue')}</Text>
                   <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
+                </View>
+              ) : session.user.is_anonymous ? (
+                <View style={styles.emptyState}>
+                  <Text style={styles.sectionTitle}>{t('guestAccountTitle')}</Text>
+                  <Text style={styles.helper}>{t('guestAccountBody')}</Text>
+                  <PrimaryButton label={t('createAccount')} onPress={() => router.push('/login')} style={styles.actionButton} />
                 </View>
               ) : profileLoading ? (
                 <EmptyState title={t('myInformation')} body={t('loadingProfile')} />

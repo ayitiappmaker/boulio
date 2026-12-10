@@ -18,6 +18,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ChipSelector } from '@/components/ChipSelector';
 import { CompleteProfileForm, type ProfileFormValues } from '@/components/CompleteProfileForm';
+import { SenderPhoneField } from '@/components/SenderPhoneField';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
 import { TopUpAmountCard } from '@/components/TopUpAmountCard';
@@ -27,8 +28,12 @@ import { fetchActiveTopUpProducts } from '@/lib/publicData';
 import { createSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
 import { t, useLanguage, type LanguageCode } from '@/lib/i18n';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
+import { isRegisteredCustomerSession, shouldCreateGuestSessionForPayment } from '@/lib/customerSession';
+import { ensureAirtimeCustomerSession } from '@/lib/guestSession';
+import { normalizeOptionalEmail } from '@/lib/senderEmail';
+import { DEFAULT_SENDER_COUNTRY, normalizeSenderPhone, splitSenderPhone, type SenderCountryCode } from '@/lib/senderPhone';
 import { createDataRequest } from '@/lib/dataRequests';
-import { createPendingTopUpOrder, fetchMyTopUpOrder, type TopUpOrderRecord } from '@/lib/topupOrders';
+import { createPendingTopUpOrder, fetchMyTopUpOrder, fetchMyTopUpOrders, type TopUpOrderRecord } from '@/lib/topupOrders';
 import { formatServiceTotal } from '@/lib/paymentFlow';
 import { createPaymentForTopUpOrder } from '@/lib/payments';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
@@ -54,7 +59,7 @@ import {
 } from '@/lib/carrierDetection';
 import type { Session } from '@supabase/supabase-js';
 import type { TopUpCarrier, TopUpProduct, UserMode } from '@/lib/types';
-import { analyticsCarrier, trackAnalyticsEvent } from '@/lib/analytics';
+import { analyticsCarrier, customerKindFromSession, identifyCustomer, payingRelationship, trackAnalyticsEvent } from '@/lib/analytics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type SendStep = 1 | 2 | 3 | 4;
@@ -139,7 +144,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Pake entènèt',
     dataDescription: 'Chwazi yon pake done ki disponib.',
     recipientTitle: 'Ki moun k ap resevwa li?',
-    recipientSubtitle: 'Antre yon nimewo mobil Ayiti ki valab.',
+    recipientSubtitle: 'Antre nimewo ou ak yon nimewo mobil Ayiti ki valab.',
     phoneLabel: 'Nimewo telefòn Ayiti',
     nameLabel: 'Non moun nan (opsyonèl)',
     namePlaceholder: 'Egzanp: Manman',
@@ -200,7 +205,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Internet bundle',
     dataDescription: 'Choose an available data bundle.',
     recipientTitle: 'Who is receiving it?',
-    recipientSubtitle: 'Enter a valid Haitian mobile number.',
+    recipientSubtitle: 'Enter your number and a valid Haitian mobile number.',
     phoneLabel: 'Haiti phone number',
     nameLabel: 'Recipient name (optional)',
     namePlaceholder: 'For example: Mom',
@@ -261,7 +266,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Forfait internet',
     dataDescription: 'Choisissez un forfait de données disponible.',
     recipientTitle: 'Qui va le recevoir ?',
-    recipientSubtitle: 'Saisissez un numéro mobile haïtien valide.',
+    recipientSubtitle: 'Saisissez votre numéro et un numéro mobile haïtien valide.',
     phoneLabel: 'Numéro de téléphone en Haïti',
     nameLabel: 'Nom du destinataire (facultatif)',
     namePlaceholder: 'Par exemple : Maman',
@@ -322,7 +327,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Paquete de internet',
     dataDescription: 'Elige un paquete de datos disponible.',
     recipientTitle: '¿Quién lo recibirá?',
-    recipientSubtitle: 'Ingresa un número móvil haitiano válido.',
+    recipientSubtitle: 'Ingresa tu número y un número móvil haitiano válido.',
     phoneLabel: 'Número de teléfono de Haití',
     nameLabel: 'Nombre del destinatario (opcional)',
     namePlaceholder: 'Por ejemplo: Mamá',
@@ -383,7 +388,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Pacote de internet',
     dataDescription: 'Escolha um pacote de dados disponível.',
     recipientTitle: 'Quem vai receber?',
-    recipientSubtitle: 'Digite um número móvel haitiano válido.',
+    recipientSubtitle: 'Digite seu número e um número móvel haitiano válido.',
     phoneLabel: 'Número de telefone do Haiti',
     nameLabel: 'Nome do destinatário (opcional)',
     namePlaceholder: 'Por exemplo: Mãe',
@@ -477,6 +482,9 @@ export default function TopUpScreen() {
   );
   const [sendRecipientName, setSendRecipientName] = useState('');
   const [sendPhoneNumber, setSendPhoneNumber] = useState('');
+  const [senderCountryCode, setSenderCountryCode] = useState<SenderCountryCode>(DEFAULT_SENDER_COUNTRY);
+  const [senderNationalNumber, setSenderNationalNumber] = useState('');
+  const [senderEmail, setSenderEmail] = useState('');
   const [selectedSendProductId, setSelectedSendProductId] = useState<string | null>(null);
   const [sendSelectedRecipientId, setSendSelectedRecipientId] = useState<string | null>(null);
   const [sendSaveRecipient, setSendSaveRecipient] = useState(false);
@@ -646,6 +654,10 @@ export default function TopUpScreen() {
   );
   const displaySendProducts = useMemo(() => dedupeAirtimeProducts(catalogProducts), [catalogProducts]);
   const sendPhoneValid = isValidHaitiMobilePhone(sendPhoneNumber);
+  const normalizedSenderPhone = normalizeSenderPhone(senderCountryCode, senderNationalNumber);
+  const normalizedSenderEmail = normalizeOptionalEmail(senderEmail);
+  const senderPhoneValid = Boolean(normalizedSenderPhone);
+  const senderEmailValid = normalizedSenderEmail.ok;
   const detectedSendCarrier = sendPhoneValid ? detectHaitiCarrierFromPhone(sendPhoneNumber) : null;
   const confirmedSendCarrier = sendCarrierManual ? sendCarrier : (sendCarrier ?? detectedSendCarrier);
   const filteredSendProducts = useMemo(() => {
@@ -813,7 +825,7 @@ export default function TopUpScreen() {
       setPendingProfileAction(null);
 
       if (nextAction === 'send') {
-        await confirmSendOrder(true);
+        await confirmSendOrder();
       } else if (nextAction === 'request') {
         await createRequest(true);
       }
@@ -947,6 +959,12 @@ export default function TopUpScreen() {
         setSendOrder(result.order);
         setSendPhoneNumber(result.order.recipientPhone);
         setSendRecipientName(result.order.recipientName ?? '');
+        const senderParts = splitSenderPhone(result.order.senderPhone);
+        if (senderParts) {
+          setSenderCountryCode(senderParts.countryCode);
+          setSenderNationalNumber(senderParts.nationalNumber);
+        }
+        setSenderEmail(result.order.senderEmail ?? '');
         setSelectedSendProductId(result.order.productId);
         setSendCarrier(result.order.carrier);
         setSendCarrierManual(true);
@@ -965,6 +983,7 @@ export default function TopUpScreen() {
   }, [session]);
 
   const isSignedIn = Boolean(session?.user?.id);
+  const isRegisteredCustomer = isRegisteredCustomerSession(session);
   const reviewSource =
     sendOrder && selectedSendProduct && sendOrder.productId === selectedSendProduct.id
       ? sendOrder
@@ -974,6 +993,8 @@ export default function TopUpScreen() {
         recipientLabel: selectedSendProduct ? getRecipientReceivesLabel(selectedSendProduct) : null,
         recipientName: sendRecipientName || sendOrder?.recipientName || '',
         phone: formatHaitiPhoneForReview(sendPhoneNumber || sendOrder?.recipientPhone || ''),
+        senderPhone: normalizedSenderPhone || sendOrder?.senderPhone || '',
+        senderEmail: normalizedSenderEmail.email || sendOrder?.senderEmail || '',
         carrier: confirmedSendCarrier ?? selectedSendProduct?.carrier ?? sendOrder?.carrier ?? '',
         productName: selectedSendProduct?.name ?? sendOrder?.productName ?? '',
         amountUsd: reviewSource.amountUsd,
@@ -985,6 +1006,8 @@ export default function TopUpScreen() {
           servicePrice: copy.servicePrice,
           serviceFee: copy.serviceFee,
           phoneNumber: copy.phoneNumber,
+          senderPhone: t('senderPhone'),
+          senderEmail: t('senderEmail'),
           recipientName: copy.recipientName,
           carrier: copy.carrier,
           product: copy.product,
@@ -1008,20 +1031,38 @@ export default function TopUpScreen() {
 
   const requestStepLabel = requestStep === 4 ? 'SHARE' : ['RECIPIENT', 'PRODUCT', 'REVIEW'][requestStep - 1];
 
-  const confirmSendOrder = async (skipProfileCheck = false) => {
+  const orderFailureMessage = (code: string) => {
+    if (code.includes('UNPAID_ORDER_LIMIT')) {
+      return t('unpaidOrderLimit');
+    }
+    if (code.includes('SENDER_PHONE_INVALID') || code.includes('invalidSenderPhone')) {
+      return t('invalidSenderPhone');
+    }
+    if (code.includes('SENDER_EMAIL_INVALID')) {
+      return t('invalidSenderEmail');
+    }
+    if (code.includes('EMAIL_NOT_CONFIRMED')) {
+      return t('guestEmailNotConfirmed');
+    }
+    if (code.includes('GUEST_SESSION_UNAVAILABLE')) {
+      return copy.paymentUnavailable;
+    }
+    return code || copy.paymentUnsuccessful;
+  };
+
+  const confirmSendOrder = async () => {
     if (!selectedSendProduct || !isCheckoutReadyProduct(selectedSendProduct)) {
       setSendError(copy.productUnavailable);
       return;
     }
 
-    if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
-      setSendError(null);
-      setSendPaymentPhase('web_unavailable');
+    if (!normalizedSenderPhone) {
+      setSendError(t('invalidSenderPhone'));
       return;
     }
 
-    if (!isSignedIn) {
-      setSendError(t('signInRequiredBeforeTopUpOrder'));
+    if (!normalizedSenderEmail.ok) {
+      setSendError(t('invalidSenderEmail'));
       return;
     }
 
@@ -1047,8 +1088,9 @@ export default function TopUpScreen() {
       return;
     }
 
-    if (!skipProfileCheck && !hasCompleteProfile) {
-      promptForProfileCompletion('send');
+    if (!shouldCreateGuestSessionForPayment(Platform.OS)) {
+      setSendError(null);
+      setSendPaymentPhase('web_unavailable');
       return;
     }
 
@@ -1062,10 +1104,20 @@ export default function TopUpScreen() {
     setSendPaymentPhase('preparing');
 
     try {
+      const customerSession = await ensureAirtimeCustomerSession();
+      setSession(customerSession);
+      const customerKind = customerKindFromSession(customerSession.user.is_anonymous);
+      identifyCustomer({ userId: customerSession.user.id, customerKind });
+      const purchase = {
+        productId: selectedSendProduct.id,
+        recipientPhone: normalizedPhone,
+        senderPhone: normalizedSenderPhone,
+        senderEmail: normalizedSenderEmail.email,
+      };
       const result = await runTopUpPayment({
         platform: Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
         publishableKey: readExpoPublicEnv('EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY'),
-        purchase: { productId: selectedSendProduct.id, recipientPhone: normalizedPhone },
+        purchase,
         existingOrder: sendOrder,
         inFlight: false,
         createOrder: () =>
@@ -1073,6 +1125,8 @@ export default function TopUpScreen() {
             productId: selectedSendProduct.id,
             recipientPhone: normalizedPhone,
             recipientName: sendRecipientName.trim() || null,
+            senderPhone: normalizedSenderPhone,
+            senderEmail: normalizedSenderEmail.email,
           }),
         requestPayment: async (orderId) => {
           const payment = await createPaymentForTopUpOrder(orderId);
@@ -1110,11 +1164,15 @@ export default function TopUpScreen() {
       }
       setSendPaymentPhase(result.phase);
       setPaymentDelivered(result.delivered);
+      if (result.failureMessage) {
+        setSendError(orderFailureMessage(result.failureMessage));
+      }
       if (result.createdOrder) {
         trackAnalyticsEvent('checkout_started', {
           target_type: 'topup_order',
           carrier: analyticsCarrier(selectedSendProduct.carrier),
           price_usd: selectedSendProduct.totalUsd,
+          customer_kind: customerKind,
         });
       }
       if (
@@ -1125,11 +1183,22 @@ export default function TopUpScreen() {
         result.phase === 'unavailable' ||
         result.phase === 'web_unavailable'
       ) {
+        const paidOrders =
+          result.phase === 'confirmed' ? await fetchMyTopUpOrders().catch(() => []) : [];
+        const paidCount = paidOrders.filter(
+          (order) =>
+            order.paymentStatus === 'paid' ||
+            order.status === 'paid' ||
+            order.status === 'processing' ||
+            order.status === 'completed'
+        ).length;
         trackAnalyticsEvent(
           'payment_sheet_result',
           paymentEventProperties({
             phase: result.phase,
             priceUsd: result.order?.totalUsd ?? selectedSendProduct.totalUsd,
+            customerKind,
+            payingRelationship: result.phase === 'confirmed' ? payingRelationship(paidCount) : undefined,
           })
         );
       }
@@ -1142,11 +1211,8 @@ export default function TopUpScreen() {
         );
       }
     } catch (error) {
-      if (isProfileRequiredError(error)) {
-        promptForProfileCompletion('send');
-        return;
-      }
-      setSendError(error instanceof Error ? error.message : 'Unable to create this order.');
+      const code = error instanceof Error ? error.message : '';
+      setSendError(orderFailureMessage(code));
       setSendPaymentPhase('unsuccessful');
     } finally {
       endPaymentAttempt(paymentLock);
@@ -1194,7 +1260,7 @@ export default function TopUpScreen() {
       return;
     }
 
-    if (!isSignedIn) {
+    if (!isRegisteredCustomer) {
       setRequestError(t('signInRequiredBeforeRequestLink'));
       return;
     }
@@ -1378,6 +1444,23 @@ export default function TopUpScreen() {
             {sendStep === 2 ? (
               <SectionCard title={copy.recipientTitle} subtitle={copy.recipientSubtitle}>
                 <View style={styles.sectionStack}>
+                  <SenderPhoneField
+                    language={language}
+                    label={t('senderPhone')}
+                    countryCode={senderCountryCode}
+                    nationalNumber={senderNationalNumber}
+                    onCountryChange={(value) => {
+                      setSenderCountryCode(value);
+                      setSendError(null);
+                    }}
+                    onNationalNumberChange={(value) => {
+                      setSenderNationalNumber(value);
+                      setSendError(null);
+                      setSendPaymentNotice(null);
+                    }}
+                    error={senderNationalNumber.trim() && !senderPhoneValid ? t('invalidSenderPhone') : null}
+                  />
+                  <Text style={styles.noteText}>{t('senderPhoneHint')}</Text>
                   {isSignedIn && (savedRecipientsLoading || savedRecipients.length > 0 || savedRecipientsError) ? (
                     <SavedRecipientsPicker
                       title={copy.savedTitle}
@@ -1409,7 +1492,7 @@ export default function TopUpScreen() {
                     {sendPhoneError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendPhoneError}</Text> : null}
                   </View>
                   <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>{copy.nameLabel}</Text>
+                    <Text style={styles.inputLabel}>{`${copy.nameLabel} (${t('optionalField')})`}</Text>
                     <TextInput
                       accessibilityLabel={copy.nameLabel}
                       value={sendRecipientName}
@@ -1419,6 +1502,27 @@ export default function TopUpScreen() {
                       autoCapitalize="words"
                       style={styles.input}
                     />
+                  </View>
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.inputLabel}>{`${t('senderEmail')} (${t('optionalField')})`}</Text>
+                    <TextInput
+                      accessibilityLabel={t('senderEmail')}
+                      value={senderEmail}
+                      onChangeText={(value) => {
+                        setSenderEmail(value);
+                        setSendError(null);
+                      }}
+                      placeholder="name@email.com"
+                      placeholderTextColor={Colors.light.muted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      keyboardType="email-address"
+                      textContentType="emailAddress"
+                      style={styles.input}
+                    />
+                    {!senderEmailValid ? (
+                      <Text accessibilityRole="alert" style={styles.errorText}>{t('invalidSenderEmail')}</Text>
+                    ) : null}
                   </View>
                   {sendPhoneNumber.trim() ? (
                     detectedSendCarrier ? (
@@ -1487,7 +1591,7 @@ export default function TopUpScreen() {
                           setSendStep(3);
                         })();
                       }}
-                      disabled={!sendPhoneValid || !confirmedSendCarrier}
+                      disabled={!senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier}
                       style={styles.actionButtonFlex}
                     />
                   </View>
@@ -1617,7 +1721,7 @@ export default function TopUpScreen() {
                               : copy.continueToPayment
                         }
                         onPress={() => void (sendPaymentPhase === 'processing' ? refreshPaymentStatus() : confirmSendOrder())}
-                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
+                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
                         style={styles.actionButtonFlex}
                       />
                     )}
@@ -1777,7 +1881,7 @@ export default function TopUpScreen() {
                         ))}
                       </View>
                       {requestEditNote ? <Text style={styles.editNoteText}>{requestEditNote}</Text> : null}
-                      {!isSignedIn ? (
+                      {!isRegisteredCustomer ? (
                         <>
                           <Text style={styles.warningText}>{t('signInRequiredBeforeRequestLink')}</Text>
                           <View style={styles.actionRow}>

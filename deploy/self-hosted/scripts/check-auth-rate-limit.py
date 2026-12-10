@@ -113,6 +113,17 @@ def check_static() -> None:
         "public request-code limit changed",
     )
     require("GOTRUE_RATE_LIMIT_HEADER: \"X-Forwarded-For\"" not in compose, "GoTrue is keyed on X-Forwarded-For")
+    require(
+        "GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: ${ENABLE_ANONYMOUS_USERS:-false}" in compose,
+        "anonymous authentication does not default off",
+    )
+    require(
+        'GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "true"' not in compose,
+        "anonymous authentication is activated in the committed compose file",
+    )
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    require("ENABLE_ANONYMOUS_USERS=false" in example, "example environment activates anonymous authentication")
+    require("GOTRUE_EXTERNAL_PHONE_ENABLED" in compose, "phone authentication setting is missing")
     print("PASS static configuration")
 
 
