@@ -15,20 +15,9 @@ from urllib.parse import urlparse
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENV_FILE = ROOT / ".env"
-
-
-def load_env() -> dict[str, str]:
-    values: dict[str, str] = {}
-    for raw_line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        name, separator, value = line.partition("=")
-        if not separator:
-            raise ValueError(f"Malformed .env line: {raw_line}")
-        values[name] = value
-    return values
+PRODUCTION_DATA_VOLUME = "boulio-supabase-postgres-data"
+PRODUCTION_CONFIG_VOLUME = "boulio-supabase-postgres-config"
+PREPROD_DTONE_BASE_URL = "https://preprod-dvs-api.dtone.com/v1"
 
 
 def decode_segment(segment: str) -> dict[str, object]:
@@ -59,16 +48,91 @@ def require_url(name: str, value: str, allow_localhost: bool) -> None:
         raise ValueError(f"{name} must be an HTTPS URL")
 
 
+def env_file_from_args(argv: list[str]) -> Path:
+    if "--env-file" in argv:
+        return Path(argv[argv.index("--env-file") + 1])
+    if "--sandbox" in argv:
+        return ROOT / ".env.sandbox"
+    return ROOT / ".env"
+
+
+def load_env(env_file: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, separator, value = line.partition("=")
+        if not separator:
+            raise ValueError(f"Malformed .env line: {raw_line}")
+        values[name] = value
+    return values
+
+
+def require_sandbox(values: dict[str, str]) -> None:
+    if values.get("ENABLE_ANONYMOUS_USERS", "").lower() != "true":
+        raise SystemExit("Sandbox requires ENABLE_ANONYMOUS_USERS=true.")
+    if values.get("STRIPE_EXPECTED_LIVEMODE", "").lower() != "false":
+        raise SystemExit("Sandbox STRIPE_EXPECTED_LIVEMODE must be false.")
+    if values.get("GATEWAY_PORT") != "8010":
+        raise SystemExit("Sandbox GATEWAY_PORT must be 8010 so it does not use the production port.")
+    for name in ("POSTGRES_DATA_VOLUME", "POSTGRES_CONFIG_VOLUME"):
+        if not values.get(name, "").startswith("boulio-sandbox-"):
+            raise SystemExit(f"{name} must use the boulio-sandbox- prefix.")
+    if values.get("POSTGRES_DATA_VOLUME") == PRODUCTION_DATA_VOLUME:
+        raise SystemExit("Sandbox data volume matches the production volume.")
+    if values.get("POSTGRES_CONFIG_VOLUME") == PRODUCTION_CONFIG_VOLUME:
+        raise SystemExit("Sandbox config volume matches the production volume.")
+    for name in (
+        "SUPABASE_PUBLIC_URL",
+        "API_EXTERNAL_URL",
+        "SITE_URL",
+        "CHECKOUT_SUCCESS_URL",
+        "CHECKOUT_CANCEL_URL",
+        "EXPO_PUBLIC_SUPABASE_URL",
+    ):
+        hostname = urlparse(values[name]).hostname
+        if hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise SystemExit(f"{name} must stay on loopback in the sandbox.")
+
+    secret = values.get("STRIPE_SECRET_KEY", "")
+    webhook = values.get("STRIPE_WEBHOOK_SECRET", "")
+    publishable = values.get("EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY", "")
+    if secret and not (secret.startswith("sk_test_") or secret.startswith("rk_test_")):
+        raise SystemExit("STRIPE_SECRET_KEY must be a Stripe test-mode secret.")
+    if webhook and not webhook.startswith("whsec_"):
+        raise SystemExit("STRIPE_WEBHOOK_SECRET must be a Stripe webhook signing secret.")
+    if publishable and not publishable.startswith("pk_test_"):
+        raise SystemExit("EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY must be a Stripe test publishable key.")
+    for name, value in values.items():
+        if "sk_live_" in value or "rk_live_" in value or "pk_live_" in value:
+            raise SystemExit(f"{name} contains a live-mode Stripe key prefix.")
+
+    if values.get("DTONE_API_BASE_URL") != PREPROD_DTONE_BASE_URL:
+        raise SystemExit("Sandbox DTONE_API_BASE_URL must be the DT One preproduction API.")
+    if values.get("DTONE_TRANSACTIONS_PATH") != "/sync/transactions":
+        raise SystemExit("Sandbox DTONE_TRANSACTIONS_PATH must be /sync/transactions.")
+    if values.get("DTONE_TRANSACTION_LOOKUP_PATH") != "/transactions":
+        raise SystemExit("Sandbox DTONE_TRANSACTION_LOOKUP_PATH must be /transactions.")
+    username = values.get("DTONE_API_USERNAME", "")
+    password = values.get("DTONE_API_PASSWORD", "")
+    if bool(username) != bool(password):
+        raise SystemExit("Set both DT One preproduction credentials together, or leave both empty.")
+
+
 def main() -> None:
-    allow_localhost = "--allow-localhost" in sys.argv[1:]
-    if not ENV_FILE.exists():
-        raise SystemExit("Missing .env; run ./scripts/generate-env.py first.")
+    sandbox = "--sandbox" in sys.argv[1:]
+    allow_localhost = sandbox or "--allow-localhost" in sys.argv[1:]
+    env_file = env_file_from_args(sys.argv[1:])
+    if not env_file.exists():
+        command = "./scripts/generate-env.py --sandbox" if sandbox else "./scripts/generate-env.py"
+        raise SystemExit(f"Missing {env_file}; run {command} first.")
 
-    mode = stat.S_IMODE(ENV_FILE.stat().st_mode)
+    mode = stat.S_IMODE(env_file.stat().st_mode)
     if mode & 0o077:
-        raise SystemExit(f".env permissions are {mode:o}; require 600 or stricter.")
+        raise SystemExit(f"{env_file} permissions are {mode:o}; require 600 or stricter.")
 
-    values = load_env()
+    values = load_env(env_file)
     required = [
         "POSTGRES_PASSWORD",
         "JWT_SECRET",
@@ -159,13 +223,18 @@ def main() -> None:
     if any(stripe_values) and not all(stripe_values):
         raise SystemExit("Set both Stripe secrets together, or leave both empty.")
 
-    dtone_values = [
-        values.get("DTONE_API_BASE_URL", ""),
-        values.get("DTONE_API_USERNAME", ""),
-        values.get("DTONE_API_PASSWORD", ""),
-    ]
-    if any(dtone_values) and not all(dtone_values):
-        raise SystemExit("Set all DT One connection values together, or leave all empty.")
+    if sandbox:
+        require_sandbox(values)
+    else:
+        if values.get("ENABLE_ANONYMOUS_USERS", "false").lower() == "true":
+            raise SystemExit("ENABLE_ANONYMOUS_USERS must stay false outside the sandbox.")
+        dtone_values = [
+            values.get("DTONE_API_BASE_URL", ""),
+            values.get("DTONE_API_USERNAME", ""),
+            values.get("DTONE_API_PASSWORD", ""),
+        ]
+        if any(dtone_values) and not all(dtone_values):
+            raise SystemExit("Set all DT One connection values together, or leave all empty.")
 
     print("Deployment environment validation: PASS")
 

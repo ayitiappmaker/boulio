@@ -10,12 +10,11 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sys
 import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE = ROOT / ".env.example"
-OUTPUT = ROOT / ".env"
 
 
 def b64url(value: bytes) -> str:
@@ -49,12 +48,15 @@ def replace_value(contents: str, name: str, value: str) -> str:
         if line.startswith(prefix):
             lines[index] = f"{prefix}{value}"
             return "\n".join(lines) + "\n"
-    raise RuntimeError(f"{name} is missing from {TEMPLATE}")
+    raise RuntimeError(f"{name} is missing from the environment template")
 
 
 def main() -> None:
-    if OUTPUT.exists():
-        raise SystemExit(f"Refusing to overwrite {OUTPUT}; move it aside explicitly first.")
+    sandbox = "--sandbox" in sys.argv[1:]
+    template = ROOT / (".env.sandbox.example" if sandbox else ".env.example")
+    output = ROOT / (".env.sandbox" if sandbox else ".env")
+    if output.exists():
+        raise SystemExit(f"Refusing to overwrite {output}; move it aside explicitly first.")
 
     jwt_secret = secrets.token_hex(32)
     generated = {
@@ -66,15 +68,19 @@ def main() -> None:
     }
     generated["EXPO_PUBLIC_SUPABASE_ANON_KEY"] = generated["ANON_KEY"]
 
-    contents = TEMPLATE.read_text(encoding="utf-8")
+    contents = template.read_text(encoding="utf-8")
     for name, value in generated.items():
         contents = replace_value(contents, name, value)
 
-    descriptor = os.open(OUTPUT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as file:
         file.write(contents)
 
-    print(f"Created {OUTPUT} with mode 0600.")
+    print(f"Created {output} with mode 0600.")
+    if sandbox:
+        print("Add Stripe test-mode keys and DT One preproduction credentials locally.")
+        print("Do not commit .env.sandbox. Then run ./scripts/prepare-sandbox.sh.")
+        return
     print("Set the REQUIRED URLs, SMTP settings, and administrator allowlist before startup.")
     print("Stripe and DT One values may remain empty until those integrations are enabled.")
 

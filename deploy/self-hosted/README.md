@@ -198,7 +198,67 @@ chmod 0600 .env
 ```
 
 Do not use this environment or the localhost exception for production.
-Production validation rejects a loopback `SMTP_HOST`.
+Production validation rejects a loopback `SMTP_HOST`. It also rejects
+`ENABLE_ANONYMOUS_USERS=true`. Anonymous sign-in belongs only to the sandbox
+below.
+
+## Isolated transaction sandbox
+
+This prepares one loopback stack for a later guest airtime experiment. It does
+not take a payment and it does not call DT One. Production keeps its own
+volumes, network, container names, gateway port `8000`, and anonymous sign-in
+off. The sandbox uses port `8010`, the `boulio-sandbox-` volume prefix, the
+`boulio-sandbox-backend` network, and a database named `boulio_sandbox`.
+
+```sh
+cd deploy/self-hosted
+./scripts/generate-env.py --sandbox
+./scripts/prepare-sandbox.sh
+```
+
+`generate-env.py --sandbox` writes mode-0600 `.env.sandbox` and does not touch
+`.env`. Leave the Stripe and DT One credential lines empty until the owner
+fills them on that machine. The file must stay uncommitted.
+
+Before the first transaction, the owner adds these values only in
+`.env.sandbox`:
+
+- `STRIPE_SECRET_KEY`: a Stripe test secret, `sk_test_` or `rk_test_`
+- `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY`: the matching `pk_test_` key
+- `STRIPE_WEBHOOK_SECRET`: the `whsec_` value printed by Stripe CLI
+- `DTONE_API_USERNAME` and `DTONE_API_PASSWORD`: the DT One preproduction key pair
+
+`STRIPE_EXPECTED_LIVEMODE` stays `false`. `DTONE_API_BASE_URL` stays
+`https://preprod-dvs-api.dtone.com/v1`. Validation rejects a live Stripe prefix
+and any other DT One host. Fulfillment remains the existing manual admin
+action. Do not turn on automatic supplier fulfillment.
+
+The gateway stays on `127.0.0.1:8010`. Stripe cannot reach that address. On
+the same machine, forward test events without opening a public port:
+
+```sh
+stripe listen --forward-to http://127.0.0.1:8010/functions/v1/stripe-webhook
+```
+
+Put the printed signing secret in `STRIPE_WEBHOOK_SECRET`, then restart the
+sandbox functions container. Until that secret is present, the webhook route
+answers `WEBHOOK_NOT_CONFIGURED` and does not record a payment.
+
+The native card experiment needs an Android development build, not Expo Go,
+because PaymentSheet is a native module. Google Pay stays off and Apple Pay is
+not configured. iOS still has no bundle identifier, so the first build is
+Android. From the app checkout, with a USB device:
+
+```sh
+adb reverse tcp:8081 tcp:8081
+adb reverse tcp:8010 tcp:8010
+```
+
+Point Metro at the sandbox with `EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:8010`,
+the sandbox anon key, and the test publishable key. Those values belong in an
+uncommitted app env file. Install the existing development client with
+`npx expo run:android` or `eas build --profile development --platform android`.
+Stop before paying.
 
 ## MacBook web preview
 

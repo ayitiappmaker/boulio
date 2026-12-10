@@ -88,3 +88,8 @@ failed check aborts the transaction, so the database keeps the state from
 before the script. The apply script updates a row only when that row is
 unmapped or already mapped to DT One product 9762. A different existing
 mapping is left in place.
+
+`natcom-airtime-5-only-active.sql` then deactivates every other catalog row.
+It also refuses every database except `boulio_sandbox`. The sandbox prepare
+script runs the mapping first and this catalog limit second. Production is
+unchanged.
