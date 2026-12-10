@@ -12,6 +12,7 @@ import {
   PRODUCTION_AUTH_CALLBACK_URL,
   selectAuthRedirectUrl,
 } from '../src/lib/authCallbackUrl.ts';
+import { isStripePaymentReturnUrl } from '../src/lib/stripeReturnUrl.ts';
 import { isPasswordLongEnough, isPasswordTooShortMessage, MINIMUM_PASSWORD_LENGTH } from '../src/lib/passwordPolicy.ts';
 
 let failed = 0;
@@ -60,6 +61,9 @@ check('expo scheme code is rejected', expoCode.kind === 'error' && expoCode.reas
 const foreignHost = parseAuthCallback('https://evil.example/auth/callback?token_hash=hash-sample&type=email');
 check('foreign host is rejected', foreignHost.kind === 'error' && foreignHost.reason === 'invalid');
 
+check('stripe payment return is not an auth callback', isStripePaymentReturnUrl('boulio://stripe-redirect') && !isAuthCallbackUrl('boulio://stripe-redirect') && !hasAuthPayload('boulio://safepay?code=not-auth'));
+check('stripe return does not parse as an email callback', parseAuthCallback('boulio://stripe-redirect?code=not-auth').kind === 'error');
+check('email callback is not a stripe return', !isStripePaymentReturnUrl('https://boulio.app/auth/callback?code=code-sample&type=signup'));
 check('rejects other path', parseAuthCallback('https://boulio.app/login#access_token=access-sample&refresh_token=refresh-sample').kind === 'error');
 check('rejects other scheme', !isAuthCallbackUrl('sms://boulio.app/auth/callback'));
 check('callback may carry an ignored redirect parameter', isAuthCallbackUrl('https://boulio.app/auth/callback?redirect_to=https://evil.example'));

@@ -27,6 +27,10 @@ type AnalyticsEvents = {
   request_shared: { method: 'whatsapp' | 'native_share' | 'copy_link' };
   request_payment_viewed: { carrier: Carrier; price_usd: number };
   request_payment_started: { carrier: Carrier; price_usd: number };
+  payment_sheet_result: {
+    phase: 'canceled' | 'unsuccessful' | 'processing' | 'confirmed' | 'unavailable' | 'web_unavailable';
+    price_usd: number;
+  };
 };
 
 const posthogKey = readExpoPublicEnv('EXPO_PUBLIC_POSTHOG_KEY');

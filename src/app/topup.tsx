@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Linking,
@@ -28,9 +28,21 @@ import { createSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord }
 import { t, useLanguage, type LanguageCode } from '@/lib/i18n';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { createDataRequest } from '@/lib/dataRequests';
-import { createPendingTopUpOrder, type TopUpOrderRecord } from '@/lib/topupOrders';
+import { createPendingTopUpOrder, fetchMyTopUpOrder, type TopUpOrderRecord } from '@/lib/topupOrders';
 import { formatServiceTotal } from '@/lib/paymentFlow';
-import { createPaymentForTopUpOrder, openCheckoutUrl } from '@/lib/payments';
+import { createPaymentForTopUpOrder } from '@/lib/payments';
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { useNativePaymentSheet } from '@/lib/nativePaymentSheet';
+import { readUnresolvedTopUpOrderId, writeUnresolvedTopUpOrderId } from '@/lib/unresolvedTopUpOrder';
+import {
+  beginPaymentAttempt,
+  buildTopUpReviewRows,
+  endPaymentAttempt,
+  paymentEventProperties,
+  resumeUnresolvedTopUpOrder,
+  runTopUpPayment,
+  type PaymentAttemptPhase,
+} from '@/lib/topupPaymentSession';
 import { fetchMyProfile, isProfileRequiredError, upsertMyProfile, type ProfileRecord } from '@/lib/profile';
 import { getStoredUserMode, subscribeToUserModeChanges } from '@/lib/userMode';
 import { getRecipientReceivesLabel } from '@/lib/topupProductDisplay';
@@ -102,6 +114,16 @@ type AirtimeCopy = {
   change: string;
   invalidPhone: string;
   productUnavailable: string;
+  customerPays: string;
+  preparingPayment: string;
+  paymentCanceled: string;
+  paymentUnsuccessful: string;
+  paymentProcessing: string;
+  paymentConfirmed: string;
+  paymentConfirmedDelivered: string;
+  paymentUnavailable: string;
+  webPaymentUnavailable: string;
+  checkPaymentStatus: string;
 };
 
 const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
@@ -155,6 +177,16 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     change: 'Chanje',
     invalidPhone: 'Antre yon nimewo mobil Ayiti ki valab.',
     productUnavailable: 'Pwodwi sa a poko pare pou peman. Rafrechi epi eseye ankò.',
+    customerPays: 'Kliyan an peye',
+    preparingPayment: 'N ap prepare peman an.',
+    paymentCanceled: 'Peman an anile.',
+    paymentUnsuccessful: 'Peman an pa reyisi.',
+    paymentProcessing: 'Peman an ap trete. N ap tann konfimasyon. Sa pa vle di kredi a rive.',
+    paymentConfirmed: 'Peman an konfime. Livrezon kredi a poko konfime.',
+    paymentConfirmedDelivered: 'Peman an konfime. Kredi a rive.',
+    paymentUnavailable: 'Peman an pa disponib pou kounye a.',
+    webPaymentUnavailable: 'Peman kat la disponib nan aplikasyon Boulio sou iPhone ak Android. Li pa disponib nan navigatè a.',
+    checkPaymentStatus: 'Verifye peman an',
   },
   en: {
     pageTitle: 'Top up Haiti',
@@ -206,6 +238,16 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     change: 'Change',
     invalidPhone: 'Enter a valid Haitian mobile number.',
     productUnavailable: 'This product is not ready for checkout. Refresh and try again.',
+    customerPays: 'Customer pays',
+    preparingPayment: 'Preparing payment.',
+    paymentCanceled: 'Payment canceled.',
+    paymentUnsuccessful: 'Payment unsuccessful.',
+    paymentProcessing: 'Payment processing. Waiting for confirmation. This is not a delivery.',
+    paymentConfirmed: 'Payment confirmed. Airtime delivery has not been confirmed.',
+    paymentConfirmedDelivered: 'Payment confirmed. Airtime has been delivered.',
+    paymentUnavailable: 'Payment is temporarily unavailable.',
+    webPaymentUnavailable: 'Card payment is available in the Boulio app on iPhone and Android. It is not available in the browser.',
+    checkPaymentStatus: 'Check payment status',
   },
   fr: {
     pageTitle: 'Recharger Haïti',
@@ -257,6 +299,16 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     change: 'Modifier',
     invalidPhone: 'Saisissez un numéro mobile haïtien valide.',
     productUnavailable: 'Ce produit n’est pas prêt pour le paiement. Actualisez et réessayez.',
+    customerPays: 'Le client paie',
+    preparingPayment: 'Préparation du paiement.',
+    paymentCanceled: 'Paiement annulé.',
+    paymentUnsuccessful: 'Paiement non abouti.',
+    paymentProcessing: 'Paiement en cours. Nous attendons la confirmation. Ce n’est pas une livraison.',
+    paymentConfirmed: 'Paiement confirmé. La livraison du crédit n’est pas encore confirmée.',
+    paymentConfirmedDelivered: 'Paiement confirmé. Le crédit a été livré.',
+    paymentUnavailable: 'Le paiement est temporairement indisponible.',
+    webPaymentUnavailable: 'Le paiement par carte est disponible dans l’application Boulio sur iPhone et Android. Il n’est pas disponible dans le navigateur.',
+    checkPaymentStatus: 'Vérifier le paiement',
   },
   es: {
     pageTitle: 'Recargar Haití',
@@ -308,6 +360,16 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     change: 'Cambiar',
     invalidPhone: 'Ingresa un número móvil haitiano válido.',
     productUnavailable: 'Este producto no está listo para el pago. Actualiza e inténtalo de nuevo.',
+    customerPays: 'El cliente paga',
+    preparingPayment: 'Preparando el pago.',
+    paymentCanceled: 'Pago cancelado.',
+    paymentUnsuccessful: 'Pago no realizado.',
+    paymentProcessing: 'Pago en proceso. Estamos esperando la confirmación. Esto no es una entrega.',
+    paymentConfirmed: 'Pago confirmado. La entrega del saldo aún no está confirmada.',
+    paymentConfirmedDelivered: 'Pago confirmado. El saldo fue entregado.',
+    paymentUnavailable: 'El pago no está disponible por ahora.',
+    webPaymentUnavailable: 'El pago con tarjeta está disponible en la aplicación Boulio para iPhone y Android. No está disponible en el navegador.',
+    checkPaymentStatus: 'Revisar el pago',
   },
   pt: {
     pageTitle: 'Recarregar Haiti',
@@ -359,6 +421,16 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     change: 'Alterar',
     invalidPhone: 'Digite um número móvel haitiano válido.',
     productUnavailable: 'Este produto não está pronto para pagamento. Atualize e tente novamente.',
+    customerPays: 'O cliente paga',
+    preparingPayment: 'Preparando o pagamento.',
+    paymentCanceled: 'Pagamento cancelado.',
+    paymentUnsuccessful: 'Pagamento não concluído.',
+    paymentProcessing: 'Pagamento em processamento. Aguardando a confirmação. Isso não é uma entrega.',
+    paymentConfirmed: 'Pagamento confirmado. A entrega do crédito ainda não foi confirmada.',
+    paymentConfirmedDelivered: 'Pagamento confirmado. O crédito foi entregue.',
+    paymentUnavailable: 'O pagamento está temporariamente indisponível.',
+    webPaymentUnavailable: 'O pagamento com cartão está disponível no aplicativo Boulio para iPhone e Android. Não está disponível no navegador.',
+    checkPaymentStatus: 'Verificar pagamento',
   },
 };
 
@@ -376,6 +448,8 @@ export default function TopUpScreen() {
   const params = useLocalSearchParams<{ mode?: string | string[] }>();
   const language = useLanguage();
   const copy = airtimeCopy[language];
+  const paymentLock = useRef(false);
+  const paymentSheet = useNativePaymentSheet();
   const wideLayout = width >= Layout.desktopBreakpoint;
   const [session, setSession] = useState<Session | null>(null);
   const [products, setProducts] = useState<TopUpProduct[]>([]);
@@ -427,6 +501,8 @@ export default function TopUpScreen() {
   const [requestStatus, setRequestStatus] = useState<string | null>(null);
   const [requestEditNote, setRequestEditNote] = useState<string | null>(null);
   const [sendPaymentNotice, setSendPaymentNotice] = useState<string | null>(null);
+  const [sendPaymentPhase, setSendPaymentPhase] = useState<PaymentAttemptPhase | null>(null);
+  const [paymentDelivered, setPaymentDelivered] = useState(false);
   const [sendCarrierManual, setSendCarrierManual] = useState(false);
 
   const requestModalVisible = requestedMode === 'request';
@@ -663,6 +739,8 @@ export default function TopUpScreen() {
     setSendRecipientMessage(null);
     setSelectedSendProductId(null);
     setSendPaymentNotice(null);
+    setSendPaymentPhase(null);
+    setPaymentDelivered(false);
     setSendOrder(null);
     setSendSubmitting(false);
     setSendError(null);
@@ -851,31 +929,70 @@ export default function TopUpScreen() {
     }
   };
 
-  const isSignedIn = Boolean(session?.user?.id);
+  useEffect(() => {
+    if (!session) {
+      return undefined;
+    }
 
-  const sendReviewSummary = selectedSendProduct
-    ? [
-        {
-          label: copy.orderType,
-          value: sendProductType === 'airtime' ? copy.orderTypeAirtime : copy.orderTypeData,
+    let active = true;
+    void resumeUnresolvedTopUpOrder({
+      readOrderId: readUnresolvedTopUpOrderId,
+      fetchOrder: fetchMyTopUpOrder,
+      clearOrderId: () => writeUnresolvedTopUpOrderId(null),
+    })
+      .then((result) => {
+        if (!active || !result.order) {
+          return;
+        }
+        setSendOrder(result.order);
+        setSendPhoneNumber(result.order.recipientPhone);
+        setSendRecipientName(result.order.recipientName ?? '');
+        setSelectedSendProductId(result.order.productId);
+        setSendCarrier(result.order.carrier);
+        setSendCarrierManual(true);
+        setSendProductType(result.order.productType);
+        setSendStep(4);
+        if (result.decision === 'confirmed') {
+          setPaymentDelivered(result.order.status === 'completed' || result.order.supplierStatus === 'successful');
+          setSendPaymentPhase('confirmed');
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [session]);
+
+  const isSignedIn = Boolean(session?.user?.id);
+  const reviewSource =
+    sendOrder && selectedSendProduct && sendOrder.productId === selectedSendProduct.id
+      ? sendOrder
+      : (selectedSendProduct ?? sendOrder);
+  const sendReviewSummary = reviewSource
+    ? buildTopUpReviewRows({
+        recipientLabel: selectedSendProduct ? getRecipientReceivesLabel(selectedSendProduct) : null,
+        recipientName: sendRecipientName || sendOrder?.recipientName || '',
+        phone: formatHaitiPhoneForReview(sendPhoneNumber || sendOrder?.recipientPhone || ''),
+        carrier: confirmedSendCarrier ?? selectedSendProduct?.carrier ?? sendOrder?.carrier ?? '',
+        productName: selectedSendProduct?.name ?? sendOrder?.productName ?? '',
+        amountUsd: reviewSource.amountUsd,
+        serviceFeeUsd: reviewSource.serviceFeeUsd,
+        totalUsd: reviewSource.totalUsd,
+        labels: {
+          recipientReceives: copy.recipientReceives,
+          customerPays: copy.customerPays,
+          servicePrice: copy.servicePrice,
+          serviceFee: copy.serviceFee,
+          phoneNumber: copy.phoneNumber,
+          recipientName: copy.recipientName,
+          carrier: copy.carrier,
+          product: copy.product,
         },
-        ...(sendRecipientName.trim() ? [{ label: copy.recipientName, value: sendRecipientName.trim() }] : []),
-        {
-          label: copy.phoneNumber,
-          value: formatHaitiPhoneForReview(sendPhoneNumber),
-        },
-        { label: copy.carrier, value: confirmedSendCarrier ?? selectedSendProduct.carrier },
-        { label: copy.product, value: selectedSendProduct.name },
-        { label: copy.recipientReceives, value: getRecipientReceivesLabel(selectedSendProduct) },
-        { label: copy.servicePrice, value: formatServiceTotal(selectedSendProduct.amountUsd) },
-        { label: copy.serviceFee, value: formatServiceTotal(selectedSendProduct.serviceFeeUsd) },
-        {
-          label: copy.serviceTotal,
-          value: formatServiceTotal(selectedSendProduct.totalUsd),
-          strong: true,
-        },
-      ]
+        formatMoney: formatServiceTotal,
+      })
     : [];
+  const paymentNotice = paymentPhaseMessage(sendPaymentPhase, paymentDelivered, copy) ?? sendPaymentNotice;
 
   const requestReviewSummary = selectedRequestProduct
     ? [
@@ -894,6 +1011,12 @@ export default function TopUpScreen() {
   const confirmSendOrder = async (skipProfileCheck = false) => {
     if (!selectedSendProduct || !isCheckoutReadyProduct(selectedSendProduct)) {
       setSendError(copy.productUnavailable);
+      return;
+    }
+
+    if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      setSendError(null);
+      setSendPaymentPhase('web_unavailable');
       return;
     }
 
@@ -929,25 +1052,88 @@ export default function TopUpScreen() {
       return;
     }
 
+    if (sendPaymentPhase === 'confirmed' || !beginPaymentAttempt(paymentLock)) {
+      return;
+    }
+
     setSendSubmitting(true);
     setSendError(null);
     setSendPaymentNotice(null);
+    setSendPaymentPhase('preparing');
 
     try {
-      const nextOrder = await createPendingTopUpOrder({
-        productId: selectedSendProduct.id,
-        recipientPhone: normalizedPhone,
-        recipientName: sendRecipientName.trim() || null,
+      const result = await runTopUpPayment({
+        platform: Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
+        publishableKey: readExpoPublicEnv('EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY'),
+        purchase: { productId: selectedSendProduct.id, recipientPhone: normalizedPhone },
+        existingOrder: sendOrder,
+        inFlight: false,
+        createOrder: () =>
+          createPendingTopUpOrder({
+            productId: selectedSendProduct.id,
+            recipientPhone: normalizedPhone,
+            recipientName: sendRecipientName.trim() || null,
+          }),
+        requestPayment: async (orderId) => {
+          const payment = await createPaymentForTopUpOrder(orderId);
+          if (payment.status === 'payment_intent_ready' && payment.clientSecret) {
+            return { status: 'payment_intent_ready', clientSecret: payment.clientSecret };
+          }
+          if (payment.status === 'already_paid') {
+            return { status: 'already_paid' };
+          }
+          if (
+            payment.status === 'not_implemented' ||
+            payment.code === 'PAYMENT_NOT_ENABLED' ||
+            payment.code === 'PAYMENT_UNAVAILABLE' ||
+            payment.code === 'PAYMENT_NOT_RECORDED'
+          ) {
+            return { status: 'unavailable' };
+          }
+          return { status: 'error' };
+        },
+        initPaymentSheet: paymentSheet.initPaymentSheet,
+        presentPaymentSheet: paymentSheet.presentPaymentSheet,
+        refreshOrder: async (orderId) => {
+          const latest = await fetchMyTopUpOrder(orderId);
+          if (!latest) {
+            throw new Error('The order could not be refreshed.');
+          }
+          return latest;
+        },
+        rememberOrderId: writeUnresolvedTopUpOrderId,
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       });
 
-      setSendOrder(nextOrder);
-      trackAnalyticsEvent('checkout_started', {
-        target_type: 'topup_order',
-        carrier: analyticsCarrier(selectedSendProduct.carrier),
-        price_usd: selectedSendProduct.totalUsd,
-      });
-      const paymentResult = await createPaymentForTopUpOrder(nextOrder.id);
-      if (sendSaveRecipient) {
+      if (result.order) {
+        setSendOrder(result.order);
+      }
+      setSendPaymentPhase(result.phase);
+      setPaymentDelivered(result.delivered);
+      if (result.createdOrder) {
+        trackAnalyticsEvent('checkout_started', {
+          target_type: 'topup_order',
+          carrier: analyticsCarrier(selectedSendProduct.carrier),
+          price_usd: selectedSendProduct.totalUsd,
+        });
+      }
+      if (
+        result.phase === 'canceled' ||
+        result.phase === 'unsuccessful' ||
+        result.phase === 'processing' ||
+        result.phase === 'confirmed' ||
+        result.phase === 'unavailable' ||
+        result.phase === 'web_unavailable'
+      ) {
+        trackAnalyticsEvent(
+          'payment_sheet_result',
+          paymentEventProperties({
+            phase: result.phase,
+            priceUsd: result.order?.totalUsd ?? selectedSendProduct.totalUsd,
+          })
+        );
+      }
+      if (sendSaveRecipient && result.phase !== 'web_unavailable') {
         await maybeSaveRecipient(
           sendRecipientName.trim(),
           normalizedPhone,
@@ -955,20 +1141,49 @@ export default function TopUpScreen() {
           setSendRecipientMessage
         );
       }
-      if (paymentResult.checkoutUrl) {
-        setSendPaymentNotice(t('stripeCheckoutOpenedNotice'));
-        await openCheckoutUrl(paymentResult.checkoutUrl);
-        return;
-      }
-
-      setSendPaymentNotice(paymentResult.message);
     } catch (error) {
       if (isProfileRequiredError(error)) {
         promptForProfileCompletion('send');
         return;
       }
       setSendError(error instanceof Error ? error.message : 'Unable to create this order.');
+      setSendPaymentPhase('unsuccessful');
     } finally {
+      endPaymentAttempt(paymentLock);
+      setSendSubmitting(false);
+    }
+  };
+
+  const refreshPaymentStatus = async () => {
+    if (!sendOrder || !beginPaymentAttempt(paymentLock)) {
+      return;
+    }
+
+    setSendSubmitting(true);
+    setSendPaymentPhase('preparing');
+    try {
+      const latest = await fetchMyTopUpOrder(sendOrder.id);
+      if (
+        latest &&
+        (latest.paymentStatus === 'paid' ||
+          latest.status === 'paid' ||
+          latest.status === 'processing' ||
+          latest.status === 'completed')
+      ) {
+        setSendOrder(latest);
+        setPaymentDelivered(latest.status === 'completed' || latest.supplierStatus === 'successful');
+        setSendPaymentPhase('confirmed');
+        await writeUnresolvedTopUpOrderId(null);
+        return;
+      }
+      if (latest) {
+        setSendOrder(latest);
+      }
+      setSendPaymentPhase('processing');
+    } catch {
+      setSendPaymentPhase('unavailable');
+    } finally {
+      endPaymentAttempt(paymentLock);
       setSendSubmitting(false);
     }
   };
@@ -1361,7 +1576,13 @@ export default function TopUpScreen() {
                 <View style={styles.sectionStack}>
                   <View style={styles.summaryCard}>
                     {sendReviewSummary.map((row) => (
-                      <SummaryRow key={row.label} label={row.label} value={row.value} strong={row.strong} />
+                      <SummaryRow
+                        key={row.label}
+                        label={row.label}
+                        value={row.value}
+                        strong={row.strong}
+                        prominent={row.prominent}
+                      />
                     ))}
                   </View>
                   {carrierMismatch ? (
@@ -1376,16 +1597,30 @@ export default function TopUpScreen() {
                     <Text accessibilityRole="alert" style={styles.errorText}>{copy.productUnavailable}</Text>
                   ) : null}
                   {sendError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendError}</Text> : null}
-                  {sendPaymentNotice ? <Text style={styles.noteText}>{sendPaymentNotice}</Text> : null}
+                  {paymentNotice ? (
+                    <Text
+                      accessibilityRole={sendPaymentPhase === 'confirmed' ? undefined : 'alert'}
+                      style={sendPaymentPhase === 'confirmed' ? styles.paymentConfirmedText : styles.noteText}>
+                      {paymentNotice}
+                    </Text>
+                  ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionRow}>
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} style={styles.actionButtonFlex} />
-                    <PrimaryButton
-                      label={copy.continueToPayment}
-                      onPress={() => void confirmSendOrder()}
-                      disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
-                      style={styles.actionButtonFlex}
-                    />
+                    {sendPaymentPhase === 'confirmed' ? null : (
+                      <PrimaryButton
+                        label={
+                          sendPaymentPhase === 'processing'
+                            ? copy.checkPaymentStatus
+                            : sendPaymentPhase === 'preparing'
+                              ? copy.preparingPayment
+                              : copy.continueToPayment
+                        }
+                        onPress={() => void (sendPaymentPhase === 'processing' ? refreshPaymentStatus() : confirmSendOrder())}
+                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
+                        style={styles.actionButtonFlex}
+                      />
+                    )}
                   </View>
                 </View>
               </SectionCard>
@@ -1765,13 +2000,46 @@ function RecipientSaveToggle({
   );
 }
 
-function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function SummaryRow({
+  label,
+  value,
+  strong,
+  prominent,
+}: {
+  label: string;
+  value: string;
+  strong?: boolean;
+  prominent?: boolean;
+}) {
   return (
-    <View style={styles.summaryRow}>
-      <Text style={styles.summaryLabel}>{label}</Text>
-      <Text style={[styles.summaryValue, strong && styles.summaryValueStrong]}>{value}</Text>
+    <View style={[styles.summaryRow, prominent && styles.summaryRowProminent]}>
+      <Text style={[styles.summaryLabel, prominent && styles.summaryLabelProminent]}>{label}</Text>
+      <Text style={[styles.summaryValue, strong && styles.summaryValueStrong, prominent && styles.summaryValueProminent]}>
+        {value}
+      </Text>
     </View>
   );
+}
+
+function paymentPhaseMessage(phase: PaymentAttemptPhase | null, delivered: boolean, copy: AirtimeCopy) {
+  switch (phase) {
+    case 'preparing':
+      return copy.preparingPayment;
+    case 'canceled':
+      return copy.paymentCanceled;
+    case 'unsuccessful':
+      return copy.paymentUnsuccessful;
+    case 'processing':
+      return copy.paymentProcessing;
+    case 'confirmed':
+      return delivered ? copy.paymentConfirmedDelivered : copy.paymentConfirmed;
+    case 'unavailable':
+      return copy.paymentUnavailable;
+    case 'web_unavailable':
+      return copy.webPaymentUnavailable;
+    default:
+      return null;
+  }
 }
 
 function SharePill({ label, onPress }: { label: string; onPress: () => void }) {
@@ -2254,11 +2522,31 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     flexShrink: 1,
   },
-  summaryValueStrong: {
+  summaryRowProminent: {
+    alignItems: 'flex-start',
+    paddingBottom: Spacing.xs,
+  },
+  summaryLabelProminent: {
+    color: Colors.light.text,
+  },
+  summaryValueProminent: {
     color: Colors.light.primary,
-    fontSize: 20,
-    lineHeight: 26,
+    fontFamily: Fonts.extraBold,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '800',
+  },
+  summaryValueStrong: {
+    color: Colors.light.text,
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
+  },
+  paymentConfirmedText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.success,
+    fontWeight: '700',
   },
   savedRecipientsBlock: {
     gap: Spacing.xs,

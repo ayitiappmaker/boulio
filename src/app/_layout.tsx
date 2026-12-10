@@ -25,9 +25,11 @@ import {
   useFonts,
 } from '@expo-google-fonts/inter';
 
+import { AppStripeProvider } from '@/components/AppStripeProvider';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { hasAuthPayload, noteAuthCallbackUrl } from '@/lib/authCallbackUrl';
+import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import type { Session } from '@supabase/supabase-js';
 import { analyticsClient } from '@/lib/analytics';
@@ -61,7 +63,7 @@ export default function RootLayout() {
     let active = true;
 
     const handle = (url: string | null) => {
-      if (!url || !hasAuthPayload(url)) {
+      if (!url || isStripePaymentReturnUrl(url) || !hasAuthPayload(url)) {
         return;
       }
       noteAuthCallbackUrl(url);
@@ -142,7 +144,8 @@ export default function RootLayout() {
   };
 
   return (
-    <PostHogProvider client={analyticsClient} autocapture={false}>
+    <AppStripeProvider>
+      <PostHogProvider client={analyticsClient} autocapture={false}>
       <View style={styles.shell}>
         <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
           <Pressable
@@ -275,6 +278,7 @@ export default function RootLayout() {
       </View>
       <StatusBar style="auto" />
     </PostHogProvider>
+    </AppStripeProvider>
   );
 }
 
