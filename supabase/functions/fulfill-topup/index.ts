@@ -24,6 +24,22 @@
 // It never exposes DT One credentials to the client. It does not automate
 // fulfillment from Stripe and it does not mark orders completed unless DT One
 // returns a confirmed success response.
+//
+// A failed paid order can be reconciled through check_status. check_status
+// never creates a supplier transaction. live_manual sends again only after a
+// fresh lookup shows the previous request was not accepted, or that DT One
+// terminally rejected it.
+
+import {
+  fulfillmentPreparationDecision,
+  hasDtOneErrorCode,
+  interpretSupplierLookup,
+  nextRejectedSupplierReference,
+  reconciliationUpdate,
+  supplierRetryDecision,
+  DTONE_EXTERNAL_ID_ALREADY_USED_CODE,
+  type SupplierLookup,
+} from "../_shared/supplierRecovery.ts";
 
 type FulfillmentTargetType = "topup_order" | "data_request";
 type FulfillmentMode = "dry_run" | "live_manual" | "check_status";
@@ -160,6 +176,7 @@ type CheckStatusSuccessResponse = {
   dtone_transaction_id: string | null;
   dtone_external_id: string | null;
   dtone_status_summary: string;
+  supplier_evidence?: string;
   message: string;
 };
 
@@ -180,6 +197,8 @@ type LiveManualFailureDetails = {
   dtone_transaction_id?: string | null;
   dtone_external_id?: string | null;
   dtone_status_summary?: string | null;
+  supplier_evidence?: string;
+  previous_supplier_reference?: string | null;
 };
 
 type FulfillmentErrorCode =
@@ -200,7 +219,11 @@ type FulfillmentErrorCode =
   | "DTONE_REQUEST_FAILED"
   | "DTONE_HTTP_ERROR"
   | "DTONE_INVALID_RESPONSE"
-  | "DTONE_TRANSACTION_NOT_FOUND";
+  | "DTONE_TRANSACTION_NOT_FOUND"
+  | "SUPPLIER_REQUEST_NOT_ACCEPTED"
+  | "SUPPLIER_RETRY_BLOCKED"
+  | "SUPPLIER_STATUS_AMBIGUOUS"
+  | "SUPPLIER_REFERENCE_ALREADY_USED";
 
 type FulfillmentErrorResponse = {
   ok: false;
@@ -349,6 +372,7 @@ Deno.serve(async (req) => {
     serviceRoleKey,
     order,
     targetId,
+    mode,
   );
   if ("error" in readiness) {
     return jsonResponse(
@@ -433,6 +457,7 @@ async function prepareFulfillment(
   serviceRoleKey: string,
   order: TopUpOrderRow,
   targetId: string,
+  mode: FulfillmentMode,
 ): Promise<
   | { prepared: PreparedFulfillment }
   | {
@@ -443,7 +468,7 @@ async function prepareFulfillment(
       };
     }
 > {
-  const orderReadiness = validateTopUpOrderReadiness(order);
+  const orderReadiness = validateTopUpOrderReadiness(order, mode);
   if (!orderReadiness.readyForFulfillment) {
     return { error: orderReadiness };
   }
@@ -544,55 +569,83 @@ async function runLiveManualFulfillment(
     };
   }
 
-  // Atomic claim: this is the single gate that prevents duplicate DT One
-  // sends. It only succeeds for a row that is still paid, not_sent, and has
-  // no supplier_reference yet, and it stamps supplier_reference with the
-  // deterministic external id *before* DT One is ever called. Concurrent or
-  // retried calls that lose the claim never reach callDtOne.
-  const claim = await claimTopUpFulfillment(
-    baseUrl,
-    serviceRoleKey,
-    prepared.order.id,
-    prepared.externalId,
-  );
+  const storedReference = normalizeText(prepared.order.supplier_reference);
+  const recoveryCandidate =
+    storedReference !== null &&
+    (prepared.order.supplier_status === "failed" || prepared.order.supplier_status === "pending");
 
-  if (!claim.ok) {
-    return {
-      ok: false,
-      httpStatus: 500,
-      response: errorResponse(
-        prepared.order.id,
-        false,
-        "FULFILLMENT_CLAIM_FAILED",
-        "Failed to atomically claim this order for fulfillment. No DT One request was sent.",
-        true,
-      ),
-    };
+  let claimedOrder: TopUpOrderRow;
+  let previousSupplierReference: string | null = null;
+
+  if (recoveryCandidate) {
+    const recovery = await claimSupplierRecovery(
+      baseUrl,
+      serviceRoleKey,
+      prepared,
+      dtoneConfig,
+      storedReference,
+    );
+    if (!recovery.ok) {
+      return recovery;
+    }
+    claimedOrder = recovery.row;
+    previousSupplierReference = storedReference;
+  } else {
+    // Atomic claim: this is the single gate that prevents duplicate DT One
+    // sends. It only succeeds for a row that is still paid, not_sent, and has
+    // no supplier_reference yet, and it stamps supplier_reference with the
+    // deterministic external id *before* DT One is ever called. Concurrent or
+    // retried calls that lose the claim never reach callDtOne.
+    const claim = await claimTopUpFulfillment(
+      baseUrl,
+      serviceRoleKey,
+      prepared.order.id,
+      prepared.externalId,
+    );
+
+    if (!claim.ok) {
+      return {
+        ok: false,
+        httpStatus: 500,
+        response: errorResponse(
+          prepared.order.id,
+          false,
+          "FULFILLMENT_CLAIM_FAILED",
+          "Failed to atomically claim this order for fulfillment. No DT One request was sent.",
+          true,
+        ),
+      };
+    }
+
+    if (!claim.claimed) {
+      const current =
+        (await fetchTopUpOrderById(baseUrl, serviceRoleKey, prepared.order.id)) ??
+        prepared.order;
+
+      return {
+        ok: false,
+        httpStatus: 409,
+        response: errorResponse(
+          prepared.order.id,
+          false,
+          "FULFILLMENT_ALREADY_CLAIMED",
+          `This order is already claimed or resolved (supplier_status=${current.supplier_status}). No new DT One request was sent.`,
+          true,
+        ),
+      };
+    }
+
+    claimedOrder = claim.row;
   }
 
-  if (!claim.claimed) {
-    const current =
-      (await fetchTopUpOrderById(baseUrl, serviceRoleKey, prepared.order.id)) ??
-      prepared.order;
-
-    return {
-      ok: false,
-      httpStatus: 409,
-      response: errorResponse(
-        prepared.order.id,
-        false,
-        "FULFILLMENT_ALREADY_CLAIMED",
-        `This order is already claimed or resolved (supplier_status=${current.supplier_status}). No new DT One request was sent.`,
-        true,
-      ),
-    };
-  }
-
-  const claimedOrder = claim.row;
+  const outboundPayload = {
+    ...prepared.payloadPreview,
+    external_id: claimedOrder.supplier_reference ?? prepared.externalId,
+  };
 
   let dtoneResponse;
   try {
-    dtoneResponse = await callDtOne(prepared.payloadPreview, dtoneConfig);
+    dtoneResponse = await callDtOne(outboundPayload, dtoneConfig);
   } catch (error) {
     // Ambiguous outcome: we don't know if DT One received the request. Leave
     // the order in 'pending' (not 'failed') with the claimed reference
@@ -601,7 +654,7 @@ async function runLiveManualFulfillment(
     const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, claimedOrder.id, {
       supplier_status: "pending",
       status: "processing",
-      supplier_reference: null,
+      supplier_reference: claimedOrder.supplier_reference,
     });
 
     if (!finalize.ok || !finalize.finalized) {
@@ -622,10 +675,36 @@ async function runLiveManualFulfillment(
   }
 
   if (!dtoneResponse.ok) {
+    if (hasDtOneErrorCode(dtoneResponse.body, DTONE_EXTERNAL_ID_ALREADY_USED_CODE)) {
+      const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, claimedOrder.id, {
+        supplier_status: "pending",
+        status: "processing",
+        supplier_reference: claimedOrder.supplier_reference,
+      });
+      if (!finalize.ok || !finalize.finalized) {
+        return buildFinalizeFailureResponse(prepared.order.id, true);
+      }
+      return {
+        ok: false,
+        httpStatus: 409,
+        response: errorResponse(
+          prepared.order.id,
+          false,
+          "SUPPLIER_REFERENCE_ALREADY_USED",
+          "DT One already has a transaction for this supplier reference. No additional transaction was created. Use Check Status to reconcile it.",
+          true,
+          {
+            previous_supplier_reference: previousSupplierReference,
+            supplier_evidence: "external_id_already_used",
+          },
+        ),
+      };
+    }
+
     const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, claimedOrder.id, {
       supplier_status: "failed",
       status: "failed",
-      supplier_reference: null,
+      supplier_reference: claimedOrder.supplier_reference,
     });
 
     if (!finalize.ok || !finalize.finalized) {
@@ -657,7 +736,7 @@ async function runLiveManualFulfillment(
     const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, claimedOrder.id, {
       supplier_status: "pending",
       status: "processing",
-      supplier_reference: null,
+      supplier_reference: claimedOrder.supplier_reference,
     });
 
     if (!finalize.ok || !finalize.finalized) {
@@ -683,7 +762,7 @@ async function runLiveManualFulfillment(
   }
 
   const summary = summarizeDtOneResponse(dtoneResponse);
-  const supplierReference = summary.reference ?? claimedOrder.supplier_reference ?? prepared.externalId;
+  const supplierReference = claimedOrder.supplier_reference ?? prepared.externalId;
 
   if (summary.outcome === "success") {
     const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, claimedOrder.id, {
@@ -717,7 +796,7 @@ async function runLiveManualFulfillment(
           supplier_status: "successful",
           supplier_reference: supplierReference,
         },
-        dtone_payload: prepared.payloadPreview,
+        dtone_payload: outboundPayload,
         dtone_response: summary.safeResponse,
         message:
           "DT One returned confirmed success. Order was marked completed.",
@@ -757,7 +836,7 @@ async function runLiveManualFulfillment(
           supplier_status: "pending",
           supplier_reference: supplierReference,
         },
-        dtone_payload: prepared.payloadPreview,
+        dtone_payload: outboundPayload,
         dtone_response: summary.safeResponse,
         message:
           "DT One returned a pending response. Order remains processing.",
@@ -828,10 +907,8 @@ async function runCheckStatusReconciliation(
     };
   }
 
-  if (
-    prepared.order.supplier_status !== "pending" &&
-    prepared.order.supplier_status !== "processing"
-  ) {
+  const lookupReference = normalizeText(prepared.order.supplier_reference);
+  if (!lookupReference) {
     return {
       ok: false,
       httpStatus: 409,
@@ -839,19 +916,14 @@ async function runCheckStatusReconciliation(
         prepared.order.id,
         false,
         "FULFILLMENT_NOT_READY",
-        "Status check requires supplier_status to be pending or processing.",
+        "Status check requires an existing supplier reference.",
         true,
       ),
     };
   }
 
-  const lookupReference =
-    normalizeText(prepared.order.supplier_reference) ?? prepared.externalId;
-
-  let dtoneResponse;
-  try {
-    dtoneResponse = await callDtOneStatusLookup(lookupReference, dtoneConfig);
-  } catch (error) {
+  const lookedUp = await lookupSupplier(lookupReference, dtoneConfig);
+  if (!lookedUp.ok) {
     return {
       ok: false,
       httpStatus: 502,
@@ -859,163 +931,91 @@ async function runCheckStatusReconciliation(
         prepared.order.id,
         false,
         "DTONE_REQUEST_FAILED",
-        getSafeErrorMessage(error),
+        lookedUp.message,
         true,
       ),
     };
   }
 
-  if (!dtoneResponse.ok) {
+  const lookup = lookedUp.lookup;
+  const evidence = supplierEvidence(lookup);
+  if (lookup.kind === "not_accepted") {
     return {
       ok: false,
-      httpStatus: dtoneResponse.httpStatus,
+      httpStatus: 409,
       response: errorResponse(
         prepared.order.id,
         false,
-        "DTONE_HTTP_ERROR",
-        "DT One returned an HTTP error response while checking status.",
+        "SUPPLIER_REQUEST_NOT_ACCEPTED",
+        "DT One has no transaction for this supplier reference. No new transaction was sent.",
         true,
         {
-          dtone_status: dtoneResponse.httpStatus,
-          dtone_body_excerpt: truncateSafe(dtoneResponse.rawText, 500),
-          dtone_endpoint: dtoneResponse.endpoint,
-        },
-      ),
-    };
-  }
-
-  const lookupSummary = summarizeDtOneTransactionLookup(
-    dtoneResponse.httpStatus,
-    dtoneResponse.body,
-    lookupReference,
-  );
-
-  if (lookupSummary.kind === "not_found") {
-    return {
-      ok: false,
-      httpStatus: 404,
-      response: errorResponse(
-        prepared.order.id,
-        false,
-        "DTONE_TRANSACTION_NOT_FOUND",
-        "DT One transaction was not found for the supplied external id.",
-        true,
-        {
-          dtone_status: dtoneResponse.httpStatus,
-          dtone_endpoint: dtoneResponse.endpoint,
+          dtone_status: lookedUp.httpStatus,
+          dtone_endpoint: lookedUp.endpoint,
           dtone_external_id: lookupReference,
-          dtone_status_summary: lookupSummary.statusSummary,
+          supplier_evidence: evidence,
+          previous_supplier_reference: lookupReference,
         },
       ),
     };
   }
 
-  if (lookupSummary.kind === "invalid") {
+  if (lookup.kind !== "transaction") {
     return {
       ok: false,
-      httpStatus: 502,
+      httpStatus: 409,
       response: errorResponse(
         prepared.order.id,
         false,
-        "DTONE_INVALID_RESPONSE",
-        "DT One returned an invalid JSON response while checking status.",
+        "SUPPLIER_STATUS_AMBIGUOUS",
+        "DT One did not prove whether this supplier reference was accepted. No new transaction was sent.",
         true,
         {
-          dtone_status: dtoneResponse.httpStatus,
-          dtone_response_excerpt: truncateSafe(dtoneResponse.rawText, 500),
-          dtone_endpoint: dtoneResponse.endpoint,
-          dtone_status_summary: lookupSummary.statusSummary,
+          dtone_status: lookedUp.httpStatus,
+          dtone_body_excerpt: truncateSafe(lookedUp.rawText, 500),
+          dtone_endpoint: lookedUp.endpoint,
+          dtone_external_id: lookupReference,
+          supplier_evidence: evidence,
+          previous_supplier_reference: lookupReference,
         },
       ),
     };
   }
 
-  const supplierReference =
-    lookupSummary.externalId ?? lookupReference;
-
-  if (lookupSummary.outcome === "success") {
-    const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, prepared.order.id, {
-      supplier_status: "successful",
-      status: "completed",
-      supplier_reference: supplierReference,
-    });
-
-    if (!finalize.ok || !finalize.finalized) {
-      return buildFinalizeFailureResponse(prepared.order.id, false);
-    }
-
+  const update = reconciliationUpdate(lookup);
+  if (!update.update) {
     return {
-      ok: true,
-      response: {
-        ok: true,
-        dry_run: false,
-        check_status: true,
-        ready_for_fulfillment: true,
-        target_type: "topup_order",
-        target_id: prepared.order.id,
-        order: {
-          id: prepared.order.id,
-          carrier: prepared.order.carrier,
-          recipient_phone: prepared.recipientPhone,
-          product_name: prepared.order.product_name,
-          amount_usd: toMoneyString(prepared.order.amount_usd),
-          service_fee_usd: toMoneyString(prepared.order.service_fee_usd),
-          total_usd: toMoneyString(prepared.order.total_usd),
-          status: "completed",
-          supplier_status: "successful",
-          supplier_reference: supplierReference,
+      ok: false,
+      httpStatus: 409,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "SUPPLIER_STATUS_AMBIGUOUS",
+        "DT One returned a transaction status that cannot be reconciled. No new transaction was sent.",
+        true,
+        {
+          dtone_status: lookedUp.httpStatus,
+          dtone_endpoint: lookedUp.endpoint,
+          dtone_external_id: lookupReference,
+          dtone_transaction_id: lookup.transactionId,
+          dtone_status_summary: lookup.statusSummary,
+          supplier_evidence: evidence,
+          previous_supplier_reference: lookupReference,
         },
-        dtone_status: lookupSummary.dtoneStatus,
-        dtone_transaction_id: lookupSummary.transactionId,
-        dtone_external_id: lookupSummary.externalId,
-        dtone_status_summary: lookupSummary.statusSummary,
-        message:
-          "DT One transaction is successful. Order was marked completed.",
-      },
-    };
-  }
-
-  if (lookupSummary.outcome === "pending") {
-    return {
-      ok: true,
-      response: {
-        ok: true,
-        dry_run: false,
-        check_status: true,
-        ready_for_fulfillment: true,
-        target_type: "topup_order",
-        target_id: prepared.order.id,
-        order: {
-          id: prepared.order.id,
-          carrier: prepared.order.carrier,
-          recipient_phone: prepared.recipientPhone,
-          product_name: prepared.order.product_name,
-          amount_usd: toMoneyString(prepared.order.amount_usd),
-          service_fee_usd: toMoneyString(prepared.order.service_fee_usd),
-          total_usd: toMoneyString(prepared.order.total_usd),
-          status: prepared.order.status,
-          supplier_status: prepared.order.supplier_status,
-          supplier_reference: supplierReference,
-        },
-        dtone_status: lookupSummary.dtoneStatus,
-        dtone_transaction_id: lookupSummary.transactionId,
-        dtone_external_id: lookupSummary.externalId,
-        dtone_status_summary: lookupSummary.statusSummary,
-        message: "DT One transaction is still pending or processing.",
-      },
+      ),
     };
   }
 
   const finalize = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, prepared.order.id, {
-    supplier_status: "failed",
-    status: "failed",
-    supplier_reference: supplierReference,
+    supplier_status: update.supplierStatus,
+    status: update.orderStatus,
+    supplier_reference: lookupReference,
   });
-
   if (!finalize.ok || !finalize.finalized) {
     return buildFinalizeFailureResponse(prepared.order.id, false);
   }
 
+  const storedReference = finalize.row.supplier_reference ?? lookupReference;
   return {
     ok: true,
     response: {
@@ -1033,62 +1033,27 @@ async function runCheckStatusReconciliation(
         amount_usd: toMoneyString(prepared.order.amount_usd),
         service_fee_usd: toMoneyString(prepared.order.service_fee_usd),
         total_usd: toMoneyString(prepared.order.total_usd),
-        status: "failed",
-        supplier_status: "failed",
-        supplier_reference: supplierReference,
+        status: update.orderStatus,
+        supplier_status: update.supplierStatus,
+        supplier_reference: storedReference,
       },
-      dtone_status: lookupSummary.dtoneStatus,
-      dtone_transaction_id: lookupSummary.transactionId,
-      dtone_external_id: lookupSummary.externalId,
-      dtone_status_summary: lookupSummary.statusSummary,
-      message: "DT One transaction failed. Order was marked failed.",
+      dtone_status: lookedUp.httpStatus,
+      dtone_transaction_id: lookup.transactionId,
+      dtone_external_id: lookup.externalId,
+      dtone_status_summary: lookup.statusSummary,
+      supplier_evidence: evidence,
+      message: reconciliationMessage(lookup),
     },
   };
 }
 
-function validateTopUpOrderReadiness(order: TopUpOrderRow) {
-  if (order.payment_status !== "paid") {
+function validateTopUpOrderReadiness(order: TopUpOrderRow, mode: FulfillmentMode) {
+  const decision = fulfillmentPreparationDecision(order, mode);
+  if (!decision.ready) {
     return {
       httpStatus: 409,
       code: "FULFILLMENT_NOT_READY" as const,
-      message: "Paid top-up order required before fulfillment.",
-      readyForFulfillment: false,
-    };
-  }
-
-  if (order.status !== "processing" && order.status !== "paid") {
-    return {
-      httpStatus: 409,
-      code: "FULFILLMENT_NOT_READY" as const,
-      message:
-        "Top-up order must be in paid or processing status before fulfillment.",
-      readyForFulfillment: false,
-    };
-  }
-
-  if (order.status === "completed" || order.supplier_status === "successful") {
-    return {
-      httpStatus: 409,
-      code: "FULFILLMENT_NOT_READY" as const,
-      message: "Order is already completed.",
-      readyForFulfillment: false,
-    };
-  }
-
-  if (order.supplier_status === "failed") {
-    return {
-      httpStatus: 409,
-      code: "FULFILLMENT_NOT_READY" as const,
-      message: "Order requires review before fulfillment.",
-      readyForFulfillment: false,
-    };
-  }
-
-  if (!normalizeText(order.recipient_phone)) {
-    return {
-      httpStatus: 409,
-      code: "FULFILLMENT_NOT_READY" as const,
-      message: "Recipient phone is required before fulfillment.",
+      message: decision.message,
       readyForFulfillment: false,
     };
   }
@@ -1440,6 +1405,16 @@ async function callDtOneStatusLookup(
 
     const rawText = await response.text().catch(() => "");
     const parsedBody = parseJsonValue(rawText);
+    const totalHeader = response.headers.get("x-total");
+    let totalCount: number | null = null;
+    let totalHeaderInvalid = false;
+    if (totalHeader !== null && totalHeader.trim() !== "") {
+      if (/^\d+$/.test(totalHeader.trim())) {
+        totalCount = Number(totalHeader.trim());
+      } else {
+        totalHeaderInvalid = true;
+      }
+    }
 
     return {
       httpStatus: response.status,
@@ -1447,6 +1422,8 @@ async function callDtOneStatusLookup(
       body: parsedBody,
       rawText,
       endpoint,
+      totalCount,
+      totalHeaderInvalid,
     };
   } finally {
     clearTimeout(timeoutId);
@@ -1590,258 +1567,6 @@ function summarizeDtOneResponse(result: {
   };
 }
 
-type DtOneTransactionLookupSummary =
-  | {
-      kind: "not_found";
-      dtoneStatus: number;
-      statusSummary: string;
-    }
-  | {
-      kind: "invalid";
-      dtoneStatus: number;
-      statusSummary: string;
-    }
-  | {
-      kind: "ok";
-      dtoneStatus: number;
-      transactionId: string | null;
-      externalId: string | null;
-      statusSummary: string;
-      outcome: "success" | "pending" | "failed";
-    };
-
-function summarizeDtOneTransactionLookup(
-  httpStatus: number,
-  body: unknown,
-  lookupReference: string,
-): DtOneTransactionLookupSummary {
-  const transaction = extractDtOneTransactionRecord(body);
-  if (transaction.kind === "not_found") {
-    return {
-      kind: "not_found",
-      dtoneStatus: httpStatus,
-      statusSummary: "DT One returned an empty transaction list.",
-    };
-  }
-
-  if (transaction.kind === "invalid") {
-    return {
-      kind: "invalid",
-      dtoneStatus: httpStatus,
-      statusSummary:
-        "DT One lookup response was not a valid transaction object or array.",
-    };
-  }
-
-  const transactionRecord = transaction.transaction;
-  const transactionId = firstNonEmptyString([
-    getTextAtPath(transactionRecord, ["id"]),
-    getTextAtPath(transactionRecord, ["transaction_id"]),
-    getTextAtPath(transactionRecord, ["reference"]),
-  ]);
-  const externalId = firstNonEmptyString([
-    getTextAtPath(transactionRecord, ["external_id"]),
-  ]) ?? lookupReference;
-  const topLevelStatus = firstNonEmptyString([
-    getTextAtPath(transactionRecord, ["transaction_status"]),
-    getTextAtPath(transactionRecord, ["status"]),
-  ]);
-  const statusClassMessage = getTextAtPath(transactionRecord, [
-    "status",
-    "class",
-    "message",
-  ]);
-  const statusMessage = getTextAtPath(transactionRecord, ["status", "message"]);
-  const statusCode = firstNonEmptyString([
-    getTextAtPath(transactionRecord, ["status", "code"]),
-  ]);
-  const confirmationDate = firstNonEmptyString([
-    getTextAtPath(transactionRecord, ["confirmation_date"]),
-  ]);
-  const confirmationExpirationDate = firstNonEmptyString([
-    getTextAtPath(transactionRecord, ["confirmation_expiration_date"]),
-  ]);
-
-  const statusSummary = buildDtOneStatusSummary({
-    transactionStatus: topLevelStatus,
-    statusClassMessage,
-    statusMessage,
-    statusCode,
-    confirmationDate,
-    confirmationExpirationDate,
-  });
-
-  const outcome = classifyDtOneTransactionStatus({
-    transactionStatus: topLevelStatus,
-    statusClassMessage,
-    statusMessage,
-    statusCode,
-    confirmationDate,
-    confirmationExpirationDate,
-  });
-
-  return {
-    kind: "ok",
-    dtoneStatus: httpStatus,
-    transactionId,
-    externalId,
-    statusSummary,
-    outcome,
-  };
-}
-
-function extractDtOneTransactionRecord(
-  body: unknown,
-):
-  | { kind: "ok"; transaction: Record<string, unknown> }
-  | { kind: "not_found" }
-  | { kind: "invalid" } {
-  if (Array.isArray(body)) {
-    if (body.length === 0) {
-      return { kind: "not_found" };
-    }
-
-    const firstItem = body[0];
-    if (!isPlainRecord(firstItem)) {
-      return { kind: "invalid" };
-    }
-
-    return { kind: "ok", transaction: firstItem };
-  }
-
-  if (isPlainRecord(body)) {
-    return { kind: "ok", transaction: body };
-  }
-
-  return { kind: "invalid" };
-}
-
-function buildDtOneStatusSummary(fields: {
-  transactionStatus: string | null;
-  statusClassMessage: string | null;
-  statusMessage: string | null;
-  statusCode: string | null;
-  confirmationDate: string | null;
-  confirmationExpirationDate: string | null;
-}) {
-  const parts = [
-    fields.transactionStatus
-      ? `transaction_status=${fields.transactionStatus}`
-      : null,
-    fields.statusClassMessage
-      ? `status.class.message=${fields.statusClassMessage}`
-      : null,
-    fields.statusMessage ? `status.message=${fields.statusMessage}` : null,
-    fields.statusCode ? `status.code=${fields.statusCode}` : null,
-    fields.confirmationDate
-      ? `confirmation_date=${fields.confirmationDate}`
-      : null,
-    fields.confirmationExpirationDate
-      ? `confirmation_expiration_date=${fields.confirmationExpirationDate}`
-      : null,
-  ].filter((part): part is string => Boolean(part));
-
-  return parts.length > 0
-    ? truncateSafe(parts.join("; "), 240) ??
-        "DT One transaction status returned."
-    : "DT One transaction status returned without a recognized status field.";
-}
-
-function classifyDtOneTransactionStatus(fields: {
-  transactionStatus: string | null;
-  statusClassMessage: string | null;
-  statusMessage: string | null;
-  statusCode: string | null;
-  confirmationDate: string | null;
-  confirmationExpirationDate: string | null;
-}): "success" | "pending" | "failed" {
-  const values = [
-    fields.transactionStatus,
-    fields.statusClassMessage,
-    fields.statusMessage,
-    fields.statusCode,
-    fields.confirmationDate ? "confirmed" : null,
-    fields.confirmationExpirationDate ? "expires" : null,
-  ]
-    .filter((value): value is string => Boolean(value))
-    .map((value) => value.toLowerCase());
-
-  const hasFailure = values.some((value) =>
-    [
-      "failed",
-      "failure",
-      "rejected",
-      "reject",
-      "cancelled",
-      "canceled",
-      "declined",
-      "error",
-      "void",
-    ].some((needle) => value.includes(needle)),
-  );
-  if (hasFailure) {
-    return "failed";
-  }
-
-  const hasSuccess = values.some((value) =>
-    [
-      "successful",
-      "success",
-      "confirmed",
-      "completed",
-      "complete",
-      "approved",
-      "succeeded",
-    ].some((needle) => value.includes(needle)),
-  );
-  if (hasSuccess) {
-    return "success";
-  }
-
-  return "pending";
-}
-
-function getTextAtPath(value: unknown, path: string[]) {
-  let current: unknown = value;
-
-  for (const key of path) {
-    if (!isPlainRecord(current)) {
-      return null;
-    }
-
-    current = current[key];
-  }
-
-  return toTextValue(current);
-}
-
-function firstNonEmptyString(values: Array<string | null>) {
-  for (const value of values) {
-    if (value) {
-      return value;
-    }
-  }
-
-  return null;
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function toTextValue(value: unknown) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed ? trimmed : null;
-  }
-
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-
-  return null;
-}
-
 function truncateSafe(value: string | null | undefined, maxLength: number) {
   const text = value?.trim() ?? "";
   if (!text) {
@@ -1893,6 +1618,159 @@ function firstBoolean(value: Record<string, unknown> | null, keys: string[]) {
   return null;
 }
 
+async function lookupSupplier(externalId: string, config: DtOneConfigOk) {
+  try {
+    const response = await callDtOneStatusLookup(externalId, config);
+    return {
+      ok: true as const,
+      httpStatus: response.httpStatus,
+      endpoint: response.endpoint,
+      rawText: response.rawText,
+      lookup: interpretSupplierLookup({
+        httpStatus: response.httpStatus,
+        body: response.body,
+        totalCount: response.totalCount,
+        totalHeaderInvalid: response.totalHeaderInvalid,
+        externalId,
+      }),
+    };
+  } catch (error) {
+    return { ok: false as const, message: getSafeErrorMessage(error) };
+  }
+}
+
+function supplierEvidence(lookup: SupplierLookup) {
+  if (lookup.kind === "transaction") {
+    return lookup.disposition;
+  }
+  if (lookup.kind === "not_accepted") {
+    return lookup.reason;
+  }
+  return lookup.reason;
+}
+
+function reconciliationMessage(lookup: Extract<SupplierLookup, { kind: "transaction" }>) {
+  if (lookup.disposition === "delivered") {
+    return "DT One transaction is completed. Order was marked completed. No new transaction was sent.";
+  }
+  if (lookup.disposition === "in_progress") {
+    return "DT One transaction is still in progress. No new transaction was sent.";
+  }
+  if (lookup.disposition === "reversed") {
+    return "DT One reversed a previously completed transaction. No new transaction was sent.";
+  }
+  return "DT One rejected this transaction. No new transaction was sent.";
+}
+
+async function claimSupplierRecovery(
+  baseUrl: string,
+  serviceRoleKey: string,
+  prepared: PreparedFulfillment,
+  dtoneConfig: DtOneConfigOk,
+  storedReference: string,
+): Promise<
+  | { ok: true; row: TopUpOrderRow }
+  | { ok: false; httpStatus: number; response: FulfillmentErrorResponse }
+> {
+  const lookedUp = await lookupSupplier(storedReference, dtoneConfig);
+  if (!lookedUp.ok) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "SUPPLIER_STATUS_AMBIGUOUS",
+        "The supplier lookup failed, so no new transaction was sent.",
+        true,
+        { previous_supplier_reference: storedReference, supplier_evidence: "lookup_failed" },
+      ),
+    };
+  }
+
+  const decision = supplierRetryDecision(lookedUp.lookup);
+  if (!decision.retry) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "SUPPLIER_RETRY_BLOCKED",
+        "Supplier evidence does not allow another transaction. Use Check Status to reconcile. No new transaction was sent.",
+        true,
+        {
+          dtone_status: lookedUp.httpStatus,
+          dtone_endpoint: lookedUp.endpoint,
+          dtone_external_id: storedReference,
+          supplier_evidence: supplierEvidence(lookedUp.lookup),
+          previous_supplier_reference: storedReference,
+        },
+      ),
+    };
+  }
+
+  const nextReference =
+    decision.reference === "keep"
+      ? storedReference
+      : nextRejectedSupplierReference(prepared.order.id, storedReference);
+  if (!nextReference) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "SUPPLIER_RETRY_BLOCKED",
+        "The existing supplier reference cannot be replaced safely. No new transaction was sent.",
+        true,
+        {
+          supplier_evidence: supplierEvidence(lookedUp.lookup),
+          previous_supplier_reference: storedReference,
+        },
+      ),
+    };
+  }
+
+  const claim = await recoverTopUpFulfillment(
+    baseUrl,
+    serviceRoleKey,
+    prepared.order.id,
+    storedReference,
+    nextReference,
+  );
+  if (!claim.ok) {
+    return {
+      ok: false,
+      httpStatus: 500,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "FULFILLMENT_CLAIM_FAILED",
+        "Failed to claim this paid order for recovery. No DT One request was sent.",
+        true,
+        { previous_supplier_reference: storedReference },
+      ),
+    };
+  }
+  if (!claim.claimed) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "FULFILLMENT_ALREADY_CLAIMED",
+        "Another recovery attempt already claimed this order. No additional DT One request was sent.",
+        true,
+        { previous_supplier_reference: storedReference },
+      ),
+    };
+  }
+
+  return { ok: true, row: claim.row };
+}
+
 type ClaimResult =
   | { ok: true; claimed: true; row: TopUpOrderRow }
   | { ok: true; claimed: false }
@@ -1932,6 +1810,41 @@ async function claimTopUpFulfillment(
       return { ok: true, claimed: false };
     }
 
+    return { ok: true, claimed: true, row: rows[0] };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function recoverTopUpFulfillment(
+  baseUrl: string,
+  serviceRoleKey: string,
+  orderId: string,
+  expectedSupplierReference: string,
+  nextSupplierReference: string,
+): Promise<ClaimResult> {
+  try {
+    const response = await fetch(`${baseUrl}/rest/v1/rpc/recover_topup_fulfillment`, {
+      method: "POST",
+      headers: buildServiceHeaders(serviceRoleKey),
+      body: JSON.stringify({
+        p_order_id: orderId,
+        p_expected_supplier_reference: expectedSupplierReference,
+        p_next_supplier_reference: nextSupplierReference,
+      }),
+    });
+
+    if (!response.ok) {
+      return { ok: false };
+    }
+
+    const rows = (await response.json().catch(() => null)) as TopUpOrderRow[] | null;
+    if (!rows) {
+      return { ok: false };
+    }
+    if (rows.length === 0) {
+      return { ok: true, claimed: false };
+    }
     return { ok: true, claimed: true, row: rows[0] };
   } catch {
     return { ok: false };

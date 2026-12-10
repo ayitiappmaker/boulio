@@ -442,7 +442,10 @@ async function insertFulfillmentActionLog(
     response: Record<string, unknown>;
   },
 ) {
-  const safeResponse = sanitizeForAudit(input.response);
+  const safeResponse = sanitizeForAudit({
+    ...input.response,
+    supplier_reference_before: input.orderBefore?.supplier_reference ?? null,
+  });
   const responseCode = extractText(input.response, ['code']);
   const responseMessage = extractText(input.response, ['message']);
   const ok = typeof input.response.ok === 'boolean' ? input.response.ok : null;

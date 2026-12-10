@@ -437,15 +437,38 @@ function isActionAllowed(action: ManualAction, order: AdminFulfillmentOrderRecor
   }
 
   if (action === 'live_manual') {
-    return (
-      order.paymentStatus === 'paid' &&
-      (order.status === 'paid' || order.status === 'processing') &&
-      (order.supplierStatus == null || order.supplierStatus !== 'successful') &&
-      !normalizeText(order.supplierReference)
-    );
+    return canSendFirstFulfillment(order) || canRequestSupplierRecovery(order);
   }
 
-  return Boolean(normalizeText(order.supplierReference)) && (order.supplierStatus === 'pending' || order.status === 'processing');
+  return canReconcileSupplierStatus(order);
+}
+
+function canSendFirstFulfillment(order: AdminFulfillmentOrderRecord) {
+  return (
+    order.paymentStatus === 'paid' &&
+    (order.status === 'paid' || order.status === 'processing') &&
+    (order.supplierStatus == null || order.supplierStatus !== 'successful') &&
+    !normalizeText(order.supplierReference)
+  );
+}
+
+function canReconcileSupplierStatus(order: AdminFulfillmentOrderRecord) {
+  return (
+    order.paymentStatus === 'paid' &&
+    Boolean(normalizeText(order.supplierReference)) &&
+    order.status !== 'completed' &&
+    order.supplierStatus !== 'successful' &&
+    (order.supplierStatus === 'pending' || order.supplierStatus === 'processing' || order.supplierStatus === 'failed')
+  );
+}
+
+function canRequestSupplierRecovery(order: AdminFulfillmentOrderRecord) {
+  return (
+    order.paymentStatus === 'paid' &&
+    Boolean(normalizeText(order.supplierReference)) &&
+    order.status !== 'completed' &&
+    (order.supplierStatus === 'failed' || order.supplierStatus === 'pending')
+  );
 }
 
 function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrderRecord) {
@@ -454,22 +477,30 @@ function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrder
   }
 
   if (action === 'live_manual') {
-    if (order.paymentStatus !== 'paid' || (order.status !== 'paid' && order.status !== 'processing')) {
-      return 'Live Manual Fulfill requires a paid order in paid or processing status.';
+    if (order.paymentStatus !== 'paid') {
+      return 'Live Manual Fulfill requires a paid order.';
     }
 
-    if (normalizeText(order.supplierReference)) {
-      return 'Live Manual Fulfill is blocked because this order already has a supplier reference.';
+    if (order.status === 'completed' || order.supplierStatus === 'successful') {
+      return 'Live Manual Fulfill is blocked because supplier delivery is already confirmed.';
     }
 
-    return 'Live Manual Fulfill is only available before a DT One transaction has been created.';
+    if (normalizeText(order.supplierReference) && order.supplierStatus !== 'failed' && order.supplierStatus !== 'pending') {
+      return 'Live Manual Fulfill is blocked while a supplier attempt is still in progress. Use Check Status.';
+    }
+
+    return 'Live Manual Fulfill sends only when this order has not been sent, or when a fresh supplier lookup allows recovery.';
+  }
+
+  if (order.paymentStatus !== 'paid') {
+    return 'Check Status requires a paid order.';
   }
 
   if (!normalizeText(order.supplierReference)) {
     return 'Check Status requires an existing supplier reference.';
   }
 
-  return 'Check Status is only available while the supplier status is pending or the order is processing.';
+  return 'Check Status reconciles an existing supplier reference and does not send a new transaction.';
 }
 
 function isSuccessResponse(response: AdminFulfillmentActionResult) {
@@ -530,7 +561,7 @@ function getSupplierHelperLine(order: AdminFulfillmentOrderRecord) {
   }
 
   if (order.supplierStatus === 'failed') {
-    return 'Review manually. Do not retry blindly.';
+    return 'Check Status reconciles the saved supplier reference. Live Manual resends only after DT One shows the request was not accepted or was definitively rejected.';
   }
 
   if ((order.supplierStatus == null || order.supplierStatus === 'not_sent') && !normalizeText(order.supplierReference)) {
