@@ -24,6 +24,15 @@ const container = 'boulio-guest-checkout-pg';
 const guestA = '11111111-1111-4111-8111-111111111111';
 const guestB = '22222222-2222-4222-8222-222222222222';
 const registered = '33333333-3333-4333-8333-333333333333';
+const guestC = '44444444-4444-4444-8444-444444444444';
+const guestD = '55555555-5555-4555-8555-555555555555';
+const guestE = '66666666-6666-4666-8666-666666666666';
+const guestF = '77777777-7777-4777-8777-777777777777';
+const interruptedOrder = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+const abandonedRetryOrder = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+const abandonedLeft = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
+const abandonedRight = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4';
+const abandonedSame = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5';
 let failed = 0;
 
 function check(name: string, condition: boolean) {
@@ -289,17 +298,7 @@ async function runDatabaseChecks() {
     check('an unresolved Stripe payment is not expired or discarded', pinned.status === 0 && beforePin === 'unpaid|pi_unresolved_guest' && afterPin === beforePin);
 
     const narrowed = psql("update public.service_limits set limit_value = 1 where limit_key = 'max_unresolved_unpaid_topup_orders'");
-    const openForB = psql(`
-      select count(*) from public.topup_orders
-      where user_id = '${guestB}'
-        and status in ('draft', 'pending_payment')
-        and payment_status in ('unpaid', 'pending')
-        and not (
-          payment_status = 'unpaid'
-          and stripe_payment_intent_id is null
-          and created_at < now() - interval '24 hours'
-        );
-    `);
+    const openForB = psql(`select public.topup_unresolved_unpaid_count('${guestB}')`);
     check('server limit can be changed without an app release', narrowed.status === 0);
     const blocked = createOrder(guestB, productId, '+15550002222', null, null);
     const retryVisible = asUser(guestB, 'select count(*) from public.topup_orders');
@@ -367,22 +366,7 @@ async function runDatabaseChecks() {
     const metricsDenied = asUser(guestA, 'select * from public.topup_business_metrics()');
     check('business metrics are service-side and do not expose a phone key to customers', metrics.status === 0 && metricsDenied.status !== 0);
 
-    const countingSql = `
-      select count(*) from public.topup_orders
-      where user_id = '${guestA}'
-        and status in ('draft', 'pending_payment')
-        and payment_status in ('unpaid', 'pending')
-        and not (
-          payment_status = 'unpaid'
-          and stripe_payment_intent_id is null
-          and (
-            stripe_checkout_session_id is null
-            or stripe_checkout_session_expires_at is null
-            or stripe_checkout_session_expires_at <= now()
-          )
-          and created_at < now() - interval '24 hours'
-        );
-    `;
+    const countingSql = `select public.topup_unresolved_unpaid_count('${guestA}')`;
     const beforeParallel = Number(psql(countingSql).stdout.trim());
     psql(`update public.service_limits set limit_value = ${beforeParallel + 1} where limit_key = 'max_unresolved_unpaid_topup_orders'`);
     const parallel = await Promise.all([
@@ -394,6 +378,207 @@ async function runDatabaseChecks() {
       'concurrent creates stop at one additional unpaid order',
       parallel.filter((result) => result.ok).length === 1 && afterParallel === beforeParallel + 1
     );
+
+    psql("update public.service_limits set limit_value = 3 where limit_key = 'max_unresolved_unpaid_topup_orders'");
+    psql(`
+      insert into auth.users (id) values
+        ('${guestC}'), ('${guestD}'), ('${guestE}'), ('${guestF}');
+      insert into public.topup_orders (
+        id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, status, payment_status, sender_phone,
+        created_at, checkout_claim_status, checkout_attempt, stripe_checkout_idempotency_key,
+        checkout_attempt_started_at
+      ) values (
+        '${interruptedOrder}', '${guestC}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000099', 'Interrupted',
+        5.00, 0.99, 5.99, 'pending_payment', 'unpaid', '+15551230001',
+        now() - interval '48 hours', 'creating', 1, 'boulio_interrupted',
+        now() - interval '30 hours'
+      );
+    `);
+    const interruptedSecond = createOrder(guestC, productId, '+15551230002', null, null);
+    const interruptedThird = createOrder(guestC, productId, '+15551230003', null, null);
+    const interruptedFourth = createOrder(guestC, productId, '+15551230004', null, null);
+    const directInsert = asUser(guestC, `
+      insert into public.topup_orders (
+        user_id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, sender_phone,
+        created_at, checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt
+      ) values (
+        '${guestC}', '${productId}', 'Digicel', 'airtime', 'Forged', '50937000099', 'Forged',
+        0.01, 0.01, 0.02, '+15551230005',
+        now() - interval '48 hours', 'creating', 'client-forged', 9
+      );
+    `);
+    const interruptedBefore = psql(`
+      select coalesce(stripe_payment_intent_id, '') || '|' || stripe_checkout_idempotency_key || '|' || checkout_claim_status
+      from public.topup_orders where id = '${interruptedOrder}'
+    `).stdout.trim();
+    const interruptedClaim = claimCheckout(interruptedOrder, guestC);
+    const interruptedAfter = psql(`
+      select coalesce(stripe_payment_intent_id, '') || '|' || stripe_checkout_idempotency_key || '|' || checkout_claim_status
+      from public.topup_orders where id = '${interruptedOrder}'
+    `).stdout.trim();
+    check('an interrupted Stripe attempt without a PaymentIntent still counts', interruptedSecond.ok && interruptedThird.ok && !interruptedFourth.ok && interruptedFourth.error.includes('UNPAID_ORDER_LIMIT'));
+    check('a direct insert cannot add another unpaid order', directInsert.status !== 0 && directInsert.stderr.includes('UNPAID_ORDER_LIMIT'));
+    check(
+      'an old creating attempt is reconciled instead of treated as abandoned',
+      interruptedClaim.ok && interruptedClaim.result === 'reconcile_attempt' && interruptedBefore === '|boulio_interrupted|creating' && interruptedAfter === interruptedBefore
+    );
+
+    const retryTarget = interruptedSecond.id;
+    const firstAttempt = claimCheckout(retryTarget, guestC);
+    const secondAttempt = claimCheckout(retryTarget, guestC);
+    check(
+      'a counted unpaid order can still start and resume payment',
+      firstAttempt.ok && firstAttempt.result === 'create' && secondAttempt.ok && secondAttempt.result === 'resume' && firstAttempt.key !== '' && firstAttempt.key === secondAttempt.key
+    );
+
+    const forged = asUser(guestF, `
+      with inserted as (
+        insert into public.topup_orders (
+          user_id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+          amount_usd, service_fee_usd, total_usd, sender_phone,
+          created_at, checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt
+        ) values (
+          '${guestF}', '${productId}', 'Digicel', 'airtime', 'Forged', '50937000099', 'Forged',
+          0.01, 0.01, 0.02, '+15551230006',
+          now() - interval '48 hours', 'creating', 'client-forged', 9
+        )
+        returning checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt, total_usd, created_at, carrier
+      )
+      select checkout_claim_status || '|' || coalesce(stripe_checkout_idempotency_key, '') || '|' || checkout_attempt::text || '|' || case when total_usd = 5.99 then 'yes' else 'no' end || '|' || case when created_at > now() - interval '5 minutes' then 'yes' else 'no' end || '|' || carrier
+      from inserted;
+    `);
+    check('a direct insert cannot forge an abandoned or in-progress claim', lastLine(forged.stdout) === 'idle||0|yes|yes|Natcom');
+
+    const clientClaimUpdate = asUser(guestF, `
+      with updated as (
+        update public.topup_orders
+        set checkout_claim_status = 'creating',
+            stripe_checkout_idempotency_key = 'client-key',
+            checkout_attempt_started_at = now(),
+            checkout_attempt = 4,
+            created_at = now() - interval '48 hours'
+        where user_id = '${guestF}'
+        returning id
+      )
+      select count(*) from updated;
+    `);
+    const ownerClaimUpdate = psql(`
+      select set_config('request.jwt.claim.sub', '${guestF}', false);
+      select set_config('request.jwt.claim.role', 'authenticated', false);
+      update public.topup_orders
+      set checkout_claim_status = 'creating',
+          stripe_checkout_idempotency_key = 'client-key',
+          checkout_attempt_started_at = now()
+      where user_id = '${guestF}';
+    `);
+    const claimFields = psql(`
+      select checkout_claim_status || '|' || coalesce(stripe_checkout_idempotency_key, '') || '|' || checkout_attempt::text
+      from public.topup_orders where user_id = '${guestF}'
+    `).stdout.trim();
+    check('the customer role cannot change checkout claim fields', clientClaimUpdate.status === 0 && lastLine(clientClaimUpdate.stdout) === '0');
+    check('authenticated role cannot change checkout claim fields', ownerClaimUpdate.status !== 0 && ownerClaimUpdate.stderr.includes('protected fields') && claimFields === 'idle||0');
+
+    psql(`
+      insert into public.topup_orders (
+        id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, status, payment_status,
+        created_at, checkout_claim_status
+      ) values (
+        '${abandonedRetryOrder}', '${guestD}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000099', 'Retry',
+        5.00, 0.99, 5.99, 'pending_payment', 'unpaid',
+        now() - interval '48 hours', 'idle'
+      );
+    `);
+    const abandonedRetry = claimCheckout(abandonedRetryOrder, guestD);
+    const afterAbandonedRetry = createOrder(guestD, productId, '+15551230007', null, null);
+    check(
+      'an abandoned order can be paid again while the customer is under the limit',
+      abandonedRetry.ok && abandonedRetry.result === 'create' && afterAbandonedRetry.ok
+    );
+
+    psql(`
+      insert into public.topup_orders (
+        id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, status, payment_status,
+        created_at, checkout_claim_status
+      ) values
+      (
+        '${abandonedLeft}', '${guestE}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000099', 'Left',
+        5.00, 0.99, 5.99, 'pending_payment', 'unpaid',
+        now() - interval '48 hours', 'idle'
+      ),
+      (
+        '${abandonedRight}', '${guestE}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000099', 'Right',
+        5.00, 0.99, 5.99, 'pending_payment', 'unpaid',
+        now() - interval '48 hours', 'idle'
+      );
+    `);
+    psql("update public.service_limits set limit_value = 1 where limit_key = 'max_unresolved_unpaid_topup_orders'");
+    const [leftClaim, rightClaim] = await Promise.all([
+      claimCheckoutAsync(abandonedLeft, guestE),
+      claimCheckoutAsync(abandonedRight, guestE),
+    ]);
+    const startedClaims = [leftClaim, rightClaim].filter((result) => result.ok && result.result === 'create');
+    const refusedClaims = [leftClaim, rightClaim].filter((result) => !result.ok && result.error.includes('UNPAID_ORDER_LIMIT'));
+    const creatingCount = psql(`
+      select count(*) from public.topup_orders
+      where user_id = '${guestE}' and checkout_claim_status = 'creating'
+    `).stdout.trim();
+    check(
+      'concurrent payment on abandoned orders opens only one attempt',
+      startedClaims.length === 1 && refusedClaims.length === 1 && creatingCount === '1'
+    );
+
+    psql("update public.service_limits set limit_value = 3 where limit_key = 'max_unresolved_unpaid_topup_orders'");
+    psql(`
+      insert into public.topup_orders (
+        id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, status, payment_status,
+        created_at, checkout_claim_status
+      ) values (
+        '${abandonedSame}', '${guestD}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000099', 'Same',
+        5.00, 0.99, 5.99, 'pending_payment', 'unpaid',
+        now() - interval '48 hours', 'idle'
+      );
+    `);
+    const [sameFirst, sameSecond] = await Promise.all([
+      claimCheckoutAsync(abandonedSame, guestD),
+      claimCheckoutAsync(abandonedSame, guestD),
+    ]);
+    const sameKeys = [sameFirst, sameSecond].map((result) => result.key).filter((key) => key !== '');
+    check(
+      'concurrent claims on one abandoned order share one payment attempt',
+      sameFirst.ok && sameSecond.ok && sameKeys.length === 2 && sameKeys[0] === sameKeys[1] && [sameFirst.result, sameSecond.result].sort().join(',') === 'create,resume'
+    );
+
+    const cappedAbandoned = psql(`
+      insert into public.topup_orders (
+        id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, status, payment_status,
+        created_at, checkout_claim_status
+      ) values (
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6', '${guestC}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000099', 'Capped',
+        5.00, 0.99, 5.99, 'pending_payment', 'unpaid',
+        now() - interval '48 hours', 'idle'
+      );
+    `);
+    const overCapClaim = claimCheckout('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6', guestC);
+    const cappedState = psql(`
+      select checkout_claim_status || '|' || coalesce(stripe_checkout_idempotency_key, '') || '|' || coalesce(stripe_payment_intent_id, '')
+      from public.topup_orders where id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6'
+    `).stdout.trim();
+    check(
+      'an abandoned order cannot start a payment while three unresolved orders remain',
+      cappedAbandoned.status === 0 && !overCapClaim.ok && overCapClaim.error.includes('UNPAID_ORDER_LIMIT') && cappedState === 'idle||'
+    );
+
+    const anonCount = psql(`
+      set role anon;
+      select public.topup_unresolved_unpaid_count('${guestC}');
+    `);
+    check('the public role cannot read the unpaid-order count', anonCount.status !== 0);
   } finally {
     spawnSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
   }
@@ -411,6 +596,49 @@ function createOrder(userId: string, productId: string, senderPhone: string, sen
   }
   const [phone, emailOut, recipient, verifiedAt, owner, id] = lastLine(result.stdout).split('|');
   return { ok: true, error: '', senderPhone: phone, senderEmail: emailOut, recipientName: recipient, verifiedAt, userId: owner, id };
+}
+
+function claimCheckout(orderId: string, userId: string) {
+  const result = psql(`
+    with claim as (
+      select public.claim_topup_checkout('${orderId}', '${userId}') as body
+    )
+    select body->>'result' || '|' || coalesce(body->>'idempotency_key', '') from claim;
+  `);
+  if (result.status !== 0) {
+    return { ok: false, result: '', key: '', error: result.stderr };
+  }
+  const [claimResult, key] = lastLine(result.stdout).split('|');
+  return { ok: true, result: claimResult, key, error: '' };
+}
+
+function claimCheckoutAsync(orderId: string, userId: string) {
+  return new Promise<{ ok: boolean; result: string; key: string; error: string }>((resolve) => {
+    const child = spawn('docker', ['exec', '-i', container, 'psql', '-U', 'postgres', '-d', 'boulio_sandbox', '-v', 'ON_ERROR_STOP=1', '-tA'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('close', (status) => {
+      if (status !== 0) {
+        resolve({ ok: false, result: '', key: '', error: stderr });
+        return;
+      }
+      const [claimResult, key] = lastLine(stdout).split('|');
+      resolve({ ok: true, result: claimResult, key, error: '' });
+    });
+    child.stdin.write(`
+      with claim as (
+        select public.claim_topup_checkout('${orderId}', '${userId}') as body
+      )
+      select body->>'result' || '|' || coalesce(body->>'idempotency_key', '') from claim;
+    `);
+    child.stdin.end();
+  });
 }
 
 function createOrderAsync(userId: string, productId: string, senderPhone: string) {
