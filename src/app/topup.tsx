@@ -520,12 +520,24 @@ export default function TopUpScreen() {
 
     void fetchActiveTopUpProducts()
       .then((nextProducts) => {
+        logCatalogDebug({
+          stage: 'fetch',
+          result: 'success',
+          returned: nextProducts.length,
+          active: nextProducts.filter((product) => product.active).length,
+        });
         if (active) {
           setProducts(nextProducts);
           setProductsLoadFailed(false);
         }
       })
       .catch(() => {
+        logCatalogDebug({
+          stage: 'fetch',
+          result: 'failure',
+          returned: 0,
+          active: 0,
+        });
         if (active) {
           setProducts([]);
           setProductsLoadFailed(true);
@@ -687,6 +699,28 @@ export default function TopUpScreen() {
       return searchSpace.includes(normalizedSearch);
     });
   }, [confirmedSendCarrier, displaySendProducts, productSearch, sendProductType]);
+  useEffect(() => {
+    logCatalogDebug({
+      stage: 'pipeline',
+      returned: products.length,
+      active: catalogProducts.length,
+      deduped: displaySendProducts.length,
+      productType: sendProductType,
+      detectedCarrier: detectedSendCarrier,
+      confirmedCarrier: confirmedSendCarrier,
+      manualCarrier: sendCarrierManual,
+      filtered: filteredSendProducts.length,
+    });
+  }, [
+    catalogProducts.length,
+    confirmedSendCarrier,
+    detectedSendCarrier,
+    displaySendProducts.length,
+    filteredSendProducts.length,
+    products.length,
+    sendCarrierManual,
+    sendProductType,
+  ]);
   const requestBundleProducts = useMemo(
     () => products.filter((product) => product.active && product.productType === 'data'),
     [products]
@@ -2152,6 +2186,14 @@ function SharePill({ label, onPress }: { label: string; onPress: () => void }) {
       <Text style={styles.shareText}>{label}</Text>
     </Pressable>
   );
+}
+
+function logCatalogDebug(details: Record<string, string | number | boolean | null>) {
+  if (!__DEV__) {
+    return;
+  }
+
+  console.log(`BOULIO_CATALOG_DEBUG ${JSON.stringify(details)}`);
 }
 
 function dedupeAirtimeProducts(products: TopUpProduct[]) {
