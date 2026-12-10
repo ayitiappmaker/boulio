@@ -319,7 +319,12 @@ export default function AdminFulfillmentScreen() {
 
       <Modal visible={pendingAction != null} transparent animationType="fade" onRequestClose={() => setPendingAction(null)}>
         <Pressable style={styles.modalBackdrop} onPress={() => !actionLoading && setPendingAction(null)}>
-          <View style={styles.modalCard}>
+          <Pressable
+            tabIndex={-1}
+            style={styles.modalCard}
+            onPress={(event) => {
+              event.stopPropagation();
+            }}>
             <Text style={styles.modalTitle}>Create DT One Transaction</Text>
             <Text style={styles.modalSubtitle}>Confirm the order before creating the DT One transaction.</Text>
 
@@ -377,7 +382,7 @@ export default function AdminFulfillmentScreen() {
                 )}
               </Pressable>
             </View>
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
     </View>
@@ -1102,6 +1107,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.light.border,
     padding: Spacing.lg,
     gap: Spacing.md,
+    cursor: 'default',
   },
   modalTitle: {
     fontSize: 20,
