@@ -37,6 +37,7 @@ import { createPendingTopUpOrder, fetchMyTopUpOrder, fetchMyTopUpOrders, type To
 import { formatServiceTotal } from '@/lib/paymentFlow';
 import { createPaymentForTopUpOrder } from '@/lib/payments';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { isSupabaseConfigured } from '@/lib/supabase';
 import { useNativePaymentSheet } from '@/lib/nativePaymentSheet';
 import { readUnresolvedTopUpOrderId, writeUnresolvedTopUpOrderId } from '@/lib/unresolvedTopUpOrder';
 import {
@@ -531,12 +532,19 @@ export default function TopUpScreen() {
           setProductsLoadFailed(false);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        const failure = catalogDebugFailure(error);
         logCatalogDebug({
           stage: 'fetch',
           result: 'failure',
           returned: 0,
           active: 0,
+          errorType: failure.errorType,
+          message: failure.message,
+          status: failure.status,
+          code: failure.code,
+          supabaseOrigin: catalogDebugOrigin(),
+          supabaseConfigured: isSupabaseConfigured,
         });
         if (active) {
           setProducts([]);
@@ -2194,6 +2202,71 @@ function logCatalogDebug(details: Record<string, string | number | boolean | nul
   }
 
   console.log(`BOULIO_CATALOG_DEBUG ${JSON.stringify(details)}`);
+}
+
+function catalogDebugOrigin() {
+  const raw = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL');
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+function catalogDebugFailure(error: unknown) {
+  const record =
+    error && typeof error === 'object'
+      ? (error as { name?: unknown; message?: unknown; code?: unknown; status?: unknown; statusCode?: unknown })
+      : null;
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof record?.message === 'string'
+        ? record.message
+        : 'Catalog request failed.';
+  const statusValue = record?.status ?? record?.statusCode;
+  const status = typeof statusValue === 'number' && Number.isInteger(statusValue) && statusValue >= 100 && statusValue <= 599
+    ? statusValue
+    : null;
+  const code =
+    typeof record?.code === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(record.code) ? record.code : null;
+  const errorType =
+    error instanceof Error
+      ? error.name
+      : typeof record?.name === 'string'
+        ? record.name
+        : error == null
+          ? 'null'
+          : typeof error;
+
+  return {
+    errorType: errorType.slice(0, 80),
+    message: sanitizeCatalogDebugMessage(message),
+    status,
+    code,
+  };
+}
+
+function sanitizeCatalogDebugMessage(value: string) {
+  const redacted = value
+    .replace(/bearer\s+\S+/gi, 'bearer [redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]')
+    .replace(/([?&])(apikey|access_token|refresh_token|authorization|token|key)=[^&\s]*/gi, '$1$2=[redacted]')
+    .replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[redacted]')
+    .replace(/\+?\d[\d\s().-]{7,}\d/g, '[redacted]')
+    .replace(/https?:\/\/[^\s]+/gi, (url) => {
+      try {
+        return new URL(url).origin;
+      } catch {
+        return '[redacted-url]';
+      }
+    });
+  const compact = redacted.replace(/\s+/g, ' ').trim();
+  return compact.length > 180 ? `${compact.slice(0, 180)}…` : compact;
 }
 
 function dedupeAirtimeProducts(products: TopUpProduct[]) {

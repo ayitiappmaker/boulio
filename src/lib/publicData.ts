@@ -97,7 +97,7 @@ export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {
     throw new Error('Supabase is not configured.');
   }
 
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from('topup_products')
     .select(
       'id, carrier, product_type, name, bundle_label, amount_usd, service_fee_usd, total_usd, active, external_provider, external_product_id, external_product_metadata'
@@ -108,7 +108,13 @@ export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {
     .order('amount_usd', { ascending: true });
 
   if (error) {
-    throw new Error(error.message);
+    const failure = new Error(error.message);
+    const code = typeof error.code === 'string' ? error.code : null;
+    Object.assign(failure, {
+      code,
+      status: typeof status === 'number' ? status : null,
+    });
+    throw failure;
   }
 
   const rows = (data ?? []) as TopUpProductRow[];
