@@ -1,7 +1,7 @@
 import type { PropsWithChildren, ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Spacing } from '@/constants/theme';
 
 type SectionCardProps = PropsWithChildren<{
   title?: string;
@@ -45,12 +45,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   title: {
+    fontFamily: Fonts.semiBold,
     fontSize: 18,
     lineHeight: 24,
     fontWeight: '600',
     color: Colors.light.text,
   },
   subtitle: {
+    fontFamily: Fonts.regular,
     fontSize: 14,
     lineHeight: 20,
     color: Colors.light.textSecondary,

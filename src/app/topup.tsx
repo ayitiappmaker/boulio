@@ -16,7 +16,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
-import { ChipSelector } from '@/components/ChipSelector';
+import { CarrierChoice } from '@/components/CarrierChoice';
 import { CompleteProfileForm, type ProfileFormValues } from '@/components/CompleteProfileForm';
 import { SenderPhoneField } from '@/components/SenderPhoneField';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -1439,7 +1439,6 @@ export default function TopUpScreen() {
         showsVerticalScrollIndicator={false}>
         <View style={styles.content}>
           <View style={styles.hero}>
-            <Text accessibilityRole="header" style={styles.wordmark}>boulio.</Text>
             <Text accessibilityRole="header" style={styles.title}>{copy.pageTitle}</Text>
             <Text style={styles.subtitle}>{copy.pageSubtitle}</Text>
           </View>
@@ -1482,7 +1481,7 @@ export default function TopUpScreen() {
                     }}
                   />
                 </View>
-                <PrimaryButton label={copy.back} onPress={() => router.back()} />
+                <PrimaryButton label={copy.back} onPress={() => router.back()} variant="secondary" />
               </SectionCard>
             ) : null}
 
@@ -1598,7 +1597,7 @@ export default function TopUpScreen() {
                     )
                   ) : null}
                   {!detectedSendCarrier || sendCarrierManual ? (
-                    <ChipSelector value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
+                    <CarrierChoice value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
                   ) : null}
                   {sendCarrierManual && detectedSendCarrier && confirmedSendCarrier !== detectedSendCarrier ? (
                     <>
@@ -1631,7 +1630,7 @@ export default function TopUpScreen() {
                   ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionRow}>
-                    <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} style={styles.actionButtonFlex} />
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} variant="secondary" style={styles.actionButtonFlex} />
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => {
@@ -1725,7 +1724,7 @@ export default function TopUpScreen() {
                     )}
                   </View>
                   <View style={styles.actionRow}>
-                    <PrimaryButton label={copy.back} onPress={() => setSendStep(2)} style={styles.actionButtonFlex} />
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(2)} variant="secondary" style={styles.actionButtonFlex} />
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => setSendStep(4)}
@@ -1772,7 +1771,7 @@ export default function TopUpScreen() {
                   ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionRow}>
-                    <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} style={styles.actionButtonFlex} />
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} variant="secondary" style={styles.actionButtonFlex} />
                     {sendPaymentPhase === 'confirmed' ? null : (
                       <PrimaryButton
                         label={
@@ -1853,12 +1852,13 @@ export default function TopUpScreen() {
                         )
                       ) : null}
                       {!detectedRequestCarrier || requestCarrierManual ? (
-                        <ChipSelector value={requestCarrier} options={carrierOptions} onChange={changeRequestCarrier} />
+                        <CarrierChoice value={requestCarrier} options={carrierOptions} onChange={changeRequestCarrier} />
                       ) : null}
                       <View style={styles.actionRow}>
                         <PrimaryButton
                           label={t('backWithArrow')}
                           onPress={() => router.back()}
+                          variant="secondary"
                           style={styles.actionButtonFlex}
                         />
                         <PrimaryButton
@@ -1950,6 +1950,7 @@ export default function TopUpScreen() {
                             <PrimaryButton
                               label={t('backWithArrow')}
                               onPress={() => setRequestStep(2)}
+                              variant="secondary"
                               style={styles.actionButtonFlex}
                             />
                             <PrimaryButton
@@ -1969,6 +1970,7 @@ export default function TopUpScreen() {
                             <PrimaryButton
                               label={t('backWithArrow')}
                               onPress={() => setRequestStep(2)}
+                              variant="secondary"
                               style={styles.actionButtonFlex}
                             />
                             <PrimaryButton
@@ -2303,16 +2305,9 @@ const styles = StyleSheet.create({
     maxWidth: Layout.readingMaxWidth,
     gap: Spacing.sm,
   },
-  wordmark: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: '800',
-    color: Colors.light.gold,
-  },
   title: {
     ...Typography.display,
-    fontFamily: Fonts.extraBold,
+    fontFamily: Fonts.semiBold,
     color: Colors.light.text,
   },
   subtitle: {
@@ -2697,10 +2692,10 @@ const styles = StyleSheet.create({
   },
   summaryValueProminent: {
     color: Colors.light.primary,
-    fontFamily: Fonts.extraBold,
-    fontSize: 28,
-    lineHeight: 34,
-    fontWeight: '800',
+    fontFamily: Fonts.semiBold,
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '600',
   },
   summaryValueStrong: {
     color: Colors.light.text,

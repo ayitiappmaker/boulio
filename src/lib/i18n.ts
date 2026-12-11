@@ -402,7 +402,7 @@ const translations: TranslationDictionary = {
     appName: 'Boulio',
     home: 'Akèy',
     results: 'Rezilta',
-    topup: 'Top-Up',
+    topup: 'Voye minit',
     account: 'Kont',
     myAccount: 'Kont mwen',
     myActivity: 'Aktivite mwen',

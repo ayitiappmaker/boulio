@@ -111,9 +111,6 @@ export default function HomeScreen() {
       contentInsetAdjustmentBehavior="automatic">
       <View style={styles.content}>
         <View style={styles.intro}>
-          <Text accessibilityRole="header" style={styles.wordmark}>
-            boulio.
-          </Text>
           <Text accessibilityRole="header" style={styles.greeting}>
             {copy.greeting}
           </Text>
@@ -197,16 +194,9 @@ const styles = StyleSheet.create({
     maxWidth: Layout.readingMaxWidth,
     gap: Spacing.md,
   },
-  wordmark: {
-    fontFamily: Fonts.extraBold,
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: '800',
-    color: Colors.light.gold,
-  },
   greeting: {
     ...Typography.display,
-    fontFamily: Fonts.extraBold,
+    fontFamily: Fonts.semiBold,
     color: Colors.light.text,
   },
   instruction: {

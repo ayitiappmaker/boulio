@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 import { getRecipientReceivesLabel } from '@/lib/topupProductDisplay';
 import type { TopUpProduct } from '@/lib/types';
 
@@ -36,7 +36,6 @@ export function TopUpAmountCard({
   onPress,
 }: TopUpAmountCardProps) {
   const isAirtime = product.productType === 'airtime';
-  const total = product.totalUsd;
   const recipientReceivesLabel = getRecipientReceivesLabel(product);
   const recipientBenefit = recipientReceivesLabel === 'shown after confirmation'
     ? product.name
@@ -45,7 +44,7 @@ export function TopUpAmountCard({
   return (
     <Pressable
       accessibilityRole="radio"
-      accessibilityLabel={`${product.carrier}. ${recipientBenefit}. ${labels.price}: ${formatCurrency(total)}`}
+      accessibilityLabel={`${product.carrier}. ${labels.recipientReceives}: ${recipientBenefit}. ${labels.price}: ${formatCurrency(product.totalUsd)}`}
       accessibilityState={{ checked: Boolean(selected) }}
       aria-checked={Boolean(selected)}
       onPress={onPress}
@@ -55,47 +54,17 @@ export function TopUpAmountCard({
         selected && styles.selectedCard,
         pressed && styles.pressedCard,
       ]}>
-      <View style={styles.visualRow}>
-        <View style={[styles.carrierMark, selected && styles.selectedCarrierMark]}>
-          <Text style={[styles.carrierMarkText, selected && styles.selectedText]}>
-            {product.carrier === 'Digicel' ? 'D' : 'N'}
-          </Text>
-        </View>
-
-        <View style={styles.productMark}>
-          <Text style={styles.productMarkText}>
-            {isAirtime ? '$' : 'GB'}
-          </Text>
-        </View>
+      <View style={styles.copy}>
+        <Text style={styles.benefit}>{recipientBenefit}</Text>
+        <Text style={styles.payment}>{`${formatCurrency(product.totalUsd)} USD`}</Text>
       </View>
-
-      <View style={styles.copyBlock}>
-        {!isAirtime ? <Text style={[styles.detail, selected && styles.selectedText]}>{product.carrier}</Text> : null}
-        <Text style={[styles.detail, selected && styles.selectedText]}>{labels.recipientReceives}</Text>
-        <Text style={[styles.productName, selected && styles.selectedText]}>
-          {recipientBenefit}
+      <View style={[styles.mark, selected && styles.markSelected]}>
+        <Text
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+          style={[styles.markIcon, selected ? styles.markIconSelected : styles.markIconReserved]}>
+          ✓
         </Text>
-
-        <View style={styles.metaRow}>
-          <View>
-            <Text style={[styles.total, selected && styles.selectedText]}>{formatCurrency(total)}</Text>
-            <Text style={[styles.detail, selected && styles.selectedText]}>{labels.price}</Text>
-          </View>
-
-          <Text style={[styles.tag, selected && styles.selectedTag]}>
-            {isAirtime ? labels.airtime : labels.data}
-          </Text>
-        </View>
-        <Text style={[styles.detail, selected && styles.selectedText]}>
-          {`${labels.youPay}: ${formatCurrency(product.price)} + ${formatCurrency(product.serviceFee)} ${labels.fee}`}
-        </Text>
-      </View>
-
-      <View
-        accessibilityElementsHidden={!selected}
-        importantForAccessibility={selected ? 'auto' : 'no-hide-descendants'}
-        style={[styles.selectedBadge, !selected && styles.selectedBadgePlaceholder]}>
-        <Text style={styles.selectedBadgeText}>{labels.selected}</Text>
       </View>
     </Pressable>
   );
@@ -110,129 +79,71 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexBasis: '48%',
     minWidth: '46%',
-    minHeight: 148,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
+    minHeight: 76,
+    borderRadius: Radius.md,
+    borderWidth: 2,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surface,
-    paddingVertical: Spacing.md,
+    paddingVertical: Spacing.sm,
     paddingHorizontal: Spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.sm,
-    justifyContent: 'space-between',
-    position: 'relative',
   },
   bundleCard: {
     flexBasis: '100%',
     minWidth: '100%',
-    minHeight: 164,
-  },
-  detail: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-    fontWeight: '600',
   },
   selectedCard: {
-    borderColor: Colors.light.gold,
-    backgroundColor: Colors.light.primary,
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
   },
   pressedCard: {
     opacity: 0.94,
   },
-  visualRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
+  copy: {
+    flex: 1,
+    gap: 2,
   },
-  carrierMark: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  carrierMarkText: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '800',
-    color: Colors.light.text,
-  },
-  selectedCarrierMark: {
-    borderColor: 'rgba(255, 255, 255, 0.35)',
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
-  },
-  selectedText: {
-    color: Colors.light.surface,
-  },
-  productMark: {
-    minWidth: 48,
-    height: 36,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.light.text,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.xs,
-  },
-  productMarkText: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '800',
-    color: Colors.light.surface,
-  },
-  copyBlock: {
-    gap: Spacing.xs,
-  },
-  productName: {
-    fontSize: 16,
-    lineHeight: 24,
-    fontWeight: '700',
-    color: Colors.light.text,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: Spacing.xs,
-  },
-  total: {
+  benefit: {
+    fontFamily: Fonts.semiBold,
     fontSize: 18,
     lineHeight: 24,
+    fontWeight: '600',
     color: Colors.light.text,
-    fontWeight: '800',
   },
-  tag: {
-    paddingHorizontal: Spacing.xs,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.light.surfaceAlt,
+  payment: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
     color: Colors.light.textSecondary,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '700',
-    overflow: 'hidden',
   },
-  selectedTag: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    color: '#D9DFE8',
+  mark: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.5,
+    borderColor: Colors.light.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.surface,
   },
-  selectedBadge: {
-    alignSelf: 'flex-end',
-    paddingHorizontal: Spacing.xs,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.light.gold,
+  markSelected: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primary,
   },
-  selectedBadgePlaceholder: {
+  markIcon: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  markIconSelected: {
+    color: '#FFFFFF',
+    opacity: 1,
+  },
+  markIconReserved: {
     opacity: 0,
-  },
-  selectedBadgeText: {
-    color: Colors.light.primary,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '700',
   },
 });

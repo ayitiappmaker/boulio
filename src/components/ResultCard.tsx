@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Layout, Radius, SHADOW, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, SHADOW, Spacing } from '@/constants/theme';
 import { t } from '@/lib/i18n';
 import type { PublicLotteryResult } from '@/lib/publicData';
 
@@ -57,15 +57,15 @@ const styles = StyleSheet.create({
   card: { borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: Colors.light.surface, padding: Spacing.lg, gap: Spacing.lg, ...SHADOW },
   header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: Spacing.md },
   headerCopy: { flex: 1, gap: 7 },
-  state: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: Colors.light.text },
+  state: { fontFamily: Fonts.bold, fontSize: 20, lineHeight: 26, fontWeight: '700', color: Colors.light.text },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   dateAccent: { width: 5, height: 5, borderRadius: 3, backgroundColor: Colors.light.gold },
-  meta: { fontSize: 13, lineHeight: 18, color: Colors.light.textSecondary },
+  meta: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: Colors.light.textSecondary },
   games: { gap: Spacing.lg },
   gameBlock: { gap: Spacing.sm },
   gameBlockDivided: { borderTopWidth: 1, borderTopColor: Colors.light.border, paddingTop: Spacing.lg },
-  game: { fontSize: 14, lineHeight: 20, fontWeight: '700', color: Colors.light.text },
+  game: { fontFamily: Fonts.bold, fontSize: 14, lineHeight: 20, fontWeight: '700', color: Colors.light.text },
   numberRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   numberBall: { minWidth: Layout.minTouchTarget, minHeight: Layout.minTouchTarget, borderRadius: 24, backgroundColor: Colors.light.surfaceMuted, borderWidth: 1, borderColor: Colors.light.border, paddingHorizontal: Spacing.xs, alignItems: 'center', justifyContent: 'center' },
-  number: { fontSize: 20, lineHeight: 24, fontWeight: '700', color: Colors.light.text },
+  number: { fontFamily: Fonts.bold, fontSize: 20, lineHeight: 24, fontWeight: '700', color: Colors.light.text },
 });

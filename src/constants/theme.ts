@@ -9,6 +9,11 @@ const premiumLight = {
   textPrimary: '#142C28',
   textSecondary: '#52655E',
   textTertiary: '#71817B',
+  disabled: '#F0F4F2',
+  disabledText: '#52655E',
+  brandYellow: '#F2C530',
+  digicel: '#E60026',
+  natcom: '#0072CE',
   primary: '#08664C',
   primaryPressed: '#064F3B',
   success: '#08664C',
@@ -43,6 +48,9 @@ export const Colors = {
     muted: premiumLight.textSecondary,
     primary: premiumLight.primary,
     primarySoft: '#E8F2EF',
+    brandYellow: premiumLight.brandYellow,
+    digicel: premiumLight.digicel,
+    natcom: premiumLight.natcom,
     gold: premiumLight.primary,
     accentRed: premiumLight.danger,
     accentBlue: premiumLight.primary,
@@ -101,6 +109,7 @@ export const Spacing = {
 export const Radius = {
   sm: 10,
   md: 16,
+  control: 14,
   lg: 22,
   xl: 30,
   round: 999,
@@ -108,15 +117,15 @@ export const Radius = {
 
 export const Typography = {
   display: {
-    fontSize: 38,
-    lineHeight: 44,
-    fontWeight: '800',
-    letterSpacing: -1,
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: '600',
+    letterSpacing: -0.4,
   },
   title: {
     fontSize: 20,
     lineHeight: 26,
-    fontWeight: '700',
+    fontWeight: '500',
   },
   body: {
     fontSize: 16,
