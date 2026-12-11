@@ -38,6 +38,8 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     ...COMMON_FUNCTION_ENV,
     'STRIPE_WEBHOOK_SECRET',
     'STRIPE_EXPECTED_LIVEMODE',
+    'FULFILLMENT_ADMIN_SECRET',
+    'BOULIO_AUTO_FULFILLMENT',
   ],
   'fulfill-topup': [
     ...COMMON_FUNCTION_ENV,
@@ -47,12 +49,14 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'DTONE_API_PASSWORD',
     'DTONE_TRANSACTIONS_PATH',
     'DTONE_TRANSACTION_LOOKUP_PATH',
+    'BOULIO_AUTO_FULFILLMENT',
   ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,
     'FULFILLMENT_ADMIN_SECRET',
     'FULFILLMENT_ADMIN_EMAILS',
     'FULFILLMENT_ADMIN_USER_IDS',
+    'BOULIO_AUTO_FULFILLMENT',
   ],
 }
 

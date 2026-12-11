@@ -128,7 +128,14 @@ check('duplicate payment acknowledgement stays successful', acknowledgeTopupPaym
 check('livemode mismatch stays a webhook rejection', webhookSource.includes("code: 'STRIPE_MODE_MISMATCH'"));
 check('top-up payment is confirmed only through the database function', webhookSource.includes("callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment'"));
 check('webhook does not patch a top-up order directly', !webhookSource.includes('function updateTopUpOrder'));
-check('webhook does not call fulfillment', !webhookSource.includes('fulfill-topup') && !webhookSource.includes('claim_topup_fulfillment'));
+check(
+  'webhook schedules fulfillment without claiming it or calling the supplier',
+  webhookSource.includes('schedulePaidTopupFulfillment') &&
+    !webhookSource.includes('await schedulePaidTopupFulfillment') &&
+    !webhookSource.includes('claim_topup_fulfillment') &&
+    !webhookSource.includes('recover_topup_fulfillment') &&
+    !webhookSource.includes('DTONE_')
+);
 const succeededIntent = evaluateTopupPaymentIntentSucceeded({
   status: 'succeeded',
   metadata: validEvent().metadata,

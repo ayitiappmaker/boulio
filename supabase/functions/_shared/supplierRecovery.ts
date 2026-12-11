@@ -173,7 +173,7 @@ export function fulfillmentPreparationDecision(
     supplier_reference: string | null;
     recipient_phone: string;
   },
-  mode: "dry_run" | "live_manual" | "check_status",
+  mode: "dry_run" | "live_manual" | "check_status" | "automatic",
 ): { ready: true } | { ready: false; message: string } {
   if (order.payment_status !== "paid") {
     return { ready: false, message: "Paid top-up order required before fulfillment." };
@@ -215,6 +215,25 @@ export function fulfillmentPreparationDecision(
     }
     if (order.supplier_status === "failed") {
       return { ready: false, message: "Order requires review before fulfillment." };
+    }
+    return { ready: true };
+  }
+
+  if (mode === "automatic") {
+    if (order.status === "failed" || order.supplier_status === "failed") {
+      return { ready: false, message: "Automatic fulfillment does not recover a failed order." };
+    }
+    if (reference.length > 0 || order.supplier_status !== "not_sent") {
+      return {
+        ready: false,
+        message: "Automatic fulfillment only sends an order that has not been sent.",
+      };
+    }
+    if (order.status !== "paid" && order.status !== "processing") {
+      return {
+        ready: false,
+        message: "Top-up order must be in paid or processing status before fulfillment.",
+      };
     }
     return { ready: true };
   }
