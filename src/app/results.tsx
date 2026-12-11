@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
 
+import { PrimaryButton } from '@/components/PrimaryButton';
 import { ResultCard } from '@/components/ResultCard';
-import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import {
   fetchLotteryResultsFeed,
   getDrawDate,
@@ -13,179 +15,547 @@ import {
 import { t, useLanguage } from '@/lib/i18n';
 import type { LotteryDraw, LotteryState } from '@/lib/types';
 
-type StateFilter = LotteryState | 'All';
-type DrawFilter = LotteryDraw | 'All';
+type ResultsView = 'home' | 'date' | 'draws' | 'list';
+type ListOrigin = 'home' | 'date' | 'draws';
+
+type ListQuery = {
+  date: string;
+  states: LotteryState[];
+  draw: LotteryDraw | 'All';
+  origin: ListOrigin;
+};
+
+const SUPPORTED_STATES: LotteryState[] = ['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee'];
+const FEATURED_STATES = SUPPORTED_STATES.slice(0, 3);
+const OTHER_STATES = SUPPORTED_STATES.slice(3);
+const WEEKDAY_LABELS = {
+  ht: ['Dim', 'Len', 'Madi', 'Mèk', 'Jedi', 'Vand', 'Sam'],
+} as const;
+const HAITIAN_MONTHS = [
+  'janvye', 'fevriye', 'mas', 'avril', 'me', 'jen',
+  'jiyè', 'out', 'septanm', 'oktòb', 'novanm', 'desanm',
+];
+const HAITIAN_WEEKDAYS = ['dimanch', 'lendi', 'madi', 'mèkredi', 'jedi', 'vandredi', 'samdi'];
+
+const cardIcons = {
+  latest: { ios: 'trophy', android: 'trophy', web: 'trophy' },
+  date: { ios: 'calendar', android: 'calendar_today', web: 'calendar_today' },
+  draw: { ios: 'mappin.and.ellipse', android: 'location_on', web: 'location_on' },
+} as const;
 
 export default function ResultsScreen() {
   const language = useLanguage();
-
-  const [stateFilter, setStateFilter] = useState<StateFilter>('All');
-  const [drawFilter, setDrawFilter] = useState<DrawFilter>('All');
-  const [selectedDate, setSelectedDate] = useState(() => getDrawDate());
+  const today = getDrawDate();
+  const [view, setView] = useState<ResultsView>('home');
   const [feed, setFeed] = useState<LotteryResultsFeed | null>(null);
+  const [listQuery, setListQuery] = useState<ListQuery>({
+    date: today,
+    states: SUPPORTED_STATES,
+    draw: 'All',
+    origin: 'home',
+  });
+  const [draftDate, setDraftDate] = useState(today);
+  const [draftStates, setDraftStates] = useState<LotteryState[]>(SUPPORTED_STATES);
+  const [visibleMonth, setVisibleMonth] = useState(() => monthKey(today));
+  const [otherDrawsOpen, setOtherDrawsOpen] = useState(false);
+  const [dateSource, setDateSource] = useState<'home' | 'list'>('home');
 
   useEffect(() => {
     let active = true;
     void fetchLotteryResultsFeed().then((nextFeed) => {
       if (active) setFeed(nextFeed);
     });
-
     return () => { active = false; };
   }, []);
 
-  const states = useMemo(
-    () => [...new Set((feed?.results ?? []).map((result) => result.state))],
-    [feed]
-  );
+  const locale = language === 'ht' ? 'ht-HT' : language;
   const visibleResults = useMemo(
     () => (feed?.results ?? []).filter((result) => (
-      result.date === selectedDate &&
-      (stateFilter === 'All' || result.state === stateFilter) &&
-      (drawFilter === 'All' || result.draw === drawFilter)
+      result.date === listQuery.date &&
+      listQuery.states.includes(result.state) &&
+      (listQuery.draw === 'All' || result.draw === listQuery.draw)
     )),
-    [drawFilter, feed, selectedDate, stateFilter]
+    [feed, listQuery]
   );
   const groupedResults = useMemo(() => groupResultsByDraw(visibleResults), [visibleResults]);
-  const locale = language === 'ht' ? 'ht-HT' : language;
-  const formattedDate = formatDrawDate(selectedDate, locale);
   const selectedStatus = getVisibleStatus(visibleResults);
-  const selectedSources = getSources(visibleResults);
-  const selectedUpdatedAt = getLatestUpdate(visibleResults);
+
+  function openLatest() {
+    const date = getDrawDate();
+    setListQuery({ date, states: SUPPORTED_STATES, draw: 'All', origin: 'home' });
+    setView('list');
+  }
+
+  function openDatePicker(source: 'home' | 'list') {
+    const date = source === 'list' ? listQuery.date : getDrawDate();
+    setDateSource(source);
+    setDraftDate(date);
+    setDraftStates(source === 'list' ? listQuery.states : SUPPORTED_STATES);
+    setVisibleMonth(monthKey(date));
+    setView('date');
+  }
+
+  function openDraw(state: LotteryState, draw: LotteryDraw) {
+    setListQuery({ date: getDrawDate(), states: [state], draw, origin: 'draws' });
+    setView('list');
+  }
+
+  function applyDateSelection() {
+    setListQuery((current) => ({
+      date: draftDate,
+      states: draftStates,
+      draw: dateSource === 'list' ? current.draw : 'All',
+      origin: dateSource === 'list' ? current.origin : 'date',
+    }));
+    setView('list');
+  }
 
   return (
-    <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      key={view}
+      contentContainerStyle={styles.page}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled">
       <View style={styles.content}>
-        <View style={styles.hero}>
-          <Text accessibilityRole="header" style={styles.title}>{t('lotteryResultsHeading')}</Text>
-          <Text style={styles.subtitle}>{t('lotteryResultsInstruction')}</Text>
-        </View>
-
-        <View accessibilityLabel={`${t('drawDate')}: ${formattedDate}`} style={styles.dateCard}>
-          <Text style={styles.eyebrow}>{t('drawDate')}</Text>
-          <View style={styles.dateCopy}>
-            <Text style={styles.dateValue}>{formattedDate}</Text>
-            <Text style={styles.timeZone}>{t('drawTimeZone')}: {LOTTERY_DRAW_TIME_ZONE}</Text>
-          </View>
-          <View style={styles.dateSelector}>
-            <DateStepButton
-              label={t('previousDay')}
-              symbol="−"
-              onPress={() => setSelectedDate((date) => shiftIsoDate(date, -1))}
-            />
-            <DateStepButton
-              disabled={selectedDate >= getDrawDate()}
-              label={t('nextDay')}
-              symbol="+"
-              onPress={() => setSelectedDate((date) => shiftIsoDate(date, 1))}
-            />
-          </View>
-          {selectedDate !== getDrawDate() ? (
-            <Pressable accessibilityRole="button" onPress={() => setSelectedDate(getDrawDate())} style={styles.todayButton}>
-              <Text style={styles.todayButtonText}>{t('goToToday')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        {states.length > 1 ? (
-          <View style={styles.selectorSection}>
-            <Text style={styles.eyebrow}>{t('selectState')}</Text>
-            <ScrollView horizontal contentContainerStyle={styles.stateRow} showsHorizontalScrollIndicator={false}>
-              {(['All', ...states] as StateFilter[]).map((state) => {
-                const selected = stateFilter === state;
-                return (
-                  <Pressable
-                    key={state}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => setStateFilter(state)}
-                    style={[styles.statePill, selected && styles.statePillSelected]}>
-                    <Text style={[styles.stateLabel, selected && styles.stateLabelSelected]}>
-                      {state === 'All' ? t('all') : state}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
+        {view === 'home' ? (
+          <LotteryHome onLatest={openLatest} onDate={() => openDatePicker('home')} onDraws={() => setView('draws')} />
         ) : null}
-
-        <View style={styles.filterGroup}>
-          <Text style={styles.eyebrow}>{t('drawSession')}</Text>
-          <View style={styles.sessionRow}>
-            {(['All', 'Midday', 'Evening'] as DrawFilter[]).map((draw) => {
-              const selected = drawFilter === draw;
-              return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  key={draw}
-                  onPress={() => setDrawFilter(draw)}
-                  style={[styles.sessionButton, selected && styles.sessionButtonSelected]}>
-                  <Text style={[styles.sessionLabel, selected && styles.sessionLabelSelected]}>
-                    {getDrawLabel(draw)}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {!feed ? (
-          <View accessibilityLiveRegion="polite" style={styles.loadingState}>
-            <ActivityIndicator color={Colors.light.primary} />
-            <Text style={styles.emptyBody}>{t('loadingResults')}</Text>
-          </View>
-        ) : groupedResults.length ? (
-          <View style={styles.resultsSection}>
-            <View accessibilityLiveRegion="polite" style={[styles.statusCard, styles[`status_${selectedStatus}`]]}>
-              <Text style={styles.statusTitle}>{t(`resultsStatus_${selectedStatus}`)}</Text>
-              {selectedSources.length ? (
-                <Text style={styles.statusMeta}>{t('source')}: {selectedSources.join(', ')}</Text>
-              ) : null}
-              {selectedUpdatedAt ? (
-                <Text style={styles.statusMeta}>
-                  {t('lastUpdated')}: {formatTimestamp(selectedUpdatedAt, locale)}
-                </Text>
-              ) : null}
-            </View>
-            <View style={styles.list}>
-              {groupedResults.map((drawResults) => (
-                <ResultCard key={getDrawGroupKey(drawResults[0])} results={drawResults} />
-              ))}
-            </View>
-          </View>
-        ) : (
-          <View accessibilityLiveRegion="polite" style={styles.emptyState}>
-            <View style={styles.emptyIndicator} />
-            <Text style={styles.emptyTitle}>{t('resultsUnavailable')}</Text>
-            <Text style={styles.emptyBody}>{t('resultsUnavailableDetail')}</Text>
-          </View>
-        )}
+        {view === 'draws' ? (
+          <DrawBrowser
+            otherOpen={otherDrawsOpen}
+            onBack={() => setView('home')}
+            onToggleOther={() => setOtherDrawsOpen((open) => !open)}
+            onOpenDraw={openDraw}
+          />
+        ) : null}
+        {view === 'date' ? (
+          <DateBrowser
+            draftDate={draftDate}
+            draftStates={draftStates}
+            locale={locale}
+            visibleMonth={visibleMonth}
+            onBack={() => setView(dateSource === 'list' ? 'list' : 'home')}
+            onChangeMonth={setVisibleMonth}
+            onSelectDate={setDraftDate}
+            onToggleState={(state) => {
+              setDraftStates((current) => (
+                current.includes(state) ? current.filter((item) => item !== state) : [...current, state]
+              ));
+            }}
+            onViewResults={applyDateSelection}
+          />
+        ) : null}
+        {view === 'list' ? (
+          <ResultsList
+            dateLabel={formatDrawDate(listQuery.date, locale, true)}
+            groupedResults={groupedResults}
+            loaded={Boolean(feed)}
+            status={selectedStatus}
+            onBack={() => setView(listQuery.origin)}
+            onChangeDate={() => openDatePicker('list')}
+          />
+        ) : null}
       </View>
     </ScrollView>
   );
 }
 
-function DateStepButton({
+function LotteryHome({
+  onLatest,
+  onDate,
+  onDraws,
+}: {
+  onLatest: () => void;
+  onDate: () => void;
+  onDraws: () => void;
+}) {
+  return (
+    <>
+      <View style={styles.hero}>
+        <View style={styles.heroTop}>
+          <Text accessibilityRole="header" style={[styles.title, styles.titleFlex]}>{t('lotteryResultsHeading')}</Text>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.art}>
+          <View style={styles.artWash} />
+          <View style={styles.ballGreen}><Text style={styles.ballLight}>3</Text></View>
+          <View style={styles.ballYellow}><Text style={styles.ballDark}>4</Text></View>
+          </View>
+        </View>
+        <Text style={styles.subtitle}>{t('lotteryResultsInstruction')}</Text>
+      </View>
+      <View style={styles.cardList}>
+        <NavigationCard
+          description={t('lotteryLatestDetail')}
+          icon={cardIcons.latest}
+          title={t('lotteryLatestTitle')}
+          onPress={onLatest}
+        />
+        <NavigationCard
+          description={t('lotteryChooseDateDetail')}
+          icon={cardIcons.date}
+          title={t('lotteryChooseDateTitle')}
+          onPress={onDate}
+        />
+        <NavigationCard
+          description={t('lotteryChooseDrawDetail')}
+          icon={cardIcons.draw}
+          title={t('lotteryChooseDrawTitle')}
+          onPress={onDraws}
+        />
+      </View>
+      <View style={styles.note}>
+        <SymbolView
+          name={{ ios: 'info.circle', android: 'info', web: 'info' }}
+          size={18}
+          tintColor={Colors.light.primary}
+          style={styles.noteIcon}
+        />
+        <Text style={styles.noteText}>{t('lotteryOfficialOnly')}</Text>
+      </View>
+    </>
+  );
+}
+
+function DrawBrowser({
+  otherOpen,
+  onBack,
+  onToggleOther,
+  onOpenDraw,
+}: {
+  otherOpen: boolean;
+  onBack: () => void;
+  onToggleOther: () => void;
+  onOpenDraw: (state: LotteryState, draw: LotteryDraw) => void;
+}) {
+  return (
+    <>
+      <ScreenHeader title={t('lotteryChooseDrawTitle')} onBack={onBack} />
+      <Text style={styles.subtitle}>{t('lotteryChooseDrawSubtitle')}</Text>
+      <View style={styles.cardList}>
+        {FEATURED_STATES.map((state) => (
+          <StateDrawCard key={state} state={state} onOpenDraw={onOpenDraw} />
+        ))}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: otherOpen }}
+          onPress={onToggleOther}
+          style={styles.navCard}>
+          <View style={styles.iconTile}>
+            <SymbolView
+              name={{ ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' }}
+              size={22}
+              tintColor={Colors.light.primary}
+              style={styles.icon}
+            />
+          </View>
+          <View style={styles.navCopy}>
+            <Text style={styles.navTitle}>{t('lotteryOtherDraws')}</Text>
+            <Text style={styles.navDetail}>{OTHER_STATES.join(', ')}</Text>
+          </View>
+          <SymbolView
+            name={otherOpen
+              ? { ios: 'chevron.up', android: 'expand_less', web: 'expand_less' }
+              : { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            size={22}
+            tintColor={Colors.light.textSecondary}
+            style={styles.chevron}
+          />
+        </Pressable>
+        {otherOpen ? OTHER_STATES.map((state) => (
+          <StateDrawCard key={state} state={state} onOpenDraw={onOpenDraw} />
+        )) : null}
+      </View>
+    </>
+  );
+}
+
+function StateDrawCard({
+  state,
+  onOpenDraw,
+}: {
+  state: LotteryState;
+  onOpenDraw: (state: LotteryState, draw: LotteryDraw) => void;
+}) {
+  return (
+    <View style={styles.stateCard}>
+      <View style={styles.stateHeading}>
+        <View style={styles.iconTile}>
+          <SymbolView
+            name={{ ios: 'mappin', android: 'location_on', web: 'location_on' }}
+            size={22}
+            tintColor={Colors.light.primary}
+            style={styles.icon}
+          />
+        </View>
+        <Text style={styles.navTitle}>{state}</Text>
+      </View>
+      {(['Midday', 'Evening'] as LotteryDraw[]).map((draw) => {
+        const morning = draw === 'Midday';
+        const label = morning ? t('lotteryMorning') : t('lotteryEvening');
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${state}, ${label}`}
+            key={draw}
+            onPress={() => onOpenDraw(state, draw)}
+            style={styles.sessionChoice}>
+            <SymbolView
+              name={morning
+                ? { ios: 'sun.max', android: 'wb_sunny', web: 'wb_sunny' }
+                : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }}
+              size={18}
+              tintColor={Colors.light.textSecondary}
+              style={styles.sessionIcon}
+            />
+            <Text style={styles.sessionLabel}>{label}</Text>
+            <SymbolView
+              name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+              size={20}
+              tintColor={Colors.light.textSecondary}
+              style={styles.chevron}
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function DateBrowser({
+  draftDate,
+  draftStates,
+  locale,
+  visibleMonth,
+  onBack,
+  onChangeMonth,
+  onSelectDate,
+  onToggleState,
+  onViewResults,
+}: {
+  draftDate: string;
+  draftStates: LotteryState[];
+  locale: string;
+  visibleMonth: string;
+  onBack: () => void;
+  onChangeMonth: (month: string) => void;
+  onSelectDate: (date: string) => void;
+  onToggleState: (state: LotteryState) => void;
+  onViewResults: () => void;
+}) {
+  const today = getDrawDate();
+  const [year, month] = visibleMonth.split('-').map(Number);
+  const cells = buildMonthCells(year, month);
+  const weekdayLabels = locale === 'ht-HT'
+    ? WEEKDAY_LABELS.ht
+    : Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(2024, 0, 7 + index))));
+
+  return (
+    <>
+      <ScreenHeader title={t('lotteryChooseDateTitle')} onBack={onBack} />
+      <View style={styles.calendarCard}>
+        <View style={styles.monthRow}>
+          <IconButton
+            label={t('previousDay')}
+            name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+            onPress={() => onChangeMonth(shiftMonth(visibleMonth, -1))}
+          />
+          <Text style={styles.monthLabel}>{formatMonth(visibleMonth, locale)}</Text>
+          <IconButton
+            disabled={visibleMonth >= monthKey(today)}
+            label={t('nextDay')}
+            name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+            onPress={() => onChangeMonth(shiftMonth(visibleMonth, 1))}
+          />
+        </View>
+        <View style={styles.weekRow}>
+          {weekdayLabels.map((label) => (
+            <Text key={label} style={styles.weekday}>{label}</Text>
+          ))}
+        </View>
+        <View style={styles.dayGrid}>
+          {cells.map((day, index) => {
+            if (!day) {
+              return <View key={`empty-${index}`} style={styles.dayCell} />;
+            }
+            const date = isoDate(year, month, day);
+            const selected = date === draftDate;
+            const disabled = date > today;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={formatDrawDate(date, locale, true)}
+                accessibilityState={{ selected, disabled }}
+                disabled={disabled}
+                key={date}
+                onPress={() => onSelectDate(date)}
+                style={styles.dayCell}>
+                <View style={[styles.dayButton, selected && styles.dayButtonSelected, disabled && styles.dayButtonDisabled]}>
+                  <Text style={[styles.dayText, selected && styles.dayTextSelected, disabled && styles.dayTextDisabled]}>{day}</Text>
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+      <Text style={styles.sectionLabel}>{t('lotteryDrawsForDate')}</Text>
+      <View style={styles.cardList}>
+        {SUPPORTED_STATES.map((state) => {
+          const selected = draftStates.includes(state);
+          return (
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: selected }}
+              key={state}
+              onPress={() => onToggleState(state)}
+              style={styles.checkRow}>
+              <SymbolView
+                name={selected
+                  ? { ios: 'checkmark.square.fill', android: 'check_box', web: 'check_box' }
+                  : { ios: 'square', android: 'check_box_outline_blank', web: 'check_box_outline_blank' }}
+                size={22}
+                tintColor={selected ? Colors.light.primary : Colors.light.textSecondary}
+                style={styles.icon}
+              />
+              <View style={styles.iconTile}>
+                <SymbolView
+                  name={{ ios: 'mappin', android: 'location_on', web: 'location_on' }}
+                  size={20}
+                  tintColor={Colors.light.primary}
+                  style={styles.icon}
+                />
+              </View>
+              <Text style={styles.navTitle}>{state}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <PrimaryButton disabled={draftStates.length === 0} label={t('lotteryViewResults')} onPress={onViewResults} />
+    </>
+  );
+}
+
+function ResultsList({
+  dateLabel,
+  groupedResults,
+  loaded,
+  status,
+  onBack,
+  onChangeDate,
+}: {
+  dateLabel: string;
+  groupedResults: PublicLotteryResult[][];
+  loaded: boolean;
+  status: 'sample' | 'stale' | 'verified';
+  onBack: () => void;
+  onChangeDate: () => void;
+}) {
+  return (
+    <>
+      <ScreenHeader title={t('lotteryResultsScreenTitle')} onBack={onBack} />
+      <Pressable accessibilityRole="button" accessibilityLabel={`${t('drawDate')}: ${dateLabel}`} onPress={onChangeDate} style={styles.dateChip}>
+        <SymbolView
+          name={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
+          size={18}
+          tintColor={Colors.light.primary}
+          style={styles.sessionIcon}
+        />
+        <Text style={styles.dateChipText}>{dateLabel}</Text>
+      </Pressable>
+      {!loaded ? (
+        <View accessibilityLiveRegion="polite" style={styles.loadingState}>
+          <ActivityIndicator color={Colors.light.primary} />
+          <Text style={styles.emptyBody}>{t('loadingResults')}</Text>
+        </View>
+      ) : groupedResults.length ? (
+        <View style={styles.cardList}>
+          {status !== 'verified' ? (
+            <View accessibilityLiveRegion="polite" style={[styles.statusCard, styles[`status_${status}`]]}>
+              <Text style={styles.statusTitle}>{t(`resultsStatus_${status}`)}</Text>
+            </View>
+          ) : null}
+          {groupedResults.map((drawResults) => (
+            <ResultCard key={getDrawGroupKey(drawResults[0])} results={drawResults} />
+          ))}
+        </View>
+      ) : (
+        <View accessibilityLiveRegion="polite" style={styles.emptyState}>
+          <Text style={styles.emptyTitle}>{t('resultsUnavailable')}</Text>
+          <Text style={styles.emptyBody}>{t('resultsUnavailableDetail')}</Text>
+        </View>
+      )}
+      <Text style={styles.timeZone}>{t('drawTimeZone')}: {LOTTERY_DRAW_TIME_ZONE}</Text>
+      <Text style={styles.noteText}>{t('lotteryOfficialOnly')}</Text>
+    </>
+  );
+}
+
+function NavigationCard({
+  description,
+  icon,
+  title,
+  onPress,
+}: {
+  description: string;
+  icon: (typeof cardIcons)[keyof typeof cardIcons];
+  title: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${description}`}
+      onPress={onPress}
+      style={styles.navCard}>
+      <View style={styles.iconTile}>
+        <SymbolView name={icon} size={22} tintColor={Colors.light.primary} style={styles.icon} />
+      </View>
+      <View style={styles.navCopy}>
+        <Text style={styles.navTitle}>{title}</Text>
+        <Text style={styles.navDetail}>{description}</Text>
+      </View>
+      <SymbolView
+        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+        size={22}
+        tintColor={Colors.light.textSecondary}
+        style={styles.chevron}
+      />
+    </Pressable>
+  );
+}
+
+function ScreenHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <View style={styles.headerRow}>
+      <IconButton
+        label={t('back')}
+        name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+        onPress={onBack}
+      />
+      <Text accessibilityRole="header" style={styles.headerTitle}>{title}</Text>
+    </View>
+  );
+}
+
+function IconButton({
   disabled,
   label,
+  name,
   onPress,
-  symbol,
 }: {
   disabled?: boolean;
   label: string;
+  name: { ios: 'chevron.left' | 'chevron.right'; android: 'chevron_left' | 'chevron_right'; web: 'chevron_left' | 'chevron_right' };
   onPress: () => void;
-  symbol: string;
 }) {
   return (
     <Pressable
       accessibilityLabel={label}
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled: Boolean(disabled) }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.dateStepButton, disabled && styles.dateStepButtonDisabled]}>
-      <Text style={styles.dateStepSymbol}>{symbol}</Text>
+      style={[styles.iconButton, disabled && styles.iconButtonDisabled]}>
+      <SymbolView name={name} size={22} tintColor={Colors.light.text} style={styles.icon} />
     </Pressable>
   );
 }
@@ -196,9 +566,13 @@ function groupResultsByDraw(results: PublicLotteryResult[]) {
     const key = getDrawGroupKey(result);
     groups.set(key, [...(groups.get(key) ?? []), result]);
   });
-  return Array.from(groups.values()).map((group) =>
-    [...group].sort((left, right) => getGameOrder(left.game) - getGameOrder(right.game))
-  );
+  return Array.from(groups.values())
+    .map((group) => [...group].sort((left, right) => getGameOrder(left.game) - getGameOrder(right.game)))
+    .sort((left, right) => {
+      const stateOrder = SUPPORTED_STATES.indexOf(left[0].state) - SUPPORTED_STATES.indexOf(right[0].state);
+      if (stateOrder !== 0) return stateOrder;
+      return getDrawOrder(left[0].draw) - getDrawOrder(right[0].draw);
+    });
 }
 
 function getDrawGroupKey(result: PublicLotteryResult) {
@@ -211,95 +585,448 @@ function getVisibleStatus(results: PublicLotteryResult[]) {
   return 'verified';
 }
 
-function getSources(results: PublicLotteryResult[]) {
-  return [...new Set(results.map((result) => result.source).filter(Boolean))];
-}
-
-function getLatestUpdate(results: PublicLotteryResult[]) {
-  return results
-    .map((result) => result.publishedAt)
-    .filter((value): value is string => Boolean(value))
-    .sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null;
-}
-
-function formatDrawDate(date: string, locale: string) {
-  const [year, month, day] = date.split('-').map(Number);
-  if (locale === 'ht-HT') {
-    const months = [
-      'janvye', 'fevriye', 'mas', 'avril', 'me', 'jen',
-      'jiyè', 'out', 'septanm', 'oktòb', 'novanm', 'desanm',
-    ];
-    return `${day} ${months[month - 1]} ${year}`;
-  }
-  return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric' })
-    .format(new Date(Date.UTC(year, month - 1, day, 12)));
-}
-
-function formatTimestamp(timestamp: string, locale: string) {
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    timeZone: LOTTERY_DRAW_TIME_ZONE,
-  }).format(new Date(timestamp));
-}
-
-function shiftIsoDate(date: string, amount: number) {
-  const [year, month, day] = date.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 1, day + amount)).toISOString().slice(0, 10);
-}
-
 function getGameOrder(game: PublicLotteryResult['game']) {
   if (game === 'Pick 3') return 0;
   if (game === 'Pick 4') return 1;
   return 2;
 }
 
-function getDrawLabel(draw: DrawFilter) {
-  if (draw === 'Midday') return t('middaySession');
-  if (draw === 'Evening') return t('eveningSession');
-  return t('all');
+function getDrawOrder(draw: LotteryDraw) {
+  return draw === 'Midday' ? 0 : 1;
+}
+
+function formatDrawDate(date: string, locale: string, withWeekday: boolean) {
+  const [year, month, day] = date.split('-').map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day, 12));
+  if (locale === 'ht-HT') {
+    const weekday = withWeekday ? `${capitalize(HAITIAN_WEEKDAYS[utc.getUTCDay()])} ` : '';
+    return `${weekday}${day} ${HAITIAN_MONTHS[month - 1]} ${year}`;
+  }
+  return new Intl.DateTimeFormat(locale, {
+    weekday: withWeekday ? 'long' : undefined,
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(utc);
+}
+
+function formatMonth(monthValue: string, locale: string) {
+  const [year, month] = monthValue.split('-').map(Number);
+  if (locale === 'ht-HT') {
+    return `${capitalize(HAITIAN_MONTHS[month - 1])} ${year}`;
+  }
+  return new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(year, month - 1, 1, 12)));
+}
+
+function capitalize(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function monthKey(date: string) {
+  return date.slice(0, 7);
+}
+
+function shiftMonth(monthValue: string, amount: number) {
+  const [year, month] = monthValue.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1 + amount, 1));
+  const nextMonth = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  return `${shifted.getUTCFullYear()}-${nextMonth}`;
+}
+
+function isoDate(year: number, month: number, day: number) {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function buildMonthCells(year: number, month: number) {
+  const startWeekday = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const cells: Array<number | null> = Array.from({ length: startWeekday }, () => null);
+  for (let day = 1; day <= days; day += 1) cells.push(day);
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, backgroundColor: Colors.light.background, paddingHorizontal: Spacing.lg, paddingTop: Spacing.xl, paddingBottom: 96 },
-  content: { width: '100%', maxWidth: Layout.contentMaxWidth, alignSelf: 'center', gap: Spacing.xl },
-  hero: { gap: 5 },
-  title: { fontSize: 30, lineHeight: 36, fontWeight: '700', letterSpacing: -0.5, color: Colors.light.text },
-  subtitle: { fontSize: 16, lineHeight: 24, color: Colors.light.textSecondary },
-  dateCard: { borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: Colors.light.surface, padding: Spacing.lg, gap: Spacing.sm },
-  dateSelector: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm },
-  dateStepButton: { width: Layout.minTouchTarget, minHeight: Layout.minTouchTarget, borderRadius: Radius.round, borderWidth: 1, borderColor: Colors.light.border, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.light.surfaceMuted },
-  dateStepButtonDisabled: { opacity: 0.35 },
-  dateStepSymbol: { fontSize: 24, lineHeight: 28, color: Colors.light.text, fontWeight: '600' },
-  dateCopy: { alignItems: 'center', gap: 2 },
-  dateValue: { fontSize: 18, lineHeight: 25, fontWeight: '700', color: Colors.light.text, textAlign: 'center' },
-  timeZone: { fontSize: 12, lineHeight: 17, color: Colors.light.textSecondary, textAlign: 'center' },
-  todayButton: { alignSelf: 'center', minHeight: Layout.minTouchTarget, justifyContent: 'center', paddingHorizontal: Spacing.md },
-  todayButtonText: { color: Colors.light.primary, fontSize: 14, lineHeight: 20, fontWeight: '700' },
-  selectorSection: { gap: Spacing.sm },
-  eyebrow: { fontSize: 12, lineHeight: 16, fontWeight: '700', color: Colors.light.textSecondary, textTransform: 'uppercase', letterSpacing: 0.8 },
-  stateRow: { gap: Spacing.xs, paddingRight: Spacing.lg },
-  statePill: { minHeight: Layout.minTouchTarget, borderRadius: 999, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: Colors.light.surface, paddingHorizontal: Spacing.md, alignItems: 'center', justifyContent: 'center' },
-  statePillSelected: { borderColor: Colors.light.primary, backgroundColor: Colors.light.primary },
-  stateLabel: { fontSize: 14, lineHeight: 19, fontWeight: '600', color: Colors.light.textSecondary },
-  stateLabelSelected: { color: Colors.light.surface },
-  filterGroup: { gap: Spacing.xs },
-  sessionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
-  sessionButton: { minHeight: Layout.minTouchTarget, borderRadius: Radius.round, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: Colors.light.surface, paddingHorizontal: Spacing.md, alignItems: 'center', justifyContent: 'center' },
-  sessionButtonSelected: { borderColor: Colors.light.primary, backgroundColor: Colors.light.primary },
-  sessionLabel: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: Colors.light.textSecondary },
-  sessionLabelSelected: { color: Colors.light.surface },
-  resultsSection: { gap: Spacing.md },
-  statusCard: { borderRadius: Radius.md, borderWidth: 1, padding: Spacing.md, gap: 3 },
-  status_verified: { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' },
-  status_stale: { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
-  status_sample: { backgroundColor: '#FFF7ED', borderColor: '#FED7AA' },
-  statusTitle: { fontSize: 14, lineHeight: 20, color: Colors.light.text, fontWeight: '700' },
-  statusMeta: { fontSize: 12, lineHeight: 18, color: Colors.light.textSecondary },
-  list: { gap: Spacing.md },
-  loadingState: { minHeight: 180, alignItems: 'center', justifyContent: 'center', gap: Spacing.sm },
-  emptyState: { minHeight: 220, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.light.border, backgroundColor: Colors.light.surface, padding: Spacing.xl, alignItems: 'center', justifyContent: 'center', gap: 7 },
-  emptyIndicator: { width: 28, height: 3, borderRadius: 2, backgroundColor: Colors.light.gold, marginBottom: 5 },
-  emptyTitle: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: Colors.light.text, textAlign: 'center' },
-  emptyBody: { fontSize: 14, lineHeight: 20, color: Colors.light.textSecondary, textAlign: 'center' },
+  page: {
+    flexGrow: 1,
+    backgroundColor: Colors.light.background,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.lg,
+    paddingBottom: 96,
+  },
+  content: {
+    width: '100%',
+    maxWidth: Layout.contentMaxWidth,
+    alignSelf: 'center',
+    gap: Spacing.md,
+  },
+  hero: {
+    gap: Spacing.xs,
+    minWidth: 0,
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minWidth: 0,
+  },
+  title: {
+    ...Typography.display,
+    fontFamily: Fonts.semiBold,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  titleFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  subtitle: {
+    ...Typography.body,
+    fontFamily: Fonts.regular,
+    color: Colors.light.textSecondary,
+  },
+  art: {
+    width: 84,
+    height: 72,
+    flexShrink: 0,
+  },
+  artWash: {
+    position: 'absolute',
+    top: 4,
+    right: 0,
+    width: 72,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: Colors.light.primarySoft,
+  },
+  ballGreen: {
+    position: 'absolute',
+    top: 8,
+    left: 0,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.primary,
+  },
+  ballYellow: {
+    position: 'absolute',
+    top: 22,
+    right: 4,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.brandYellow,
+  },
+  ballLight: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  ballDark: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  cardList: {
+    gap: Spacing.sm,
+  },
+  navCard: {
+    minHeight: 76,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  iconTile: {
+    width: 44,
+    height: 44,
+    flexShrink: 0,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.primarySoft,
+  },
+  icon: {
+    width: 22,
+    height: 22,
+  },
+  navCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  navTitle: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  navDetail: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.textSecondary,
+  },
+  chevron: {
+    width: 22,
+    height: 22,
+    flexShrink: 0,
+  },
+  note: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.xs,
+    paddingRight: Spacing.sm,
+  },
+  noteIcon: {
+    width: 18,
+    height: 18,
+    marginTop: 2,
+  },
+  noteText: {
+    flex: 1,
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.light.textSecondary,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    minWidth: 0,
+  },
+  headerTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: Fonts.semiBold,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  iconButton: {
+    width: Layout.minTouchTarget,
+    minHeight: Layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconButtonDisabled: {
+    opacity: 0.35,
+  },
+  stateCard: {
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    padding: Spacing.sm,
+    gap: Spacing.xs,
+  },
+  stateHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.xs,
+    paddingTop: Spacing.xs,
+  },
+  sessionChoice: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+    borderRadius: Radius.md,
+  },
+  sessionIcon: {
+    width: 18,
+    height: 18,
+  },
+  sessionLabel: {
+    flex: 1,
+    fontFamily: Fonts.regular,
+    fontSize: 16,
+    lineHeight: 22,
+    color: Colors.light.text,
+  },
+  calendarCard: {
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    padding: Spacing.md,
+    gap: Spacing.sm,
+  },
+  monthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  monthLabel: {
+    flex: 1,
+    textAlign: 'center',
+    fontFamily: Fonts.semiBold,
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  weekRow: {
+    flexDirection: 'row',
+  },
+  weekday: {
+    flex: 1,
+    textAlign: 'center',
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: Colors.light.textSecondary,
+  },
+  dayGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  dayCell: {
+    width: '14.285%',
+    minHeight: Layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayButtonSelected: {
+    backgroundColor: Colors.light.primary,
+  },
+  dayButtonDisabled: {
+    opacity: 0.35,
+  },
+  dayText: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  dayTextSelected: {
+    color: '#FFFFFF',
+  },
+  dayTextDisabled: {
+    color: Colors.light.textSecondary,
+  },
+  sectionLabel: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  checkRow: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  dateChip: {
+    alignSelf: 'flex-start',
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.round,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  dateChipText: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  loadingState: {
+    minHeight: 180,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+  },
+  emptyState: {
+    minHeight: 160,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    padding: Spacing.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+  },
+  emptyTitle: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '600',
+    color: Colors.light.text,
+    textAlign: 'center',
+  },
+  emptyBody: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.textSecondary,
+    textAlign: 'center',
+  },
+  statusCard: {
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    padding: Spacing.md,
+  },
+  status_stale: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  status_sample: {
+    backgroundColor: '#FFF7ED',
+    borderColor: '#FED7AA',
+  },
+  statusTitle: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  timeZone: {
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.light.textSecondary,
+  },
 });
