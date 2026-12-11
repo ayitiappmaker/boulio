@@ -404,7 +404,7 @@ async function runDatabaseChecks() {
         amount_usd, service_fee_usd, total_usd, sender_phone,
         created_at, checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt
       ) values (
-        '${guestC}', '${productId}', 'Digicel', 'airtime', 'Forged', '50937000099', 'Forged',
+        '${guestC}', '${productId}', 'Digicel', 'airtime', 'Forged', '50940000099', 'Forged',
         0.01, 0.01, 0.02, '+15551230005',
         now() - interval '48 hours', 'creating', 'client-forged', 9
       );
@@ -440,7 +440,7 @@ async function runDatabaseChecks() {
           amount_usd, service_fee_usd, total_usd, sender_phone,
           created_at, checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt
         ) values (
-          '${guestF}', '${productId}', 'Digicel', 'airtime', 'Forged', '50937000099', 'Forged',
+          '${guestF}', '${productId}', 'Digicel', 'airtime', 'Forged', '50940000099', 'Forged',
           0.01, 0.01, 0.02, '+15551230006',
           now() - interval '48 hours', 'creating', 'client-forged', 9
         )
@@ -589,7 +589,7 @@ function createOrder(userId: string, productId: string, senderPhone: string, sen
   const name = recipientName === null ? 'null' : `'${recipientName}'`;
   const result = asUser(userId, `
     select sender_phone || '|' || coalesce(sender_email, '') || '|' || recipient_name || '|' || coalesce(sender_phone_verified_at::text, '') || '|' || user_id::text || '|' || id::text
-    from public.create_topup_order('${productId}', '50937000099', ${name}, '${senderPhone}', ${email});
+    from public.create_topup_order('${productId}', '50940000099', ${name}, '${senderPhone}', ${email});
   `);
   if (result.status !== 0) {
     return { ok: false, error: result.stderr, id: '', senderPhone: '', senderEmail: '', recipientName: '', verifiedAt: '', userId: '' };
@@ -667,7 +667,7 @@ function createOrderAsync(userId: string, productId: string, senderPhone: string
       end $$;
       set role authenticated;
       select sender_phone || '|' || coalesce(sender_email, '') || '|' || recipient_name || '|' || coalesce(sender_phone_verified_at::text, '') || '|' || user_id::text || '|' || id::text
-      from public.create_topup_order('${productId}', '50937000099', null, '${senderPhone}', null);
+      from public.create_topup_order('${productId}', '50940000099', null, '${senderPhone}', null);
     `);
     child.stdin.end();
   });

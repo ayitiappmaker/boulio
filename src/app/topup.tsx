@@ -52,10 +52,13 @@ import { fetchMyProfile, isProfileRequiredError, upsertMyProfile, type ProfileRe
 import { getStoredUserMode, subscribeToUserModeChanges } from '@/lib/userMode';
 import { getRecipientReceivesLabel } from '@/lib/topupProductDisplay';
 import {
+  carrierConfirmationBinding,
   detectHaitiCarrierFromPhone,
+  hasUnresolvedCarrierMismatch,
   isValidHaitiMobilePhone,
   normalizeHaitiPhoneForDisplay,
   normalizeHaitiPhoneForFulfillment,
+  type CarrierConfirmation,
 } from '@/lib/carrierDetection';
 import type { Session } from '@supabase/supabase-js';
 import type { TopUpCarrier, TopUpProduct, UserMode } from '@/lib/types';
@@ -91,6 +94,7 @@ type AirtimeCopy = {
   confirmCarrier: string;
   carrierHelp: string;
   carrierChoiceMismatch: string;
+  confirmSelectedCarrier: string;
   amountTitle: string;
   bundleTitle: string;
   catalogSubtitle: string;
@@ -154,6 +158,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     confirmCarrier: 'Konfime operatè a',
     carrierHelp: 'Nou pa ka jwenn operatè a ak nimewo sa a. Chwazi Digicel oswa Natcom.',
     carrierChoiceMismatch: 'Nimewo a sanble se {{detected}}, men ou chwazi {{selected}}. Verifye operatè a.',
+    confirmSelectedCarrier: 'Konfime {{selected}} pou nimewo sa a',
     amountTitle: 'Chwazi kantite kredi a',
     bundleTitle: 'Chwazi yon pake entènèt',
     catalogSubtitle: 'Opsyon ki disponib pou',
@@ -215,6 +220,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     confirmCarrier: 'Confirm carrier',
     carrierHelp: 'We could not detect the carrier. Choose Digicel or Natcom.',
     carrierChoiceMismatch: 'This number looks like {{detected}}, but you chose {{selected}}. Check the carrier.',
+    confirmSelectedCarrier: 'Confirm {{selected}} for this number',
     amountTitle: 'Choose a credit amount',
     bundleTitle: 'Choose an internet bundle',
     catalogSubtitle: 'Available options for',
@@ -276,6 +282,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     confirmCarrier: 'Confirmer l’opérateur',
     carrierHelp: 'Nous n’avons pas détecté l’opérateur. Choisissez Digicel ou Natcom.',
     carrierChoiceMismatch: 'Ce numéro semble être {{detected}}, mais vous avez choisi {{selected}}. Vérifiez l’opérateur.',
+    confirmSelectedCarrier: 'Confirmer {{selected}} pour ce numéro',
     amountTitle: 'Choisir un montant de crédit',
     bundleTitle: 'Choisir un forfait internet',
     catalogSubtitle: 'Options disponibles pour',
@@ -337,6 +344,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     confirmCarrier: 'Confirmar operador',
     carrierHelp: 'No pudimos detectar el operador. Elige Digicel o Natcom.',
     carrierChoiceMismatch: 'Este número parece ser {{detected}}, pero elegiste {{selected}}. Revisa el operador.',
+    confirmSelectedCarrier: 'Confirmar {{selected}} para este número',
     amountTitle: 'Elegir monto de saldo',
     bundleTitle: 'Elegir un paquete de internet',
     catalogSubtitle: 'Opciones disponibles para',
@@ -398,6 +406,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     confirmCarrier: 'Confirmar operadora',
     carrierHelp: 'Não detectamos a operadora. Escolha Digicel ou Natcom.',
     carrierChoiceMismatch: 'Este número parece ser {{detected}}, mas você escolheu {{selected}}. Confira a operadora.',
+    confirmSelectedCarrier: 'Confirmar {{selected}} para este número',
     amountTitle: 'Escolher valor do crédito',
     bundleTitle: 'Escolher um pacote de internet',
     catalogSubtitle: 'Opções disponíveis para',
@@ -512,6 +521,7 @@ export default function TopUpScreen() {
   const [sendPaymentPhase, setSendPaymentPhase] = useState<PaymentAttemptPhase | null>(null);
   const [paymentDelivered, setPaymentDelivered] = useState(false);
   const [sendCarrierManual, setSendCarrierManual] = useState(false);
+  const [sendCarrierConfirmation, setSendCarrierConfirmation] = useState<CarrierConfirmation | null>(null);
 
   const requestModalVisible = requestedMode === 'request';
 
@@ -733,6 +743,11 @@ export default function TopUpScreen() {
   const carrierMismatch = Boolean(
     selectedSendProduct && confirmedSendCarrier && selectedSendProduct.carrier !== confirmedSendCarrier
   );
+  const unresolvedSendCarrierMismatch = hasUnresolvedCarrierMismatch({
+    phone: sendPhoneNumber,
+    selectedCarrier: confirmedSendCarrier,
+    confirmation: sendCarrierConfirmation,
+  });
   const requestPhoneValid = isValidHaitiMobilePhone(requestPhoneNumber);
   const detectedRequestCarrier = requestPhoneValid ? detectHaitiCarrierFromPhone(requestPhoneNumber) : null;
   const sendPhoneError = sendPhoneNumber.trim() && !sendPhoneValid ? copy.invalidPhone : null;
@@ -742,6 +757,7 @@ export default function TopUpScreen() {
     setSendStep(1);
     setSendCarrier(null);
     setSendCarrierManual(false);
+    setSendCarrierConfirmation(null);
     setProductSearch('');
     setSendProductType(requestedMode === 'data' ? 'data' : 'airtime');
     setSendPhoneNumber('');
@@ -843,6 +859,7 @@ export default function TopUpScreen() {
 
     setSendCarrier(carrier);
     setSendCarrierManual(true);
+    setSendCarrierConfirmation(null);
     setSendError(null);
   };
 
@@ -850,6 +867,7 @@ export default function TopUpScreen() {
     if (!sendPhoneNumber.trim() || !isValidHaitiMobilePhone(sendPhoneNumber)) {
       setSendCarrier(null);
       setSendCarrierManual(false);
+      setSendCarrierConfirmation(null);
       return;
     }
 
@@ -900,6 +918,7 @@ export default function TopUpScreen() {
     setSendPhoneNumber(recipient.phoneNumber);
     setSendCarrier(recipient.carrier);
     setSendCarrierManual(true);
+    setSendCarrierConfirmation(null);
     setSendError(null);
   };
 
@@ -1044,6 +1063,12 @@ export default function TopUpScreen() {
     if (code.includes('EMAIL_NOT_CONFIRMED')) {
       return t('guestEmailNotConfirmed');
     }
+    if (code.includes('CARRIER_MISMATCH_UNCONFIRMED')) {
+      return t('productCarrierMismatch', {
+        productCarrier: selectedSendProduct?.carrier ?? '',
+        detectedCarrier: detectHaitiCarrierFromPhone(sendPhoneNumber) ?? '',
+      });
+    }
     if (code.includes('GUEST_SESSION_UNAVAILABLE')) {
       return copy.paymentUnavailable;
     }
@@ -1075,6 +1100,25 @@ export default function TopUpScreen() {
     const effectiveCarrier = confirmedSendCarrier;
     if (!effectiveCarrier) {
       setSendError(t('confirmCarrier'));
+      return;
+    }
+
+    const carrierConfirmed =
+      detectHaitiCarrierFromPhone(sendPhoneNumber) !== null &&
+      detectHaitiCarrierFromPhone(sendPhoneNumber) !== effectiveCarrier;
+    if (
+      hasUnresolvedCarrierMismatch({
+        phone: sendPhoneNumber,
+        selectedCarrier: effectiveCarrier,
+        confirmation: sendCarrierConfirmation,
+      })
+    ) {
+      setSendError(
+        t('productCarrierMismatch', {
+          productCarrier: selectedSendProduct.carrier,
+          detectedCarrier: detectHaitiCarrierFromPhone(sendPhoneNumber) ?? effectiveCarrier,
+        })
+      );
       return;
     }
 
@@ -1127,6 +1171,7 @@ export default function TopUpScreen() {
             recipientName: sendRecipientName.trim() || null,
             senderPhone: normalizedSenderPhone,
             senderEmail: normalizedSenderEmail.email,
+            carrierConfirmed,
           }),
         requestPayment: async (orderId) => {
           const payment = await createPaymentForTopUpOrder(orderId);
@@ -1480,6 +1525,7 @@ export default function TopUpScreen() {
                       onChangeText={(value) => {
                         setSendPhoneNumber(value);
                         setSendSelectedRecipientId(null);
+                        setSendCarrierConfirmation(null);
                         setSendError(null);
                         setSendPaymentNotice(null);
                       }}
@@ -1538,6 +1584,7 @@ export default function TopUpScreen() {
                           onPress={() => {
                             setSendCarrier(null);
                             setSendCarrierManual(true);
+                            setSendCarrierConfirmation(null);
                           }}
                           style={styles.carrierChangeButton}>
                           <Text style={styles.carrierChangeText}>{copy.change}</Text>
@@ -1554,11 +1601,26 @@ export default function TopUpScreen() {
                     <ChipSelector value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
                   ) : null}
                   {sendCarrierManual && detectedSendCarrier && confirmedSendCarrier !== detectedSendCarrier ? (
-                    <Text accessibilityRole="alert" style={styles.warningText}>
-                      {copy.carrierChoiceMismatch
-                        .replace('{{detected}}', detectedSendCarrier)
-                        .replace('{{selected}}', confirmedSendCarrier ?? '')}
-                    </Text>
+                    <>
+                      <Text accessibilityRole="alert" style={styles.warningText}>
+                        {copy.carrierChoiceMismatch
+                          .replace('{{detected}}', detectedSendCarrier)
+                          .replace('{{selected}}', confirmedSendCarrier ?? '')}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          if (!confirmedSendCarrier) {
+                            return;
+                          }
+                          setSendCarrierConfirmation(carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier));
+                        }}
+                        style={styles.carrierChangeButton}>
+                        <Text style={styles.carrierChangeText}>
+                          {copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier ?? '')}
+                        </Text>
+                      </Pressable>
+                    </>
                   ) : null}
                   {isSignedIn && sendRecipientName.trim() && sendPhoneValid && confirmedSendCarrier ? (
                     <RecipientSaveToggle
@@ -1591,7 +1653,7 @@ export default function TopUpScreen() {
                           setSendStep(3);
                         })();
                       }}
-                      disabled={!senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier}
+                      disabled={!senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || unresolvedSendCarrierMismatch}
                       style={styles.actionButtonFlex}
                     />
                   </View>
@@ -1667,7 +1729,7 @@ export default function TopUpScreen() {
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => setSendStep(4)}
-                      disabled={!selectedSendProduct || carrierMismatch || sendCheckoutBlocked}
+                      disabled={!selectedSendProduct || carrierMismatch || unresolvedSendCarrierMismatch || sendCheckoutBlocked}
                       style={styles.actionButtonFlex}
                     />
                   </View>
@@ -1721,7 +1783,7 @@ export default function TopUpScreen() {
                               : copy.continueToPayment
                         }
                         onPress={() => void (sendPaymentPhase === 'processing' ? refreshPaymentStatus() : confirmSendOrder())}
-                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch}
+                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}
                         style={styles.actionButtonFlex}
                       />
                     )}

@@ -44,6 +44,38 @@ export function detectHaitiCarrierFromPhone(phone: string): HaitiCarrier | null 
   return null;
 }
 
+export type CarrierConfirmation = {
+  phone: string;
+  carrier: HaitiCarrier;
+};
+
+export function carrierConfirmationBinding(phone: string, carrier: HaitiCarrier): CarrierConfirmation | null {
+  const normalized = normalizeHaitiPhoneForFulfillment(phone);
+  if (!normalized) {
+    return null;
+  }
+
+  return { phone: normalized, carrier };
+}
+
+export function hasUnresolvedCarrierMismatch(input: {
+  phone: string;
+  selectedCarrier: HaitiCarrier | null;
+  confirmation: CarrierConfirmation | null;
+}) {
+  const detected = detectHaitiCarrierFromPhone(input.phone);
+  if (!detected || !input.selectedCarrier || detected === input.selectedCarrier) {
+    return false;
+  }
+
+  const binding = carrierConfirmationBinding(input.phone, input.selectedCarrier);
+  if (!binding || !input.confirmation) {
+    return true;
+  }
+
+  return input.confirmation.phone !== binding.phone || input.confirmation.carrier !== binding.carrier;
+}
+
 function normalizeHaitiLocalDigits(phone: string) {
   const digits = phone.replace(/\D/g, '');
 
