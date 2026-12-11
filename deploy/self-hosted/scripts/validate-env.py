@@ -230,8 +230,11 @@ def main() -> None:
     if sandbox:
         require_sandbox(values)
     else:
-        if values.get("ENABLE_ANONYMOUS_USERS", "false").lower() == "true":
-            raise SystemExit("ENABLE_ANONYMOUS_USERS must stay false outside the sandbox.")
+        # Missing or empty stays disabled. Production enables guest checkout
+        # only when this value is explicitly true.
+        anonymous_users = values.get("ENABLE_ANONYMOUS_USERS", "false").strip().lower()
+        if anonymous_users not in {"", "true", "false"}:
+            raise SystemExit("ENABLE_ANONYMOUS_USERS must be true, false, or empty.")
         dtone_values = [
             values.get("DTONE_API_BASE_URL", ""),
             values.get("DTONE_API_USERNAME", ""),

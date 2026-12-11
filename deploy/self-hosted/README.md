@@ -199,17 +199,18 @@ chmod 0600 .env
 ```
 
 Do not use this environment or the localhost exception for production.
-Production validation rejects a loopback `SMTP_HOST`. It also rejects
-`ENABLE_ANONYMOUS_USERS=true`. Anonymous sign-in belongs only to the sandbox
-below.
+Production validation rejects a loopback `SMTP_HOST`. Anonymous sign-in stays
+off unless the production `.env` sets `ENABLE_ANONYMOUS_USERS=true`. The
+committed example and the Compose default stay `false`.
 
 ## Isolated transaction sandbox
 
 This prepares one loopback stack for a later guest airtime experiment. It does
 not take a payment and it does not call DT One. Production keeps its own
-volumes, network, container names, gateway port `8000`, and anonymous sign-in
-off. The sandbox uses port `8010`, the `boulio-sandbox-` volume prefix, the
-`boulio-sandbox-backend` network, and a database named `boulio_sandbox`.
+volumes, network, container names, and gateway port `8000`. The Compose
+default leaves anonymous sign-in off. The sandbox uses port `8010`, the
+`boulio-sandbox-` volume prefix, the `boulio-sandbox-backend` network, and a
+database named `boulio_sandbox`.
 
 ```sh
 cd deploy/self-hosted
@@ -419,8 +420,9 @@ limiter. Password login and session refresh share one limiter. The burst of
 every per-client limiter except anonymous sign-in is fixed at 30 inside this
 GoTrue version; only the refill rate is configurable. SMS stays disabled.
 Anonymous sign-in stays off unless `ENABLE_ANONYMOUS_USERS` is true. The
-committed default is false, so production does not activate it. The 30-per-hour
-anonymous limit is already configured for an isolated stack that turns it on.
+committed default is false. Production turns it on only by setting that value
+explicitly. The 30-per-hour anonymous limit applies on any stack where the
+flag is true.
 
 | Limit | Pinned default | Configured value | What it limits |
 | --- | --- | --- | --- |
