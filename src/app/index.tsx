@@ -1,23 +1,43 @@
-import { useRouter } from 'expo-router';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { trackAnalyticsEvent } from '@/lib/analytics';
-import { type LanguageCode, useLanguage } from '@/lib/i18n';
+import { getCurrentSession } from '@/lib/auth';
+import { type LanguageCode, t, useLanguage } from '@/lib/i18n';
+import { maskPhoneNumber } from '@/lib/maskPhoneNumber';
+import { fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
 
 type HomeDestination = 'airtime' | 'results';
+
+const serviceIcons = {
+  airtime: { ios: 'iphone', android: 'smartphone', web: 'smartphone' },
+  results: { ios: 'list.number', android: 'format_list_numbered', web: 'format_list_numbered' },
+} as const;
 
 const homeCopy: Record<
   LanguageCode,
   {
     greeting: string;
+    returningGreeting: string;
     instruction: string;
+    returningInstruction: string;
+    savedTitle: string;
+    seeAll: string;
+    sendAgain: string;
     destinations: Record<HomeDestination, { title: string; description: string; hint: string }>;
   }
 > = {
   ht: {
-    greeting: 'Bonjou!',
+    greeting: 'Byenveni!',
+    returningGreeting: 'Byenveni ankò!',
     instruction: 'Kisa ou vle fè jodi a?',
+    returningInstruction: 'Kontinye voye minit byen vit.',
+    savedTitle: 'Moun mwen deja voye yo',
+    seeAll: 'Wè tout',
+    sendAgain: 'Voye ankò',
     destinations: {
       airtime: {
         title: 'Voye minit',
@@ -32,8 +52,13 @@ const homeCopy: Record<
     },
   },
   en: {
-    greeting: 'Hello!',
+    greeting: 'Welcome!',
+    returningGreeting: 'Welcome back!',
     instruction: 'What would you like to do today?',
+    returningInstruction: 'Continue sending minutes quickly.',
+    savedTitle: 'People you already send to',
+    seeAll: 'See all',
+    sendAgain: 'Send again',
     destinations: {
       airtime: {
         title: 'Phone credit and data',
@@ -48,8 +73,13 @@ const homeCopy: Record<
     },
   },
   fr: {
-    greeting: 'Bonjour !',
+    greeting: 'Bienvenue !',
+    returningGreeting: 'Bon retour !',
     instruction: 'Que souhaitez-vous faire aujourd’hui ?',
+    returningInstruction: 'Continuez à envoyer des minutes rapidement.',
+    savedTitle: 'Les personnes à qui vous envoyez déjà',
+    seeAll: 'Voir tout',
+    sendAgain: 'Envoyer à nouveau',
     destinations: {
       airtime: {
         title: 'Crédit et données',
@@ -64,8 +94,13 @@ const homeCopy: Record<
     },
   },
   es: {
-    greeting: '¡Hola!',
+    greeting: '¡Te damos la bienvenida!',
+    returningGreeting: '¡Qué bueno tenerte de vuelta!',
     instruction: '¿Qué quieres hacer hoy?',
+    returningInstruction: 'Sigue enviando minutos rápidamente.',
+    savedTitle: 'Personas a las que ya envías',
+    seeAll: 'Ver todo',
+    sendAgain: 'Enviar de nuevo',
     destinations: {
       airtime: {
         title: 'Saldo y datos',
@@ -80,8 +115,13 @@ const homeCopy: Record<
     },
   },
   pt: {
-    greeting: 'Olá!',
+    greeting: 'Boas-vindas!',
+    returningGreeting: 'Que bom ter você de volta!',
     instruction: 'O que você quer fazer hoje?',
+    returningInstruction: 'Continue enviando minutos rapidamente.',
+    savedTitle: 'Pessoas para quem você já envia',
+    seeAll: 'Ver tudo',
+    sendAgain: 'Enviar de novo',
     destinations: {
       airtime: {
         title: 'Crédito e dados',
@@ -103,6 +143,50 @@ export default function HomeScreen() {
   const { width } = useWindowDimensions();
   const copy = homeCopy[language];
   const twoColumns = width >= Layout.desktopBreakpoint;
+  const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
+  const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(true);
+  const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
+  const visibleRecipients = savedRecipients;
+  const hasSavedRecipients = !savedRecipientsLoading && !savedRecipientsError && visibleRecipients.length > 0;
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setSavedRecipientsLoading(true);
+
+      void (async () => {
+        try {
+          const session = await getCurrentSession();
+          if (!session?.user?.id) {
+            if (active) {
+              setSavedRecipients([]);
+              setSavedRecipientsError(null);
+            }
+            return;
+          }
+
+          const nextRecipients = await fetchSavedRecipients();
+          if (active) {
+            setSavedRecipients(nextRecipients);
+            setSavedRecipientsError(null);
+          }
+        } catch {
+          if (active) {
+            setSavedRecipients([]);
+            setSavedRecipientsError(t('savedRecipientsLoadFailed'));
+          }
+        } finally {
+          if (active) {
+            setSavedRecipientsLoading(false);
+          }
+        }
+      })();
+
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   return (
     <ScrollView
@@ -112,16 +196,85 @@ export default function HomeScreen() {
       <View style={styles.content}>
         <View style={styles.intro}>
           <Text accessibilityRole="header" style={styles.greeting}>
-            {copy.greeting}
+            {hasSavedRecipients ? copy.returningGreeting : copy.greeting}
           </Text>
-          <Text style={styles.instruction}>{copy.instruction}</Text>
+          <Text style={styles.instruction}>
+            {hasSavedRecipients ? copy.returningInstruction : copy.instruction}
+          </Text>
         </View>
+
+        {savedRecipientsLoading && visibleRecipients.length === 0 ? (
+          <ActivityIndicator accessibilityLabel={t('loadingSavedRecipients')} color={Colors.light.primary} />
+        ) : null}
+
+        {savedRecipientsError ? (
+          <Text accessibilityRole="alert" style={styles.errorText}>
+            {savedRecipientsError}
+          </Text>
+        ) : null}
+
+        {hasSavedRecipients ? (
+          <View style={styles.savedSection}>
+            <View style={styles.savedHeader}>
+              <Text style={styles.savedTitle}>{copy.savedTitle}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={copy.seeAll}
+                onPress={() => router.push({ pathname: '/account', params: { section: 'contacts' } })}
+                style={({ pressed }) => [styles.seeAllButton, pressed && styles.pressed]}>
+                <Text style={styles.seeAllText}>{copy.seeAll}</Text>
+                <SymbolView
+                  name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+                  size={16}
+                  tintColor={Colors.light.primary}
+                  style={styles.seeAllIcon}
+                />
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.recipientList}>
+              {visibleRecipients.map((recipient) => {
+                const maskedPhone = maskPhoneNumber(recipient.phoneNumber);
+                return (
+                  <View key={recipient.id} style={styles.recipientCard}>
+                    <View style={styles.recipientAvatar}>
+                      <SymbolView
+                        name={{ ios: 'person', android: 'person', web: 'person' }}
+                        size={22}
+                        tintColor={Colors.light.primary}
+                        style={styles.recipientIcon}
+                      />
+                    </View>
+                    <Text style={styles.recipientName}>{recipient.name}</Text>
+                    <Text style={styles.recipientMeta}>{maskedPhone}</Text>
+                    <Text style={styles.recipientMeta}>{recipient.carrier}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${copy.sendAgain}. ${recipient.name}. ${recipient.carrier}. ${maskedPhone}`}
+                      onPress={() => {
+                        router.push({
+                          pathname: '/topup',
+                          params: { mode: 'airtime', recipient: recipient.id },
+                        });
+                      }}
+                      style={({ pressed }) => [styles.sendAgainButton, pressed && styles.pressed]}>
+                      <Text style={styles.sendAgainText}>{copy.sendAgain}</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         <View style={[styles.destinationList, twoColumns && styles.destinationListWide]}>
           {(['airtime', 'results'] as const).map((destination) => (
             <DestinationCard
               key={destination}
               {...copy.destinations[destination]}
+              icon={serviceIcons[destination]}
               wide={twoColumns}
               onPress={() => {
                 if (destination === 'airtime') {
@@ -144,12 +297,14 @@ function DestinationCard({
   title,
   description,
   hint,
+  icon,
   wide,
   onPress,
 }: {
   title: string;
   description: string;
   hint: string;
+  icon: { ios: 'iphone' | 'list.number'; android: 'smartphone' | 'format_list_numbered'; web: 'smartphone' | 'format_list_numbered' };
   wide: boolean;
   onPress: () => void;
 }) {
@@ -159,19 +314,20 @@ function DestinationCard({
       accessibilityLabel={`${title}. ${description}`}
       accessibilityHint={hint}
       onPress={onPress}
-      style={({ pressed, hovered }) => [
-        styles.destinationCard,
-        wide && styles.destinationCardWide,
-        hovered && styles.hovered,
-        pressed && styles.pressed,
-      ]}>
+      style={({ pressed }) => [styles.destinationCard, wide && styles.destinationCardWide, pressed && styles.pressed]}>
+      <View style={styles.destinationIconTile}>
+        <SymbolView name={icon} size={24} tintColor={Colors.light.primary} style={styles.destinationIcon} />
+      </View>
       <View style={styles.destinationText}>
         <Text style={styles.destinationTitle}>{title}</Text>
         <Text style={styles.destinationDescription}>{description}</Text>
       </View>
-      <Text accessibilityElementsHidden importantForAccessibility="no" style={styles.chevron}>
-        ›
-      </Text>
+      <SymbolView
+        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+        size={22}
+        tintColor={Colors.light.textSecondary}
+        style={styles.chevron}
+      />
     </Pressable>
   );
 }
@@ -180,7 +336,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.xxl,
+    paddingTop: Spacing.lg,
     paddingBottom: Spacing.xxxl,
     backgroundColor: Colors.light.background,
   },
@@ -188,22 +344,130 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: Layout.contentMaxWidth,
     alignSelf: 'center',
-    gap: Spacing.xxxl,
+    gap: Spacing.xl,
   },
   intro: {
     maxWidth: Layout.readingMaxWidth,
-    gap: Spacing.md,
+    gap: Spacing.xs,
   },
   greeting: {
     ...Typography.display,
     fontFamily: Fonts.semiBold,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   instruction: {
     ...Typography.body,
     fontFamily: Fonts.regular,
+    fontWeight: '400',
     maxWidth: Layout.readingMaxWidth,
     color: Colors.light.textSecondary,
+  },
+  errorText: {
+    ...Typography.body,
+    fontFamily: Fonts.regular,
+    color: Colors.light.accentRed,
+  },
+  savedSection: {
+    gap: Spacing.md,
+  },
+  savedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    flexWrap: 'wrap',
+  },
+  savedTitle: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 140,
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  seeAllButton: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  seeAllText: {
+    fontFamily: Fonts.medium,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: Colors.light.primary,
+  },
+  seeAllIcon: {
+    width: 16,
+    height: 16,
+  },
+  recipientList: {
+    gap: Spacing.sm,
+    paddingRight: Spacing.xs,
+  },
+  recipientCard: {
+    width: 168,
+    alignItems: 'center',
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  recipientAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.surfaceMuted,
+  },
+  recipientIcon: {
+    width: 22,
+    height: 22,
+  },
+  recipientName: {
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '500',
+    textAlign: 'center',
+    color: Colors.light.text,
+  },
+  recipientMeta: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '400',
+    textAlign: 'center',
+    color: Colors.light.textSecondary,
+  },
+  sendAgainButton: {
+    minHeight: 40,
+    marginTop: Spacing.xs,
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    borderRadius: Radius.round,
+    borderWidth: 1,
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.surface,
+  },
+  sendAgainText: {
+    fontFamily: Fonts.medium,
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: '500',
+    textAlign: 'center',
+    color: Colors.light.primary,
   },
   destinationList: {
     gap: Spacing.md,
@@ -213,12 +477,12 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
   },
   destinationCard: {
-    minHeight: 132,
+    minHeight: 96,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.lg,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.lg,
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.light.border,
@@ -227,33 +491,44 @@ const styles = StyleSheet.create({
   destinationCardWide: {
     flex: 1,
   },
+  destinationIconTile: {
+    width: 48,
+    height: 48,
+    flexShrink: 0,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.surfaceMuted,
+  },
+  destinationIcon: {
+    width: 24,
+    height: 24,
+  },
   destinationText: {
     flex: 1,
     minWidth: 0,
-    gap: Spacing.xs,
+    gap: 2,
   },
   destinationTitle: {
-    ...Typography.title,
-    fontFamily: Fonts.bold,
+    fontFamily: Fonts.medium,
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '500',
     color: Colors.light.text,
   },
   destinationDescription: {
-    ...Typography.body,
     fontFamily: Fonts.regular,
+    fontSize: 15,
+    lineHeight: 21,
+    fontWeight: '400',
     color: Colors.light.textSecondary,
   },
   chevron: {
-    fontFamily: Fonts.regular,
+    width: 22,
+    height: 22,
     flexShrink: 0,
-    fontSize: 30,
-    lineHeight: 34,
-    color: Colors.light.textSecondary,
-  },
-  hovered: {
-    borderColor: '#CBD2DC',
   },
   pressed: {
     opacity: 0.72,
-    transform: [{ scale: 0.99 }],
   },
 });
