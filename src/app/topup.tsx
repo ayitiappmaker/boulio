@@ -1482,7 +1482,7 @@ export default function TopUpScreen() {
                     }}
                   />
                 </View>
-                <PrimaryButton label={copy.back} onPress={() => router.back()} />
+                <PrimaryButton label={copy.back} onPress={() => router.back()} variant="secondary" />
               </SectionCard>
             ) : null}
 
@@ -1631,7 +1631,7 @@ export default function TopUpScreen() {
                   ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionRow}>
-                    <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} style={styles.actionButtonFlex} />
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} variant="secondary" style={styles.actionButtonFlex} />
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => {
@@ -1725,7 +1725,7 @@ export default function TopUpScreen() {
                     )}
                   </View>
                   <View style={styles.actionRow}>
-                    <PrimaryButton label={copy.back} onPress={() => setSendStep(2)} style={styles.actionButtonFlex} />
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(2)} variant="secondary" style={styles.actionButtonFlex} />
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => setSendStep(4)}
@@ -1772,7 +1772,7 @@ export default function TopUpScreen() {
                   ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionRow}>
-                    <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} style={styles.actionButtonFlex} />
+                    <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} variant="secondary" style={styles.actionButtonFlex} />
                     {sendPaymentPhase === 'confirmed' ? null : (
                       <PrimaryButton
                         label={
@@ -1859,6 +1859,7 @@ export default function TopUpScreen() {
                         <PrimaryButton
                           label={t('backWithArrow')}
                           onPress={() => router.back()}
+                          variant="secondary"
                           style={styles.actionButtonFlex}
                         />
                         <PrimaryButton
@@ -1950,6 +1951,7 @@ export default function TopUpScreen() {
                             <PrimaryButton
                               label={t('backWithArrow')}
                               onPress={() => setRequestStep(2)}
+                              variant="secondary"
                               style={styles.actionButtonFlex}
                             />
                             <PrimaryButton
@@ -1969,6 +1971,7 @@ export default function TopUpScreen() {
                             <PrimaryButton
                               label={t('backWithArrow')}
                               onPress={() => setRequestStep(2)}
+                              variant="secondary"
                               style={styles.actionButtonFlex}
                             />
                             <PrimaryButton

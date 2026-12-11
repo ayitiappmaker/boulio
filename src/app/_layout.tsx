@@ -262,6 +262,12 @@ export default function RootLayout() {
                       <Text style={[styles.languageRowText, selected && styles.languageRowTextSelected]}>
                         {language.label}
                       </Text>
+                      <Text
+                        accessibilityElementsHidden
+                        importantForAccessibility="no"
+                        style={[styles.languageCheck, selected ? styles.languageCheckSelected : styles.languageCheckReserved]}>
+                        ✓
+                      </Text>
                       <Text style={[styles.languageRowCode, selected && styles.languageRowTextSelected]}>
                         {language.code.toUpperCase()}
                       </Text>
@@ -424,7 +430,22 @@ const styles = StyleSheet.create({
   },
   languageRowSelected: {
     borderColor: Colors.light.primary,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: Colors.light.primarySoft,
+  },
+  languageCheck: {
+    width: 18,
+    fontFamily: Fonts.bold,
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  languageCheckSelected: {
+    color: Colors.light.primary,
+    opacity: 1,
+  },
+  languageCheckReserved: {
+    opacity: 0,
   },
   languageRowText: {
     fontFamily: Fonts.medium,
@@ -443,6 +464,7 @@ const styles = StyleSheet.create({
   },
   languageRowTextSelected: {
     color: Colors.light.primary,
+    fontFamily: Fonts.semiBold,
   },
   closeButton: {
     alignSelf: 'flex-start',

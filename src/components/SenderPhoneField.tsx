@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing } from '@/constants/theme';
 import type { LanguageCode } from '@/lib/i18n';
 import { SENDER_COUNTRIES, senderCountryLabel, type SenderCountryCode } from '@/lib/senderPhone';
 
@@ -84,7 +84,9 @@ const styles = StyleSheet.create({
   },
   label: {
     color: Colors.light.text,
+    fontFamily: Fonts.semiBold,
     fontSize: 14,
+    lineHeight: 20,
     fontWeight: '600',
   },
   row: {
@@ -104,18 +106,21 @@ const styles = StyleSheet.create({
   },
   countryText: {
     color: Colors.light.text,
+    fontFamily: Fonts.bold,
     fontSize: 16,
+    lineHeight: 22,
     fontWeight: '700',
   },
   input: {
     flex: 1,
-    minHeight: 48,
+    minHeight: Layout.minTouchTarget,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.background,
     paddingHorizontal: Spacing.md,
     paddingVertical: 12,
+    fontFamily: Fonts.regular,
     fontSize: 16,
     color: Colors.light.text,
   },
@@ -126,7 +131,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   countryOption: {
-    minHeight: 44,
+    minHeight: Layout.minTouchTarget,
     justifyContent: 'center',
     paddingHorizontal: Spacing.md,
     backgroundColor: Colors.light.background,
@@ -136,9 +141,12 @@ const styles = StyleSheet.create({
   },
   countryOptionText: {
     color: Colors.light.text,
+    fontFamily: Fonts.regular,
     fontSize: 15,
+    lineHeight: 20,
   },
   countryOptionTextSelected: {
+    fontFamily: Fonts.bold,
     fontWeight: '700',
   },
   error: {

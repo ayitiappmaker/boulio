@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 import { getRecipientReceivesLabel } from '@/lib/topupProductDisplay';
 import type { TopUpProduct } from '@/lib/types';
 
@@ -127,6 +127,7 @@ const styles = StyleSheet.create({
     minHeight: 164,
   },
   detail: {
+    fontFamily: Fonts.semiBold,
     fontSize: 13,
     lineHeight: 18,
     color: Colors.light.textSecondary,
@@ -156,6 +157,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   carrierMarkText: {
+    fontFamily: Fonts.extraBold,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: '800',
@@ -178,6 +180,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.xs,
   },
   productMarkText: {
+    fontFamily: Fonts.extraBold,
     fontSize: 14,
     lineHeight: 18,
     fontWeight: '800',
@@ -187,6 +190,7 @@ const styles = StyleSheet.create({
     gap: Spacing.xs,
   },
   productName: {
+    fontFamily: Fonts.bold,
     fontSize: 16,
     lineHeight: 24,
     fontWeight: '700',
@@ -199,6 +203,7 @@ const styles = StyleSheet.create({
     gap: Spacing.xs,
   },
   total: {
+    fontFamily: Fonts.extraBold,
     fontSize: 18,
     lineHeight: 24,
     color: Colors.light.text,
@@ -210,6 +215,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     backgroundColor: Colors.light.surfaceAlt,
     color: Colors.light.textSecondary,
+    fontFamily: Fonts.bold,
     fontSize: 11,
     lineHeight: 14,
     fontWeight: '700',
@@ -217,20 +223,21 @@ const styles = StyleSheet.create({
   },
   selectedTag: {
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    color: '#D9DFE8',
+    color: '#FFFFFF',
   },
   selectedBadge: {
     alignSelf: 'flex-end',
     paddingHorizontal: Spacing.xs,
     paddingVertical: 3,
     borderRadius: Radius.sm,
-    backgroundColor: Colors.light.gold,
+    backgroundColor: Colors.light.surface,
   },
   selectedBadgePlaceholder: {
     opacity: 0,
   },
   selectedBadgeText: {
     color: Colors.light.primary,
+    fontFamily: Fonts.bold,
     fontSize: 11,
     lineHeight: 14,
     fontWeight: '700',

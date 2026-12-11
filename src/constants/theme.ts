@@ -9,6 +9,8 @@ const premiumLight = {
   textPrimary: '#142C28',
   textSecondary: '#52655E',
   textTertiary: '#71817B',
+  disabled: '#D9DDDB',
+  disabledText: '#3D4A46',
   primary: '#08664C',
   primaryPressed: '#064F3B',
   success: '#08664C',

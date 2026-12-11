@@ -2,7 +2,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { ChipSelector } from '@/components/ChipSelector';
 import { PrimaryButton } from '@/components/PrimaryButton';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 import type { UserMode } from '@/lib/types';
 import { t } from '@/lib/i18n';
 
@@ -93,6 +93,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
+    fontFamily: Fonts.semiBold,
     fontSize: 13,
     lineHeight: 18,
     fontWeight: '600',
@@ -106,10 +107,12 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     paddingHorizontal: Spacing.md,
     paddingVertical: 12,
+    fontFamily: Fonts.regular,
     fontSize: 16,
     color: Colors.light.text,
   },
   helper: {
+    fontFamily: Fonts.regular,
     fontSize: 14,
     lineHeight: 20,
     color: Colors.light.textSecondary,
