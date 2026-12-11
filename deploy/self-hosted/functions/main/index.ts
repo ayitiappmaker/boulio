@@ -1,5 +1,6 @@
 import * as jose from 'jsr:@panva/jose@6.3.0'
 import { emitLog, logInternal } from './logging.ts'
+import { startAutoReconcileLoop } from './auto-reconcile-loop.ts'
 import { startMemoryPressureLoop } from './memory-pressure.ts'
 
 // Vendored from Supabase self-hosted/v0.8.6 at
@@ -9,6 +10,7 @@ import { startMemoryPressureLoop } from './memory-pressure.ts'
 
 logInternal('main', 'info', 'main function started')
 startMemoryPressureLoop()
+startAutoReconcileLoop()
 
 addEventListener('unhandledrejection', (ev) => {
   // Without preventDefault(), a floating rejection destroys the main worker and the process exits.
@@ -50,6 +52,7 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'DTONE_TRANSACTIONS_PATH',
     'DTONE_TRANSACTION_LOOKUP_PATH',
     'BOULIO_AUTO_FULFILLMENT',
+    'BOULIO_AUTO_RECONCILE',
   ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,

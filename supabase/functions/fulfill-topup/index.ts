@@ -9,6 +9,7 @@
 // - DTONE_API_PASSWORD
 // - FULFILLMENT_ADMIN_SECRET
 // - BOULIO_AUTO_FULFILLMENT
+// - BOULIO_AUTO_RECONCILE
 //
 // This function validates a paid top-up order, loads the exact mapped DT One
 // product, normalizes the recipient phone, and either:
@@ -27,6 +28,9 @@
 // mode automatic is the first-send path used after a verified payment. It
 // stays off unless BOULIO_AUTO_FULFILLMENT=enabled, and it never recovers a
 // failed or already referenced order.
+// mode reconcile polls one already pending supplier reference with the same
+// Check Status GET. It stays off unless BOULIO_AUTO_RECONCILE=enabled. It
+// does not create a supplier transaction or change the payment.
 //
 // A failed paid order can be reconciled through check_status. check_status
 // never creates a supplier transaction. live_manual sends again only after a
@@ -38,6 +42,13 @@ import {
   isAutoFulfillmentEnabled,
   type SupplierSendResult,
 } from "../_shared/autoFulfillment.ts";
+import {
+  executeReconcileAttempt,
+  isAutoReconcileEnabled,
+  type ReconcileAuditRecord,
+  type ReconcileCheckResult,
+  type ReconcileOrderState,
+} from "../_shared/autoReconcile.ts";
 import {
   fulfillmentPreparationDecision,
   hasDtOneErrorCode,
@@ -51,11 +62,12 @@ import {
 
 type FulfillmentTargetType = "topup_order" | "data_request";
 type FulfillmentMode = "dry_run" | "live_manual" | "check_status" | "automatic";
+type RequestedMode = FulfillmentMode | "reconcile";
 
 type FulfillTopupRequest = {
   target_type?: FulfillmentTargetType;
   target_id?: string;
-  mode?: FulfillmentMode;
+  mode?: RequestedMode;
 };
 
 type TopUpOrderRow = {
@@ -312,7 +324,8 @@ Deno.serve(async (req) => {
     (mode !== "dry_run" &&
       mode !== "live_manual" &&
       mode !== "check_status" &&
-      mode !== "automatic")
+      mode !== "automatic" &&
+      mode !== "reconcile")
   ) {
     return jsonResponse(
       400,
@@ -320,7 +333,7 @@ Deno.serve(async (req) => {
         targetId ?? "unknown",
         false,
         "INVALID_REQUEST",
-        "target_type must be topup_order, mode must be dry_run, live_manual, check_status, or automatic, and target_id is required.",
+        "target_type must be topup_order, mode must be dry_run, live_manual, check_status, automatic, or reconcile, and target_id is required.",
       ),
       corsHeaders,
     );
@@ -401,6 +414,10 @@ Deno.serve(async (req) => {
       ),
       corsHeaders,
     );
+  }
+
+  if (mode === "reconcile") {
+    return runAutomaticStatusReconcile(baseUrl, serviceRoleKey, order, targetId);
   }
 
   const readiness = await prepareFulfillment(
@@ -778,6 +795,250 @@ async function sendAutomaticSupplier(
   } catch {
     return { kind: "ambiguous", code: "FULFILLMENT_UNCONFIRMED" };
   }
+}
+
+function reconcileOrderState(order: TopUpOrderRow): ReconcileOrderState {
+  return {
+    id: order.id,
+    payment_status: order.payment_status,
+    status: order.status,
+    supplier_status: order.supplier_status,
+    supplier_reference: order.supplier_reference,
+  };
+}
+
+async function runAutomaticStatusReconcile(
+  baseUrl: string,
+  serviceRoleKey: string,
+  order: TopUpOrderRow,
+  targetId: string,
+) {
+  if (!isAutoReconcileEnabled(Deno.env.get("BOULIO_AUTO_RECONCILE"))) {
+    return jsonResponse(
+      409,
+      {
+        ok: false,
+        code: "AUTOMATION_DISABLED",
+        target_id: targetId,
+        lookup_performed: false,
+      },
+      corsHeaders,
+    );
+  }
+
+  const audits = await fetchReconcileAudits(baseUrl, serviceRoleKey, targetId);
+  if (!audits) {
+    return jsonResponse(
+      200,
+      {
+        ok: false,
+        code: "AUDIT_READ_FAILED",
+        target_id: targetId,
+        lookup_performed: false,
+        payment_status: order.payment_status,
+        supplier_reference: order.supplier_reference,
+      },
+      corsHeaders,
+    );
+  }
+
+  const result = await executeReconcileAttempt({
+    now: Date.now(),
+    order: reconcileOrderState(order),
+    audits,
+    reconfirm: async () => {
+      const fresh = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+      return fresh ? reconcileOrderState(fresh) : null;
+    },
+    beginAttempt: (supplierReference) =>
+      beginReconcileAudit(baseUrl, serviceRoleKey, order, supplierReference),
+    finishAttempt: (id, attempt) => finishReconcileAudit(baseUrl, serviceRoleKey, id, attempt),
+    checkStatus: (supplierReference) =>
+      checkPendingSupplierStatus(baseUrl, serviceRoleKey, targetId, supplierReference),
+  });
+
+  return jsonResponse(
+    200,
+    {
+      ok: result.code === "SUPPLIER_DELIVERED" || result.code === "SUPPLIER_PENDING" || result.code === "SUPPLIER_REJECTED",
+      code: result.code,
+      target_id: targetId,
+      lookup_performed: result.lookupCalled,
+      payment_status: result.paymentStatus,
+      supplier_reference: result.supplierReference,
+    },
+    corsHeaders,
+  );
+}
+
+async function fetchReconcileAudits(
+  baseUrl: string,
+  serviceRoleKey: string,
+  targetId: string,
+): Promise<ReconcileAuditRecord[] | null> {
+  try {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/fulfillment_action_logs?action=eq.auto_reconcile&target_id=eq.${encodeURIComponent(targetId)}&select=target_id,supplier_reference,created_at,response_code&order=created_at.asc&limit=100`,
+      { headers: buildServiceHeaders(serviceRoleKey) },
+    );
+    if (!response.ok) {
+      await response.arrayBuffer().catch(() => undefined);
+      return null;
+    }
+    const rows = (await response.json().catch(() => null)) as ReconcileAuditRecord[] | null;
+    return Array.isArray(rows) ? rows : null;
+  } catch {
+    return null;
+  }
+}
+
+async function beginReconcileAudit(
+  baseUrl: string,
+  serviceRoleKey: string,
+  order: TopUpOrderRow,
+  supplierReference: string,
+): Promise<{ ok: true; id: string } | { ok: false }> {
+  try {
+    const response = await fetch(`${baseUrl}/rest/v1/fulfillment_action_logs`, {
+      method: "POST",
+      headers: {
+        ...buildServiceHeaders(serviceRoleKey),
+        Prefer: "return=representation",
+      },
+      body: JSON.stringify({
+        admin_user_id: null,
+        admin_email: null,
+        action: "auto_reconcile",
+        target_type: "topup_order",
+        target_id: order.id,
+        order_status_before: order.status,
+        supplier_status_before: order.supplier_status,
+        order_status_after: order.status,
+        supplier_status_after: order.supplier_status,
+        ok: false,
+        response_code: "reconcile_started",
+        response_message: "Status check started.",
+        supplier_reference: supplierReference,
+        dtone_transaction_id: null,
+        safe_response: { code: "reconcile_started" },
+      }),
+    });
+    if (!response.ok) {
+      await response.arrayBuffer().catch(() => undefined);
+      return { ok: false };
+    }
+    const rows = (await response.json().catch(() => null)) as Array<{ id?: string }> | null;
+    const id = rows?.[0]?.id;
+    return id ? { ok: true, id } : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function finishReconcileAudit(
+  baseUrl: string,
+  serviceRoleKey: string,
+  id: string,
+  attempt: { code: string; ok: boolean; orderStatus: string; supplierStatus: string; supplierReference: string },
+): Promise<{ ok: boolean }> {
+  try {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/fulfillment_action_logs?id=eq.${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        headers: {
+          ...buildServiceHeaders(serviceRoleKey),
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          order_status_after: attempt.orderStatus,
+          supplier_status_after: attempt.supplierStatus,
+          ok: attempt.ok,
+          response_code: attempt.code,
+          response_message: attempt.code.slice(0, 500),
+          supplier_reference: attempt.supplierReference,
+          safe_response: { code: attempt.code },
+        }),
+      },
+    );
+    if (!response.ok) {
+      await response.arrayBuffer().catch(() => undefined);
+      return { ok: false };
+    }
+    await response.arrayBuffer().catch(() => undefined);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function checkPendingSupplierStatus(
+  baseUrl: string,
+  serviceRoleKey: string,
+  targetId: string,
+  supplierReference: string,
+): Promise<ReconcileCheckResult> {
+  const fresh = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+  const paymentStatus = fresh?.payment_status ?? "paid";
+  const orderStatus = fresh?.status ?? "processing";
+  const supplierStatus = fresh?.supplier_status ?? "pending";
+  if (!fresh || (fresh.supplier_reference?.trim() ?? "") !== supplierReference) {
+    return {
+      lookupPerformed: false,
+      outcome: "finalize_rejected",
+      paymentStatus,
+      orderStatus,
+      supplierStatus,
+      supplierReference: fresh?.supplier_reference?.trim() || supplierReference,
+    };
+  }
+
+  const readiness = await prepareFulfillment(baseUrl, serviceRoleKey, fresh, targetId, "check_status");
+  if ("error" in readiness) {
+    return {
+      lookupPerformed: false,
+      outcome: "not_ready",
+      paymentStatus: fresh.payment_status,
+      orderStatus: fresh.status,
+      supplierStatus: fresh.supplier_status,
+      supplierReference,
+    };
+  }
+
+  const live = await runCheckStatusReconciliation(baseUrl, serviceRoleKey, readiness.prepared);
+  const after = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+  const settled = {
+    paymentStatus: after?.payment_status ?? fresh.payment_status,
+    orderStatus: after?.status ?? fresh.status,
+    supplierStatus: after?.supplier_status ?? fresh.supplier_status,
+    supplierReference: (after?.supplier_reference ?? fresh.supplier_reference ?? supplierReference).trim(),
+  };
+  if (!live.ok) {
+    const message = live.response.message.toLowerCase();
+    let outcome: ReconcileCheckResult["outcome"] = "request_failed";
+    if (message.includes("timed out")) {
+      outcome = "timeout";
+    } else if (live.response.code === "SUPPLIER_REQUEST_NOT_ACCEPTED") {
+      outcome = "not_accepted";
+    } else if (live.response.code === "SUPPLIER_STATUS_AMBIGUOUS") {
+      outcome = "ambiguous";
+    } else if (live.response.code === "FULFILLMENT_FINALIZE_FAILED") {
+      outcome = "finalize_rejected";
+    }
+    return { lookupPerformed: true, outcome, ...settled };
+  }
+
+  const nextSupplierStatus = live.response.order.supplier_status;
+  const outcome: ReconcileCheckResult["outcome"] =
+    nextSupplierStatus === "successful" ? "delivered" : nextSupplierStatus === "failed" ? "rejected" : "pending";
+  return {
+    lookupPerformed: true,
+    outcome,
+    paymentStatus: settled.paymentStatus,
+    orderStatus: live.response.order.status,
+    supplierStatus: nextSupplierStatus,
+    supplierReference: (live.response.order.supplier_reference ?? settled.supplierReference).trim(),
+  };
 }
 
 async function recordAutomaticFulfillmentAudit(
