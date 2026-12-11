@@ -459,7 +459,7 @@ export default function TopUpScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const params = useLocalSearchParams<{ mode?: string | string[] }>();
+  const params = useLocalSearchParams<{ mode?: string | string[]; recipient?: string | string[] }>();
   const language = useLanguage();
   const copy = airtimeCopy[language];
   const paymentLock = useRef(false);
@@ -486,6 +486,8 @@ export default function TopUpScreen() {
   const [sendCarrier, setSendCarrier] = useState<TopUpCarrier | null>(null);
   const [productSearch, setProductSearch] = useState('');
   const requestedMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
+  const requestedRecipientId = Array.isArray(params.recipient) ? params.recipient[0] : params.recipient;
+  const appliedHomeRecipientId = useRef<string | null>(null);
   const [sendProductType, setSendProductType] = useState<SendProductType>(
     requestedMode === 'data' ? 'data' : 'airtime'
   );
@@ -921,6 +923,21 @@ export default function TopUpScreen() {
     setSendCarrierConfirmation(null);
     setSendError(null);
   };
+
+  useEffect(() => {
+    if (!requestedRecipientId || appliedHomeRecipientId.current === requestedRecipientId) {
+      return;
+    }
+
+    const recipient = savedRecipients.find((item) => item.id === requestedRecipientId);
+    if (!recipient) {
+      return;
+    }
+
+    appliedHomeRecipientId.current = requestedRecipientId;
+    selectSendRecipient(recipient);
+    setSendStep(2);
+  }, [requestedRecipientId, savedRecipients]);
 
   const selectRequestRecipient = (recipient: SavedRecipientRecord) => {
     setRequestSelectedRecipientId(recipient.id);

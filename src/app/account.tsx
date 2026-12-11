@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { ChipSelector } from '@/components/ChipSelector';
 import { CompleteProfileForm, type ProfileFormValues } from '@/components/CompleteProfileForm';
@@ -23,11 +23,21 @@ type AccountSection = 'account' | 'activity' | 'contacts' | 'information' | 'lan
 
 export default function AccountScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ section?: string | string[] }>();
+  const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   useLanguage();
   const { width } = useWindowDimensions();
   const isDesktop = width >= Layout.desktopBreakpoint;
 
-  const [activeSection, setActiveSection] = useState<AccountSection>('account');
+  const [activeSection, setActiveSection] = useState<AccountSection>(
+    requestedSection === 'contacts' ? 'contacts' : 'account'
+  );
+
+  useEffect(() => {
+    if (requestedSection === 'contacts') {
+      setActiveSection('contacts');
+    }
+  }, [requestedSection]);
   const [session, setSession] = useState<Session | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
   const [signOutLoading, setSignOutLoading] = useState(false);
