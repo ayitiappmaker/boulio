@@ -172,15 +172,15 @@ function LotteryHome({
   return (
     <>
       <View style={styles.hero}>
-        <View style={styles.heroTop}>
-          <Text accessibilityRole="header" style={[styles.title, styles.titleFlex]}>{t('lotteryResultsHeading')}</Text>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.art}>
+        <View style={styles.heroCopy}>
+          <Text accessibilityRole="header" style={styles.title}>{t('lotteryResultsHeading')}</Text>
+          <Text style={styles.subtitle}>{t('lotteryResultsInstruction')}</Text>
+        </View>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.art}>
           <View style={styles.artWash} />
           <View style={styles.ballGreen}><Text style={styles.ballLight}>3</Text></View>
           <View style={styles.ballYellow}><Text style={styles.ballDark}>4</Text></View>
-          </View>
         </View>
-        <Text style={styles.subtitle}>{t('lotteryResultsInstruction')}</Text>
       </View>
       <View style={styles.cardList}>
         <NavigationCard
@@ -707,14 +707,15 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   hero: {
-    gap: Spacing.xs,
-    minWidth: 0,
-  },
-  heroTop: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
     minWidth: 0,
+  },
+  heroCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: Spacing.xs,
   },
   title: {
     ...Typography.display,
@@ -722,62 +723,62 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.light.text,
   },
-  titleFlex: {
-    flex: 1,
-    minWidth: 0,
-  },
   subtitle: {
     ...Typography.body,
     fontFamily: Fonts.regular,
     color: Colors.light.textSecondary,
   },
   art: {
-    width: 84,
-    height: 72,
+    width: 108,
+    height: 96,
     flexShrink: 0,
   },
   artWash: {
     position: 'absolute',
-    top: 4,
+    top: 8,
     right: 0,
-    width: 72,
-    height: 64,
-    borderRadius: 32,
+    width: 92,
+    height: 92,
+    borderRadius: 46,
     backgroundColor: Colors.light.primarySoft,
   },
   ballGreen: {
     position: 'absolute',
-    top: 8,
+    top: 6,
     left: 0,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 3,
+    borderColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.light.primary,
   },
   ballYellow: {
     position: 'absolute',
-    top: 22,
-    right: 4,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    top: 32,
+    right: 6,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 3,
+    borderColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.light.brandYellow,
   },
   ballLight: {
     fontFamily: Fonts.semiBold,
-    fontSize: 18,
-    lineHeight: 22,
+    fontSize: 24,
+    lineHeight: 28,
     fontWeight: '600',
     color: '#FFFFFF',
   },
   ballDark: {
     fontFamily: Fonts.semiBold,
-    fontSize: 18,
-    lineHeight: 22,
+    fontSize: 24,
+    lineHeight: 28,
     fontWeight: '600',
     color: Colors.light.text,
   },
