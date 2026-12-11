@@ -1,56 +1,111 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import Constants from 'expo-constants';
 
-import { ChipSelector } from '@/components/ChipSelector';
 import { CompleteProfileForm, type ProfileFormValues } from '@/components/CompleteProfileForm';
 import { PrimaryButton } from '@/components/PrimaryButton';
-import { SectionCard } from '@/components/SectionCard';
-import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { getCurrentSession, signOut, subscribeToSessionChanges } from '@/lib/auth';
 import { fetchMyActivity } from '@/lib/activity';
-import { deleteSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
+import {
+  calendarDate,
+  designExampleTransactions,
+  formatTransactionClock,
+  formatUsd,
+  groupTransactionsByDate,
+  toCustomerTransactionFromOrder,
+  toCustomerTransactionFromRequest,
+  type CustomerService,
+  type CustomerTransaction,
+  type TransactionCardStatus,
+  type TransactionFactStatus,
+} from '@/lib/customerTransactionStatus';
 import type { DataRequestRecord } from '@/lib/dataRequests';
-import { getFulfillmentStatusLabel, getTopUpOrderCustomerSummary } from '@/lib/fulfillment';
-import { getLanguage, supportedLanguages, setLanguage, t, useLanguage } from '@/lib/i18n';
+import { setLanguage, supportedLanguages, t, translate, useLanguage, type LanguageCode } from '@/lib/i18n';
+import { maskPhoneNumber } from '@/lib/maskPhoneNumber';
 import { fetchMyProfile, isProfileRequiredError, upsertMyProfile, type ProfileRecord } from '@/lib/profile';
-import { getStoredUserMode, setStoredUserMode, subscribeToUserModeChanges } from '@/lib/userMode';
+import { deleteSavedRecipient, fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
+import { getStoredUserMode, setStoredUserMode } from '@/lib/userMode';
 import type { TopUpOrderRecord } from '@/lib/topupOrders';
-import type { Session } from '@supabase/supabase-js';
 import type { UserMode } from '@/lib/types';
+import type { Session } from '@supabase/supabase-js';
 
-type AccountSection = 'account' | 'activity' | 'contacts' | 'information' | 'language' | 'help';
+type AccountView =
+  | 'home'
+  | 'transactions'
+  | 'detail'
+  | 'contacts'
+  | 'settings'
+  | 'support'
+  | 'privacy'
+  | 'information';
+
+const SUPPORT_EMAIL = 'support@boulio.app';
+const APP_VERSION = Constants.expoConfig?.version;
+
+const cardIcons = {
+  transactions: { ios: 'doc.text', android: 'receipt_long', web: 'receipt_long' },
+  contacts: { ios: 'person.crop.circle', android: 'contacts', web: 'contacts' },
+  language: { ios: 'globe', android: 'language', web: 'language' },
+  support: { ios: 'headphones', android: 'headset_mic', web: 'headset_mic' },
+  privacy: { ios: 'checkmark.shield', android: 'shield', web: 'shield' },
+} as const;
+
+const MONTHS: Record<LanguageCode, string[]> = {
+  ht: ['janvye', 'fevriye', 'mas', 'avril', 'me', 'jen', 'jiyè', 'out', 'septanm', 'oktòb', 'novanm', 'desanm'],
+  en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+  fr: ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'],
+  es: ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'],
+  pt: ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'],
+};
+
+const DESIGN_RECIPIENTS: SavedRecipientRecord[] = [
+  {
+    id: 'example-contact-1',
+    userId: null,
+    name: 'Egzanp 1',
+    carrier: 'Digicel',
+    phoneNumber: '+509 0000 0001',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: null,
+  },
+  {
+    id: 'example-contact-2',
+    userId: null,
+    name: 'Egzanp 2',
+    carrier: 'Natcom',
+    phoneNumber: '+509 0000 0002',
+    createdAt: '2026-01-02T00:00:00Z',
+    updatedAt: null,
+  },
+];
 
 export default function AccountScreen() {
+  'use no memo';
   const router = useRouter();
-  const params = useLocalSearchParams<{ section?: string | string[] }>();
-  const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
+  const params = useLocalSearchParams<{ section?: string | string[]; examples?: string | string[]; screen?: string | string[] }>();
+  const requestedSection = firstParam(params.section);
+  const requestedScreen = firstParam(params.screen);
+  const exampleMode = __DEV__ && firstParam(params.examples) === 'design';
   useLanguage();
-  const { width } = useWindowDimensions();
-  const isDesktop = width >= Layout.desktopBreakpoint;
 
-  const [activeSection, setActiveSection] = useState<AccountSection>(
-    requestedSection === 'contacts' ? 'contacts' : 'account'
-  );
-
-  useEffect(() => {
-    if (requestedSection === 'contacts') {
-      setActiveSection('contacts');
-    }
-  }, [requestedSection]);
+  const [view, setView] = useState<AccountView>(requestedSection === 'contacts' ? 'contacts' : 'home');
   const [session, setSession] = useState<Session | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
   const [signOutLoading, setSignOutLoading] = useState(false);
-  const [activityTopUpOrders, setActivityTopUpOrders] = useState<TopUpOrderRecord[]>([]);
-  const [activityDataRequests, setActivityDataRequests] = useState<DataRequestRecord[]>([]);
+  const [orders, setOrders] = useState<TopUpOrderRecord[]>([]);
+  const [requests, setRequests] = useState<DataRequestRecord[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [activityError, setActivityError] = useState<string | null>(null);
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
+  const [exampleRecipients, setExampleRecipients] = useState(DESIGN_RECIPIENTS);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(false);
   const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
   const [recipientActionError, setRecipientActionError] = useState<string | null>(null);
   const [deletingRecipientId, setDeletingRecipientId] = useState<string | null>(null);
-  const [userMode, setUserMode] = useState<UserMode>(() => getStoredUserMode());
+  const [selectedTransaction, setSelectedTransaction] = useState<CustomerTransaction | null>(null);
   const [profile, setProfile] = useState<ProfileRecord | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -64,10 +119,41 @@ export default function AccountScreen() {
     userMode: 'haiti_user',
   });
 
+  const registered = Boolean(session && !session.user.is_anonymous);
+  const transactions = exampleMode
+    ? designExampleTransactions()
+    : [
+        ...orders.map(toCustomerTransactionFromOrder),
+        ...requests.map(toCustomerTransactionFromRequest),
+      ];
+  const visibleRecipients = exampleMode ? exampleRecipients : savedRecipients;
+
+  useEffect(() => {
+    if (requestedSection === 'contacts') {
+      setView('contacts');
+    }
+  }, [requestedSection]);
+
+  useEffect(() => {
+    if (!exampleMode || !isAccountView(requestedScreen) || requestedScreen === 'information') {
+      return;
+    }
+    setView(requestedScreen);
+    if (requestedScreen === 'detail') {
+      setSelectedTransaction(designExampleTransactions()[0] ?? null);
+    }
+  }, [exampleMode, requestedScreen]);
+
   const refreshActivity = useCallback(() => {
+    if (exampleMode) {
+      setActivityLoading(false);
+      setActivityError(null);
+      return undefined;
+    }
+
     if (!session) {
-      setActivityTopUpOrders([]);
-      setActivityDataRequests([]);
+      setOrders([]);
+      setRequests([]);
       setActivityError(null);
       setActivityLoading(false);
       return undefined;
@@ -79,139 +165,61 @@ export default function AccountScreen() {
 
     void fetchMyActivity()
       .then((nextActivity) => {
-        if (active) {
-          setActivityTopUpOrders(nextActivity.topUpOrders);
-          setActivityDataRequests(nextActivity.dataRequests);
-          setActivityError(null);
-        }
+        if (!active) return;
+        setOrders(nextActivity.topUpOrders);
+        setRequests(nextActivity.dataRequests);
+        setActivityError(null);
       })
       .catch(() => {
-        if (active) {
-          setActivityTopUpOrders([]);
-          setActivityDataRequests([]);
-          setActivityError(t('activityLoadFailed'));
-        }
+        if (!active) return;
+        setOrders([]);
+        setRequests([]);
+        setActivityError(t('activityLoadFailed'));
       })
       .finally(() => {
-        if (active) {
-          setActivityLoading(false);
-        }
+        if (active) setActivityLoading(false);
       });
 
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [exampleMode, session]);
 
   useEffect(() => {
     let active = true;
-
     void getCurrentSession()
       .then((nextSession) => {
-        if (active) {
-          setSession(nextSession);
-        }
+        if (active) setSession(nextSession);
       })
       .catch(() => {
-        if (active) {
-          setSession(null);
-        }
+        if (active) setSession(null);
       })
       .finally(() => {
-        if (active) {
-          setLoadingSession(false);
-        }
+        if (active) setLoadingSession(false);
       });
 
-    const unsubscribe = subscribeToSessionChanges((nextSession) => {
-      setSession(nextSession);
-    });
-    const unsubscribeMode = subscribeToUserModeChanges(setUserMode);
-
+    const unsubscribe = subscribeToSessionChanges(setSession);
     return () => {
       active = false;
       unsubscribe();
-      unsubscribeMode();
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-
-    if (!session || session.user.is_anonymous) {
-      void Promise.resolve().then(() => {
-        if (!active) return;
-        setProfile(null);
-        setProfileLoading(false);
-        setProfileEditing(false);
-        setProfileMessage(null);
-        setProfileError(null);
-        setProfileForm({
-          fullName: '',
-          phoneNumber: '',
-          country: '',
-          userMode: 'haiti_user',
-        });
-      });
-      return () => { active = false; };
-    }
-
-    void Promise.resolve()
-      .then(() => {
-        if (active) setProfileLoading(true);
-        return fetchMyProfile();
-      })
-      .then((nextProfile) => {
-        if (!active) {
-          return;
-        }
-
-        setProfile(nextProfile);
-        setProfileForm(profileToFormValues(nextProfile));
-        setStoredUserMode(nextProfile?.userMode ?? getStoredUserMode());
-        setProfileEditing(!nextProfile || !isProfileCompleteRecord(nextProfile));
-      })
-      .catch(() => {
-        if (active) {
-          setProfile(null);
-          setProfileForm({
-            fullName: '',
-            phoneNumber: '',
-            country: '',
-            userMode: getStoredUserMode(),
-          });
-          setProfileEditing(true);
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setProfileLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [session]);
-
-  useFocusEffect(
-    useCallback(() => {
-      return refreshActivity();
-    }, [refreshActivity])
-  );
+  useFocusEffect(useCallback(() => refreshActivity(), [refreshActivity]));
 
   useEffect(() => {
     let active = true;
-
-    if (!session) {
+    if (exampleMode || !session) {
       void Promise.resolve().then(() => {
         if (!active) return;
-        setSavedRecipients([]);
+        if (!exampleMode) setSavedRecipients([]);
         setSavedRecipientsError(null);
         setRecipientActionError(null);
         setSavedRecipientsLoading(false);
       });
-      return () => { active = false; };
+      return () => {
+        active = false;
+      };
     }
 
     void Promise.resolve()
@@ -220,66 +228,80 @@ export default function AccountScreen() {
         return fetchSavedRecipients();
       })
       .then((nextRecipients) => {
-        if (active) {
-          setSavedRecipients(nextRecipients);
-          setSavedRecipientsError(null);
-        }
+        if (!active) return;
+        setSavedRecipients(nextRecipients);
+        setSavedRecipientsError(null);
       })
       .catch(() => {
-        if (active) {
-          setSavedRecipients([]);
-          setSavedRecipientsError(t('savedRecipientsLoadFailed'));
-        }
+        if (!active) return;
+        setSavedRecipients([]);
+        setSavedRecipientsError(t('savedRecipientsLoadFailed'));
       })
       .finally(() => {
-        if (active) {
-          setSavedRecipientsLoading(false);
-        }
+        if (active) setSavedRecipientsLoading(false);
       });
 
     return () => {
       active = false;
     };
-  }, [session]);
+  }, [exampleMode, session]);
 
-  const handleSignOut = async () => {
-    setSignOutLoading(true);
-
-    try {
-      await signOut();
-      setSession(null);
-      setProfile(null);
-      setProfileEditing(false);
-      setProfileMessage(null);
-      setProfileError(null);
-      setProfileForm({
-        fullName: '',
-        phoneNumber: '',
-        country: '',
-        userMode: 'haiti_user',
+  useEffect(() => {
+    let active = true;
+    if (!registered) {
+      void Promise.resolve().then(() => {
+        if (!active) return;
+        setProfile(null);
+        setProfileLoading(false);
+        setProfileEditing(false);
       });
-      setActivityTopUpOrders([]);
-      setActivityDataRequests([]);
-      setActivityError(null);
-      setSavedRecipients([]);
-      setSavedRecipientsError(null);
-      setRecipientActionError(null);
-      setActiveSection('account');
-    } catch {
-      // Keep sign-out failures quiet; the account screen remains usable.
-    } finally {
-      setSignOutLoading(false);
+      return () => {
+        active = false;
+      };
     }
+
+    void Promise.resolve()
+      .then(() => {
+        if (active) setProfileLoading(true);
+        return fetchMyProfile();
+      })
+      .then((nextProfile) => {
+        if (!active) return;
+        setProfile(nextProfile);
+        setProfileForm(profileToFormValues(nextProfile));
+        setStoredUserMode(nextProfile?.userMode ?? getStoredUserMode());
+        setProfileEditing(!nextProfile || !isProfileCompleteRecord(nextProfile));
+      })
+      .catch(() => {
+        if (!active) return;
+        setProfile(null);
+        setProfileEditing(true);
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [registered]);
+
+  const openTransaction = (transaction: CustomerTransaction) => {
+    setSelectedTransaction(transaction);
+    setView('detail');
   };
 
   const handleDeleteRecipient = async (recipientId: string) => {
-    setDeletingRecipientId(recipientId);
-
     setRecipientActionError(null);
+    if (exampleMode) {
+      setExampleRecipients((current) => current.filter((recipient) => recipient.id !== recipientId));
+      return;
+    }
 
+    setDeletingRecipientId(recipientId);
     try {
       await deleteSavedRecipient(recipientId);
-      setSavedRecipients((currentRecipients) => currentRecipients.filter((recipient) => recipient.id !== recipientId));
+      setSavedRecipients((current) => current.filter((recipient) => recipient.id !== recipientId));
     } catch {
       setRecipientActionError(t('recipientDeleteFailed'));
     } finally {
@@ -287,18 +309,26 @@ export default function AccountScreen() {
     }
   };
 
-  const handleProfileSave = async () => {
-    if (session?.user.is_anonymous) {
-      setProfileError(t('guestAccountBody'));
-      return;
+  const handleSignOut = async () => {
+    setSignOutLoading(true);
+    try {
+      await signOut();
+      setSession(null);
+      setProfile(null);
+      setOrders([]);
+      setRequests([]);
+      setSavedRecipients([]);
+      setView('home');
+    } catch {
+      // Keep the registered tools available if sign-out fails.
+    } finally {
+      setSignOutLoading(false);
     }
+  };
 
-    if (
-      !profileForm.fullName.trim() ||
-      !profileForm.phoneNumber.trim() ||
-      !profileForm.country.trim() ||
-      !profileForm.userMode
-    ) {
+  const handleProfileSave = async () => {
+    if (!registered) return;
+    if (!profileForm.fullName.trim() || !profileForm.phoneNumber.trim() || !profileForm.country.trim()) {
       setProfileError(t('profileRequiredForService'));
       return;
     }
@@ -306,7 +336,6 @@ export default function AccountScreen() {
     setProfileSaving(true);
     setProfileError(null);
     setProfileMessage(null);
-
     try {
       const nextProfile = await upsertMyProfile(profileForm);
       setProfile(nextProfile);
@@ -315,281 +344,632 @@ export default function AccountScreen() {
       setProfileEditing(false);
       setProfileMessage(t('profileSaved'));
     } catch (error) {
-      if (isProfileRequiredError(error)) {
-        setProfileError(t('profileRequiredForService'));
-      } else {
-        setProfileError(error instanceof Error ? error.message : t('profileRequiredForService'));
-      }
+      setProfileError(
+        isProfileRequiredError(error) || !(error instanceof Error)
+          ? t('profileRequiredForService')
+          : error.message
+      );
     } finally {
       setProfileSaving(false);
     }
   };
 
-  const openProfileEditor = () => {
-    setProfileForm(profileToFormValues(profile));
-    setProfileEditing(true);
-    setProfileMessage(null);
-    setProfileError(null);
-  };
-
-  const navigation: { key: AccountSection; label: string }[] = [
-    { key: 'account', label: t('myAccount') },
-    { key: 'activity', label: t('myActivity') },
-    { key: 'contacts', label: t('myContacts') },
-    { key: 'information', label: t('myInformation') },
-    { key: 'language', label: t('language') },
-    { key: 'help', label: t('help') },
-  ];
-
   return (
-    <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
-      <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.title}>{t('myAccount')}</Text>
-        <Text style={styles.subtitle}>{t('accountSubtitle')}</Text>
-      </View>
-
-      <View style={[styles.workspace, isDesktop && styles.workspaceDesktop]}>
-        <View
-          style={[
-            styles.navigation,
-            isDesktop && styles.navigationDesktop,
-            isDesktop && styles.navigationContentDesktop,
-          ]}>
-          {navigation.map((item) => {
-            const selected = activeSection === item.key;
-            return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                key={item.key}
-                onPress={() => setActiveSection(item.key)}
-                style={[
-                  styles.navigationItem,
-                  isDesktop && styles.navigationItemDesktop,
-                  selected && styles.navigationItemSelected,
-                ]}>
-                <Text style={[styles.navigationLabel, selected && styles.navigationLabelSelected]}>
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-          {session ? (
-            <Pressable
-              accessibilityRole="button"
-              disabled={signOutLoading}
-              onPress={handleSignOut}
-              style={[styles.navigationItem, isDesktop && styles.navigationItemDesktop]}>
-              <Text style={styles.signOutLabel}>{t('signOut')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.panel}>
-          {activeSection === 'account' ? (
-            <SectionCard title={t('myAccount')} subtitle={t('accountOverviewDetail')}>
-              {loadingSession ? (
-                <View accessibilityLiveRegion="polite" style={styles.loadingRow}>
-                  <ActivityIndicator color={Colors.light.primary} />
-                  <Text style={styles.helper}>{t('checkingSession')}</Text>
-                </View>
-              ) : session ? (
-                <View style={styles.profileSummary}>
-                  <SummaryRow label={t('email')} value={session.user.email ?? t('noEmailOnFile')} />
-                  {profile?.fullName ? <SummaryRow label={t('fullName')} value={profile.fullName} /> : null}
-                  <PrimaryButton label={t('myInformation')} onPress={() => setActiveSection('information')} style={styles.actionButton} />
-                </View>
-              ) : (
-                <View style={styles.emptyState}>
-                  <Text style={styles.sectionTitle}>{t('accountSignedOut')}</Text>
-                  <Text style={styles.helper}>{t('accountSignedOutDetail')}</Text>
-                </View>
-              )}
-            </SectionCard>
-          ) : null}
-
-          {activeSection === 'activity' ? (
-            <SectionCard title={t('myActivity')} subtitle={t('recentActivity')}>
-              {!session ? (
-                <EmptyState title={t('accountSignedOut')} body={t('signInToViewActivity')} />
-              ) : activityLoading ? (
-                <EmptyState title={t('myActivity')} body={t('loadingActivity')} />
-              ) : activityError ? (
-                <EmptyState title={t('myActivity')} body={activityError} />
-              ) : activityTopUpOrders.length === 0 && activityDataRequests.length === 0 ? (
-                <EmptyState title={t('myActivity')} body={t('noActivityYet')} />
-              ) : (
-                <View style={styles.activityList}>
-                  {[...mapTopUpActivity(activityTopUpOrders), ...mapDataRequestActivity(activityDataRequests)]
-                    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-                    .map((item) =>
-                      item.kind === 'topup_order' ? (
-                        <View key={item.id} style={styles.orderCard}>
-                          <View style={styles.orderCardHeader}>
-                            <View style={styles.orderCardHeaderCopy}>
-                              <Text style={styles.activityType}>{item.typeLabel}</Text>
-                              <Text style={styles.orderCardProduct}>{item.productName}</Text>
-                            </View>
-                            <View style={[styles.statusChip, statusToneStyles[item.statusTone]]}>
-                              <Text style={[styles.statusChipText, statusToneTextStyles[item.statusTone]]}>{item.statusLabel}</Text>
-                            </View>
-                          </View>
-                          <Text style={styles.orderCardSummary}>{item.statusDetail}</Text>
-                          <View style={styles.orderDetailGrid}>
-                            {item.detailRows.map((detail) => (
-                              <View key={`${item.id}-${detail.label}`} style={styles.orderDetailItem}>
-                                <Text style={styles.orderDetailLabel}>{detail.label}</Text>
-                                <Text style={styles.orderDetailValue}>{detail.value}</Text>
-                              </View>
-                            ))}
-                          </View>
-                        </View>
-                      ) : (
-                        <View key={item.id} style={styles.activityRow}>
-                          <View style={styles.activityRowMain}>
-                            <View style={styles.activityRowTop}>
-                              <Text style={styles.activityType}>{item.typeLabel}</Text>
-                              <Text style={styles.activityAmount}>{formatMoney(item.totalUsd)}</Text>
-                            </View>
-                            <Text style={styles.activitySubtitle}>{item.recipientPhone}</Text>
-                            <Text style={styles.activityDetail}>{item.productName}</Text>
-                            <View style={styles.activityMetaRow}>
-                              <Text style={styles.activityDate}>{formatDate(item.createdAt)}</Text>
-                              <Text style={styles.activityStatus}>{item.statusLabel}</Text>
-                            </View>
-                          </View>
-                        </View>
-                      )
-                    )}
-                </View>
-              )}
-            </SectionCard>
-          ) : null}
-
-          {activeSection === 'contacts' ? (
-            <SectionCard title={t('myContacts')} subtitle={t('savedRecipientsDetail')}>
-              {savedRecipientsError ? (
-                <Text accessibilityRole="alert" style={styles.errorText}>{savedRecipientsError}</Text>
-              ) : null}
-              {recipientActionError ? (
-                <Text accessibilityRole="alert" style={styles.errorText}>{recipientActionError}</Text>
-              ) : null}
-              {savedRecipientsLoading ? (
-                <EmptyState title={t('myContacts')} body={t('loadingSavedRecipients')} />
-              ) : savedRecipientsError ? null : savedRecipients.length === 0 ? (
-                <View style={styles.emptyState}>
-                  <Text style={styles.sectionTitle}>{t('noSavedRecipients')}</Text>
-                  <Text style={styles.helper}>{session ? t('addRecipient') : t('guestAccountBody')}</Text>
-                  {session ? (
-                    <PrimaryButton
-                      label={t('addRecipient')}
-                      onPress={() => router.push('/topup')}
-                      style={styles.actionButton}
-                    />
-                  ) : null}
-                </View>
-              ) : (
-                <View style={styles.list}>
-                  {savedRecipients.map((recipient) => (
-                    <View key={recipient.id} style={styles.recipientRow}>
-                      <View style={styles.rowMain}>
-                        <Text style={styles.rowTitle}>{recipient.name}</Text>
-                        <Text style={styles.rowSubtitle}>{recipient.carrier} · {recipient.phoneNumber}</Text>
-                      </View>
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={deletingRecipientId === recipient.id}
-                        onPress={() => handleDeleteRecipient(recipient.id)}
-                        style={styles.deleteButton}>
-                        <Text style={styles.deleteButtonText}>
-                          {deletingRecipientId === recipient.id ? t('loadingSavedRecipients') : t('deleteRecipient')}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </SectionCard>
-          ) : null}
-
-          {activeSection === 'information' ? (
-            <SectionCard
-              title={t('myInformation')}
-              subtitle={session?.user.is_anonymous ? t('guestAccountBody') : t('completeProfileToContinue')}>
-              {!session ? (
-                <View style={styles.emptyState}>
-                  <Text style={styles.sectionTitle}>{t('guestAccountTitle')}</Text>
-                  <Text style={styles.helper}>{t('guestAccountBody')}</Text>
-                </View>
-              ) : session.user.is_anonymous ? (
-                <View style={styles.emptyState}>
-                  <Text style={styles.sectionTitle}>{t('guestAccountTitle')}</Text>
-                  <Text style={styles.helper}>{t('guestAccountBody')}</Text>
-                </View>
-              ) : profileLoading ? (
-                <EmptyState title={t('myInformation')} body={t('loadingProfile')} />
-              ) : profileEditing || !isProfileCompleteRecord(profile) ? (
-                <View style={styles.stack}>
-                  {profileMessage ? <Text style={styles.successText}>{profileMessage}</Text> : null}
-                  {profileError ? <Text style={styles.errorText}>{profileError}</Text> : null}
-                  <CompleteProfileForm
-                    values={profileForm}
-                    onChange={(patch) => setProfileForm((current) => ({ ...current, ...patch }))}
-                    onSave={handleProfileSave}
-                    saving={profileSaving}
-                    submitLabel={t('saveProfile')}
-                    helper={t('profileRequiredForService')}
-                  />
-                  {isProfileCompleteRecord(profile) ? (
-                    <Pressable accessibilityRole="button" onPress={() => setProfileEditing(false)} style={styles.profileCancelButton}>
-                      <Text style={styles.profileCancelText}>{t('cancel')}</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : (
-                <View style={styles.profileSummary}>
-                  {profileMessage ? <Text style={styles.successText}>{profileMessage}</Text> : null}
-                  <SummaryRow label={t('fullName')} value={profile?.fullName || '—'} />
-                  <SummaryRow label={t('phoneNumber')} value={profile?.phoneNumber || '—'} />
-                  <SummaryRow label={t('country')} value={profile?.country || '—'} />
-                  <SummaryRow label={t('currentMode')} value={modeLabel(profile?.userMode ?? userMode)} />
-                  <PrimaryButton label={t('editProfile')} onPress={openProfileEditor} style={styles.actionButton} />
-                </View>
-              )}
-            </SectionCard>
-          ) : null}
-
-          {activeSection === 'language' ? (
-            <SectionCard title={t('language')} subtitle={t('languageDetail')}>
-              <ChipSelector
-                value={getLanguage()}
-                options={supportedLanguages.map((languageOption) => languageOption.code)}
-                onChange={setLanguage}
-                renderLabel={languageLabel}
-              />
-            </SectionCard>
-          ) : null}
-
-          {activeSection === 'help' ? (
-            <SectionCard title={t('help')} subtitle={t('supportQuestionsFeedback')}>
-              <View style={styles.supportCard}>
-                <Text selectable style={styles.rowTitle}>support@boulio.app</Text>
-              </View>
-            </SectionCard>
-          ) : null}
-        </View>
+    <ScrollView contentContainerStyle={styles.page} showsVerticalScrollIndicator={false}>
+      <View style={styles.content}>
+        {exampleMode ? <Text style={styles.exampleBanner}>{t('accountExampleBanner')}</Text> : null}
+        {view === 'home' ? (
+          <AccountHome
+            registered={registered}
+            onTransactions={() => setView('transactions')}
+            onContacts={() => setView('contacts')}
+            onSettings={() => setView('settings')}
+            onSupport={() => setView('support')}
+            onPrivacy={() => setView('privacy')}
+            onInformation={() => setView('information')}
+          />
+        ) : null}
+        {view === 'transactions' ? (
+          <TransactionHistory
+            loading={!exampleMode && (loadingSession || activityLoading)}
+            error={exampleMode ? null : activityError}
+            transactions={transactions}
+            onBack={() => setView('home')}
+            onOpen={openTransaction}
+          />
+        ) : null}
+        {view === 'detail' && selectedTransaction ? (
+          <TransactionDetail transaction={selectedTransaction} onBack={() => setView('transactions')} />
+        ) : null}
+        {view === 'contacts' ? (
+          <ContactsView
+            loading={!exampleMode && (loadingSession || savedRecipientsLoading)}
+            error={exampleMode ? null : savedRecipientsError}
+            actionError={recipientActionError}
+            recipients={visibleRecipients}
+            deletingRecipientId={deletingRecipientId}
+            onBack={() => setView('home')}
+            onAdd={() => router.push({ pathname: '/topup', params: { mode: 'airtime' } })}
+            onResend={(recipientId) => router.push({ pathname: '/topup', params: { mode: 'airtime', recipient: recipientId } })}
+            onDelete={handleDeleteRecipient}
+          />
+        ) : null}
+        {view === 'settings' ? <SettingsView onBack={() => setView('home')} /> : null}
+        {view === 'support' ? <SupportView onBack={() => setView('home')} /> : null}
+        {view === 'privacy' ? <PrivacyView onBack={() => setView('home')} /> : null}
+        {view === 'information' && registered ? (
+          <InformationView
+            email={session?.user.email ?? null}
+            loading={profileLoading}
+            editing={profileEditing || !isProfileCompleteRecord(profile)}
+            form={profileForm}
+            message={profileMessage}
+            error={profileError}
+            profile={profile}
+            saving={profileSaving}
+            signOutLoading={signOutLoading}
+            onBack={() => setView('home')}
+            onChange={(patch) => setProfileForm((current) => ({ ...current, ...patch }))}
+            onEdit={() => {
+              setProfileForm(profileToFormValues(profile));
+              setProfileEditing(true);
+            }}
+            onSave={handleProfileSave}
+            onSignOut={handleSignOut}
+          />
+        ) : null}
       </View>
     </ScrollView>
   );
 }
 
-function EmptyState({ title, body }: { title: string; body: string }) {
+function AccountHome({
+  registered,
+  onTransactions,
+  onContacts,
+  onSettings,
+  onSupport,
+  onPrivacy,
+  onInformation,
+}: {
+  registered: boolean;
+  onTransactions: () => void;
+  onContacts: () => void;
+  onSettings: () => void;
+  onSupport: () => void;
+  onPrivacy: () => void;
+  onInformation: () => void;
+}) {
+  'use no memo';
   return (
-    <View style={styles.emptyState}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      <Text style={styles.helper}>{body}</Text>
+    <>
+      <View style={styles.hero}>
+        <View style={styles.heroCopy}>
+          <Text accessibilityRole="header" style={styles.title}>{t('account')}</Text>
+          <Text style={styles.subtitle}>{t('accountServiceSubtitle')}</Text>
+        </View>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.art}>
+          <View style={styles.artWash} />
+          <View style={styles.personBadge}>
+            <SymbolView
+              name={{ ios: 'person.fill', android: 'person', web: 'person' }}
+              size={28}
+              tintColor={Colors.light.primary}
+              style={styles.personIcon}
+            />
+          </View>
+          <View style={styles.accentDot} />
+        </View>
+      </View>
+      <View style={styles.cardList}>
+        <NavigationCard description={t('accountTransactionsDetail')} icon={cardIcons.transactions} title={t('accountTransactionsTitle')} onPress={onTransactions} />
+        <NavigationCard description={t('accountContactsDetail')} icon={cardIcons.contacts} title={t('accountContactsTitle')} onPress={onContacts} />
+        <NavigationCard description={t('accountLanguageCardDetail')} icon={cardIcons.language} title={t('language')} onPress={onSettings} />
+        <NavigationCard description={t('accountSupportDetail')} icon={cardIcons.support} title={t('accountSupportTitle')} onPress={onSupport} />
+        <NavigationCard description={t('accountPrivacyDetail')} icon={cardIcons.privacy} title={t('accountPrivacyTitle')} onPress={onPrivacy} />
+        {registered ? (
+          <NavigationCard
+            description={t('accountOverviewDetail')}
+            icon={cardIcons.contacts}
+            title={t('accountRegisteredTools')}
+            onPress={onInformation}
+          />
+        ) : null}
+      </View>
+    </>
+  );
+}
+
+function TransactionHistory({
+  loading,
+  error,
+  transactions,
+  onBack,
+  onOpen,
+}: {
+  loading: boolean;
+  error: string | null;
+  transactions: CustomerTransaction[];
+  onBack: () => void;
+  onOpen: (transaction: CustomerTransaction) => void;
+}) {
+  'use no memo';
+  const language = useLanguage();
+  const groups = groupTransactionsByDate(transactions);
+  const locale = language === 'ht' ? 'ht-HT' : language;
+
+  return (
+    <>
+      <ScreenHeader title={t('accountTransactionsTitle')} onBack={onBack} />
+      <Text style={styles.subtitle}>{t('accountTransactionsSubtitle')}</Text>
+      {loading ? <LoadingState label={t('loadingActivity')} /> : null}
+      {!loading && error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+      {!loading && !error && transactions.length === 0 ? (
+        <Text style={styles.emptyText}>{t('accountNoTransactions')}</Text>
+      ) : null}
+      {!loading && !error ? groups.map((group) => (
+        <View key={group.key} style={styles.group}>
+          <Text style={styles.groupLabel}>
+            {group.kind === 'today'
+              ? t('lotteryToday')
+              : group.kind === 'yesterday'
+                ? t('lotteryYesterday')
+                : formatHistoricalDate(group.key, language)}
+          </Text>
+          {group.items.map((transaction) => (
+            <Pressable
+              accessibilityRole="button"
+              key={transaction.id}
+              onPress={() => onOpen(transaction)}
+              style={styles.transactionCard}>
+              <View style={styles.transactionTop}>
+                <Text style={styles.transactionTitle}>{serviceLabel(transaction.service)}</Text>
+                <Text style={styles.transactionAmount}>{formatUsd(transaction.totalUsd)}</Text>
+              </View>
+              <Text style={styles.transactionMeta}>{transaction.carrier} · {maskPhoneNumber(transaction.recipientPhone)}</Text>
+              <View style={styles.transactionBottom}>
+                <Text style={[styles.transactionStatus, statusTone(transaction.status.card)]}>{cardStatusLabel(transaction.status.card)}</Text>
+                <Text style={styles.transactionTime}>{formatTransactionClock(transaction.createdAt, locale)}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      )) : null}
+    </>
+  );
+}
+
+function TransactionDetail({
+  transaction,
+  onBack,
+}: {
+  transaction: CustomerTransaction;
+  onBack: () => void;
+}) {
+  'use no memo';
+  const language = useLanguage();
+  const locale = language === 'ht' ? 'ht-HT' : language;
+  const rows = [
+    { label: t('accountTransactionReference'), value: transaction.reference },
+    { label: t('accountPaymentAmount'), value: formatUsd(transaction.totalUsd) },
+    transaction.serviceFeeUsd > 0 ? { label: t('amount'), value: formatUsd(transaction.amountUsd) } : null,
+    transaction.serviceFeeUsd > 0 ? { label: t('serviceFee'), value: formatUsd(transaction.serviceFeeUsd) } : null,
+    { label: t('carrier'), value: transaction.carrier },
+    { label: t('accountRecipientNumber'), value: maskPhoneNumber(transaction.recipientPhone) },
+    { label: t('accountRecipientBenefit'), value: transaction.benefit },
+    { label: t('accountPaymentStatus'), value: paymentStatusLabel(transaction.status.payment) },
+    { label: t('accountDeliveryStatus'), value: deliveryStatusLabel(transaction.status.delivery) },
+    {
+      label: t('accountTransactionWhen'),
+      value: `${formatHistoricalDate(calendarDate(transaction.createdAt), language)} · ${formatTransactionClock(transaction.createdAt, locale)}`,
+    },
+  ].filter((row): row is { label: string; value: string } => Boolean(row?.value));
+
+  return (
+    <>
+      <ScreenHeader title={serviceLabel(transaction.service)} onBack={onBack} />
+      <View style={styles.detailCard}>
+        {rows.map((row) => (
+          <View key={row.label} style={styles.detailRow}>
+            <Text style={styles.detailLabel}>{row.label}</Text>
+            <Text selectable style={styles.detailValue}>{row.value}</Text>
+          </View>
+        ))}
+      </View>
+    </>
+  );
+}
+
+function ContactsView({
+  loading,
+  error,
+  actionError,
+  recipients,
+  deletingRecipientId,
+  onBack,
+  onAdd,
+  onResend,
+  onDelete,
+}: {
+  loading: boolean;
+  error: string | null;
+  actionError: string | null;
+  recipients: SavedRecipientRecord[];
+  deletingRecipientId: string | null;
+  onBack: () => void;
+  onAdd: () => void;
+  onResend: (recipientId: string) => void;
+  onDelete: (recipientId: string) => void;
+}) {
+  'use no memo';
+  return (
+    <>
+      <ScreenHeader title={t('accountContactsTitle')} onBack={onBack} />
+      <Text style={styles.subtitle}>{t('accountContactsSubtitle')}</Text>
+      {loading ? <LoadingState label={t('loadingSavedRecipients')} /> : null}
+      {!loading && error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+      {actionError ? <Text accessibilityRole="alert" style={styles.errorText}>{actionError}</Text> : null}
+      {!loading && !error && recipients.length === 0 ? (
+        <Text style={styles.emptyText}>{t('accountNoContacts')}</Text>
+      ) : null}
+      {!loading && !error ? (
+        <View style={styles.cardList}>
+          {recipients.map((recipient) => {
+            const maskedPhone = maskPhoneNumber(recipient.phoneNumber);
+            return (
+              <View key={recipient.id} style={styles.recipientCard}>
+                <View style={styles.recipientMain}>
+                  <View style={styles.iconTile}>
+                    <SymbolView
+                      name={{ ios: 'person', android: 'person', web: 'person' }}
+                      size={22}
+                      tintColor={Colors.light.primary}
+                      style={styles.icon}
+                    />
+                  </View>
+                  <View style={styles.navCopy}>
+                    <Text style={styles.navTitle}>{recipient.name}</Text>
+                    <Text style={styles.navDetail}>{maskedPhone}</Text>
+                    <Text style={styles.navDetail}>{recipient.carrier}</Text>
+                  </View>
+                </View>
+                <View style={styles.recipientActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t('accountSendAgain')}. ${recipient.name}. ${recipient.carrier}. ${maskedPhone}`}
+                    onPress={() => onResend(recipient.id)}
+                    style={styles.actionButton}>
+                    <Text style={styles.actionButtonText}>{t('accountSendAgain')}</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={deletingRecipientId === recipient.id}
+                    onPress={() => onDelete(recipient.id)}
+                    style={styles.actionButton}>
+                    <Text style={styles.deleteText}>
+                      {deletingRecipientId === recipient.id ? t('loadingSavedRecipients') : t('deleteRecipient')}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })}
+          <PrimaryButton label={t('accountAddContact')} onPress={onAdd} />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+function SettingsView({ onBack }: { onBack: () => void }) {
+  'use no memo';
+  const language = useLanguage();
+  const title = translate(language, 'accountSettingsTitle');
+  const subtitle = translate(language, 'accountSettingsSubtitle');
+  const about = translate(language, 'accountAbout');
+  const versionLabel = translate(language, 'accountVersion');
+
+  return (
+    <>
+      <ScreenHeader title={title} onBack={onBack} />
+      <Text style={styles.subtitle}>{subtitle}</Text>
+      <View style={styles.cardList}>
+        {supportedLanguages.map((option) => {
+          const selected = option.code === language;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              key={option.code}
+              onPress={() => setLanguage(option.code)}
+              style={[styles.languageRow, selected && styles.languageRowSelected]}>
+              <Text style={[styles.navTitle, selected && styles.languageLabelSelected]}>{option.label}</Text>
+              {selected ? (
+                <SymbolView
+                  name={{ ios: 'checkmark', android: 'check', web: 'check' }}
+                  size={20}
+                  tintColor={Colors.light.primary}
+                  style={styles.icon}
+                />
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </View>
+      <View style={styles.aboutCard}>
+        <Text style={styles.navTitle}>{about}</Text>
+        {APP_VERSION ? <Text style={styles.navDetail}>{versionLabel} {APP_VERSION}</Text> : null}
+      </View>
+    </>
+  );
+}
+
+function SupportView({ onBack }: { onBack: () => void }) {
+  'use no memo';
+  return (
+    <>
+      <ScreenHeader title={t('accountSupportTitle')} onBack={onBack} />
+      <Text style={styles.subtitle}>{t('accountSupportDetail')}</Text>
+      <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`)} style={styles.aboutCard}>
+        <Text style={styles.detailLabel}>{t('accountSupportEmail')}</Text>
+        <Text selectable style={styles.navTitle}>{SUPPORT_EMAIL}</Text>
+      </Pressable>
+    </>
+  );
+}
+
+function PrivacyView({ onBack }: { onBack: () => void }) {
+  'use no memo';
+  return (
+    <>
+      <ScreenHeader title={t('accountPrivacyTitle')} onBack={onBack} />
+      <Text style={styles.subtitle}>{t('accountPrivacyDetail')}</Text>
+      <View style={styles.aboutCard}>
+        <Text style={styles.navDetail}>{t('accountPrivacyUnavailable')}</Text>
+      </View>
+      <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`)} style={styles.aboutCard}>
+        <Text style={styles.detailLabel}>{t('accountSupportEmail')}</Text>
+        <Text selectable style={styles.navTitle}>{SUPPORT_EMAIL}</Text>
+      </Pressable>
+    </>
+  );
+}
+
+function InformationView({
+  email,
+  loading,
+  editing,
+  form,
+  message,
+  error,
+  profile,
+  saving,
+  signOutLoading,
+  onBack,
+  onChange,
+  onEdit,
+  onSave,
+  onSignOut,
+}: {
+  email: string | null;
+  loading: boolean;
+  editing: boolean;
+  form: ProfileFormValues;
+  message: string | null;
+  error: string | null;
+  profile: ProfileRecord | null;
+  saving: boolean;
+  signOutLoading: boolean;
+  onBack: () => void;
+  onChange: (patch: Partial<ProfileFormValues>) => void;
+  onEdit: () => void;
+  onSave: () => void;
+  onSignOut: () => void;
+}) {
+  'use no memo';
+  return (
+    <>
+      <ScreenHeader title={t('myInformation')} onBack={onBack} />
+      {loading ? <LoadingState label={t('loadingProfile')} /> : null}
+      {!loading && editing ? (
+        <View style={styles.cardList}>
+          {message ? <Text style={styles.successText}>{message}</Text> : null}
+          {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+          <CompleteProfileForm
+            helper={t('profileRequiredForService')}
+            saving={saving}
+            submitLabel={t('saveProfile')}
+            values={form}
+            onChange={onChange}
+            onSave={onSave}
+          />
+        </View>
+      ) : null}
+      {!loading && !editing ? (
+        <View style={styles.detailCard}>
+          {message ? <Text style={styles.successText}>{message}</Text> : null}
+          {email ? <DetailLine label={t('email')} value={email} /> : null}
+          <DetailLine label={t('fullName')} value={profile?.fullName || '—'} />
+          <DetailLine label={t('phoneNumber')} value={profile?.phoneNumber || '—'} />
+          <DetailLine label={t('country')} value={profile?.country || '—'} />
+          <PrimaryButton label={t('editProfile')} onPress={onEdit} />
+        </View>
+      ) : null}
+      <Pressable accessibilityRole="button" disabled={signOutLoading} onPress={onSignOut} style={styles.actionButton}>
+        <Text style={styles.deleteText}>{t('signOut')}</Text>
+      </Pressable>
+    </>
+  );
+}
+
+function DetailLine({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
     </View>
   );
+}
+
+function NavigationCard({
+  title,
+  description,
+  icon,
+  onPress,
+}: {
+  title: string;
+  description: string;
+  icon: (typeof cardIcons)[keyof typeof cardIcons];
+  onPress: () => void;
+}) {
+  'use no memo';
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${description}`} onPress={onPress} style={styles.navCard}>
+      <View style={styles.iconTile}>
+        <SymbolView name={icon} size={22} tintColor={Colors.light.primary} style={styles.icon} />
+      </View>
+      <View style={styles.navCopy}>
+        <Text style={styles.navTitle}>{title}</Text>
+        <Text style={styles.navDetail}>{description}</Text>
+      </View>
+      <SymbolView
+        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+        size={22}
+        tintColor={Colors.light.textSecondary}
+        style={styles.chevron}
+      />
+    </Pressable>
+  );
+}
+
+function ScreenHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  'use no memo';
+  return (
+    <View style={styles.headerRow}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('back')} onPress={onBack} style={styles.iconButton}>
+        <SymbolView
+          name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }}
+          size={24}
+          tintColor={Colors.light.text}
+          style={styles.icon}
+        />
+      </Pressable>
+      <Text accessibilityRole="header" style={styles.headerTitle}>{title}</Text>
+    </View>
+  );
+}
+
+function LoadingState({ label }: { label: string }) {
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.loadingRow}>
+      <ActivityIndicator color={Colors.light.primary} />
+      <Text style={styles.subtitle}>{label}</Text>
+    </View>
+  );
+}
+
+function serviceLabel(service: CustomerService) {
+
+  'use no memo';
+  if (service === 'airtime') return t('accountServiceAirtime');
+  if (service === 'data') return t('accountServiceData');
+  return t('dataRequest');
+}
+
+function cardStatusLabel(status: TransactionCardStatus) {
+
+  'use no memo';
+  switch (status) {
+    case 'payment_pending':
+      return t('accountPaymentPending');
+    case 'payment_received':
+      return t('accountPaymentReceived');
+    case 'payment_failed':
+      return t('accountPaymentFailed');
+    case 'delivery_processing':
+      return t('accountDeliveryProcessing');
+    case 'delivery_successful':
+      return t('accountDeliverySuccessful');
+    case 'delivery_failed':
+      return t('accountDeliveryFailed');
+    case 'refunded':
+      return t('accountRefunded');
+    case 'cancelled':
+      return t('accountCancelled');
+    case 'expired':
+      return t('accountExpired');
+  }
+}
+
+function paymentStatusLabel(status: TransactionFactStatus) {
+
+  'use no memo';
+  switch (status) {
+    case 'received':
+      return t('accountPaymentReceived');
+    case 'failed':
+      return t('accountPaymentFailed');
+    case 'refunded':
+      return t('accountRefunded');
+    default:
+      return t('accountPaymentPending');
+  }
+}
+
+function deliveryStatusLabel(status: TransactionFactStatus) {
+
+  'use no memo';
+  switch (status) {
+    case 'processing':
+      return t('accountDeliveryProcessing');
+    case 'successful':
+      return t('accountDeliverySuccessful');
+    case 'failed':
+      return t('accountDeliveryFailed');
+    case 'refunded':
+      return t('accountRefunded');
+    case 'cancelled':
+      return t('accountCancelled');
+    case 'expired':
+      return t('accountExpired');
+    default:
+      return t('accountDeliveryNotStarted');
+  }
+}
+
+function statusTone(status: TransactionCardStatus) {
+
+  'use no memo';
+  if (status === 'delivery_successful') return styles.statusSuccess;
+  if (status === 'delivery_failed' || status === 'payment_failed') return styles.statusDanger;
+  if (status === 'refunded' || status === 'cancelled' || status === 'expired') return styles.statusNeutral;
+  return styles.statusPending;
+}
+
+function formatHistoricalDate(isoDate: string, language: LanguageCode) {
+
+  'use no memo';
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const monthName = MONTHS[language][month - 1] ?? '';
+  if (language === 'en') return `${monthName} ${day}, ${year}`;
+  return `${day} ${monthName} ${year}`;
+}
+
+function firstParam(value: string | string[] | undefined) {
+
+  'use no memo';
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function isAccountView(value: string | undefined): value is AccountView {
+  return value === 'home'
+    || value === 'transactions'
+    || value === 'detail'
+    || value === 'contacts'
+    || value === 'settings'
+    || value === 'support'
+    || value === 'privacy'
+    || value === 'information';
 }
 
 function profileToFormValues(profile: ProfileRecord | null): ProfileFormValues {
@@ -602,566 +982,359 @@ function profileToFormValues(profile: ProfileRecord | null): ProfileFormValues {
 }
 
 function isProfileCompleteRecord(profile: ProfileRecord | null) {
-  return Boolean(
-    profile?.fullName.trim() &&
-      profile?.phoneNumber.trim() &&
-      profile?.country.trim() &&
-      profile?.userMode
-  );
-}
 
-type ActivityRowItem = {
-  id: string;
-  kind: 'topup_order' | 'data_request';
-  typeLabel: string;
-  recipientPhone: string;
-  productName: string;
-  totalUsd: number;
-  statusLabel: string;
-  statusDetail: string;
-  statusTone: 'neutral' | 'success' | 'warning' | 'danger';
-  detailRows: { label: string; value: string }[];
-  createdAt: string;
-};
-
-function mapTopUpActivity(orders: TopUpOrderRecord[]): ActivityRowItem[] {
-  return orders.map((order) => {
-    const summary = getTopUpOrderCustomerSummary({
-      status: order.status,
-      paymentStatus: order.paymentStatus,
-      supplierStatus: order.supplierStatus,
-    });
-
-    return {
-      id: `topup-${order.id}`,
-      kind: 'topup_order',
-      typeLabel: t('topUpOrder'),
-      recipientPhone: order.recipientPhone,
-      productName: order.productName,
-      totalUsd: order.totalUsd,
-      statusDetail: summary.detail,
-      statusLabel: summary.label,
-      statusTone: summary.tone,
-      detailRows: [
-        { label: t('carrier'), value: order.carrier },
-        { label: t('product'), value: order.productName },
-        { label: t('recipientPhone'), value: order.recipientPhone },
-        { label: t('amount'), value: formatMoney(order.amountUsd) },
-        { label: t('serviceFee'), value: formatMoney(order.serviceFeeUsd) },
-        { label: t('total'), value: formatMoney(order.totalUsd) },
-        { label: t('orderDate'), value: formatDate(order.createdAt) },
-        { label: t('status'), value: summary.label },
-      ],
-      createdAt: order.createdAt,
-    };
-  });
-}
-
-function mapDataRequestActivity(requests: DataRequestRecord[]): ActivityRowItem[] {
-  return requests.map((request) => ({
-    id: `request-${request.id}`,
-    kind: 'data_request',
-    typeLabel: t('dataRequest'),
-    recipientPhone: request.recipientPhone,
-    productName: request.bundleLabel ?? request.productName,
-    totalUsd: request.totalUsd,
-    statusLabel: getFulfillmentStatusLabel({
-      targetType: 'data_request',
-      publicStatus: request.publicStatus,
-      internalStatus: request.internalStatus,
-      paymentStatus: request.paymentStatus,
-      fulfillmentStatus: request.fulfillmentStatus,
-    }),
-    statusDetail: '',
-    statusTone: 'neutral',
-    detailRows: [],
-    createdAt: request.createdAt,
-  }));
-}
-
-function formatDate(value: string) {
-  return value.slice(0, 10);
-}
-
-function formatMoney(value: number) {
-  return `$${value.toFixed(2)}`;
-}
-
-function languageLabel(code: string) {
-  return supportedLanguages.find((language) => language.code === code)?.label ?? code;
-}
-
-function modeLabel(mode: UserMode) {
-  return mode === 'diaspora_supporter' ? t('diasporaSupporter') : t('haitiUser');
-}
-
-function SummaryRow({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.summaryRow}>
-      <Text style={styles.summaryLabel}>{label}</Text>
-      <Text style={styles.summaryValue}>{value}</Text>
-    </View>
-  );
+  'use no memo';
+  return Boolean(profile?.fullName.trim() && profile.phoneNumber.trim() && profile.country.trim() && profile.userMode);
 }
 
 const styles = StyleSheet.create({
-  container: {
+  page: {
     flexGrow: 1,
     width: '100%',
-    maxWidth: 1120,
-    alignSelf: 'center',
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.xl,
+    paddingTop: Spacing.lg,
     paddingBottom: 96,
-    gap: Spacing.xl,
     backgroundColor: Colors.light.background,
   },
-  header: {
-    gap: Spacing.xs,
-  },
-  title: {
-    fontSize: 32,
-    lineHeight: 39,
-    fontWeight: '700',
-    color: Colors.light.text,
-  },
-  subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
-    color: Colors.light.textSecondary,
-  },
-  workspace: {
-    gap: Spacing.lg,
-  },
-  workspaceDesktop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: Spacing.xl,
+  content: {
     width: '100%',
+    maxWidth: Layout.contentMaxWidth,
+    alignSelf: 'center',
+    gap: Spacing.md,
   },
-  navigation: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.xs,
-  },
-  navigationDesktop: {
-    width: 240,
-    flexShrink: 0,
-  },
-  navigationContentDesktop: {
-    flexDirection: 'column',
-  },
-  navigationItem: {
-    flexGrow: 1,
-    flexBasis: 140,
-    minHeight: Layout.minTouchTarget,
+  exampleBanner: {
+    fontFamily: Fonts.medium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.light.text,
+    backgroundColor: '#FBF6E4',
+    borderColor: '#F0E4B8',
+    borderWidth: 1,
     borderRadius: Radius.md,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
-    justifyContent: 'center',
   },
-  navigationItemSelected: {
-    backgroundColor: Colors.light.surfaceMuted,
-  },
-  navigationItemDesktop: {
-    width: '100%',
-    flexBasis: 'auto',
-    flexGrow: 0,
-  },
-  navigationLabel: {
-    fontSize: 16,
-    lineHeight: 23,
-    color: Colors.light.textSecondary,
-    fontWeight: '600',
-  },
-  navigationLabelSelected: {
-    color: Colors.light.primary,
-    fontWeight: '700',
-  },
-  signOutLabel: {
-    fontSize: 16,
-    lineHeight: 23,
-    color: Colors.light.danger,
-    fontWeight: '600',
-  },
-  panel: {
-    flex: 1,
+  hero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
     minWidth: 0,
   },
-  loadingRow: {
-    minHeight: 120,
+  heroCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: Spacing.xs,
+  },
+  title: {
+    ...Typography.display,
+    fontFamily: Fonts.semiBold,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  subtitle: {
+    ...Typography.body,
+    fontFamily: Fonts.regular,
+    color: Colors.light.textSecondary,
+  },
+  art: {
+    width: 92,
+    height: 92,
+    flexShrink: 0,
+  },
+  artWash: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    backgroundColor: Colors.light.primarySoft,
+  },
+  personBadge: {
+    position: 'absolute',
+    top: 22,
+    left: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: Colors.light.background,
+  },
+  personIcon: {
+    width: 28,
+    height: 28,
+  },
+  accentDot: {
+    position: 'absolute',
+    right: 8,
+    bottom: 10,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: Colors.light.brandYellow,
+    borderWidth: 2,
+    borderColor: Colors.light.background,
+  },
+  cardList: {
     gap: Spacing.sm,
   },
-  block: {
-    gap: Spacing.sm,
-  },
-  stack: {
-    gap: Spacing.sm,
-  },
-  label: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    color: Colors.light.textSecondary,
-  },
-  value: {
-    fontSize: 18,
-    lineHeight: 24,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  helper: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: Colors.light.textSecondary,
-  },
-  successText: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.success,
-    fontWeight: '600',
-  },
-  errorText: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.danger,
-    fontWeight: '600',
-  },
-  profileSummary: {
-    gap: Spacing.sm,
-  },
-  summaryRow: {
+  navCard: {
+    minHeight: 76,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.light.border,
-  },
-  summaryLabel: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-    flexShrink: 1,
-  },
-  summaryValue: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: Colors.light.text,
-    fontWeight: '600',
-    textAlign: 'right',
-    flexShrink: 1,
-  },
-  authCard: {
+    alignItems: 'center',
     gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
-    paddingHorizontal: 0,
     borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
   },
-  sectionTitle: {
+  iconTile: {
+    width: 44,
+    height: 44,
+    flexShrink: 0,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.primarySoft,
+  },
+  icon: {
+    width: 22,
+    height: 22,
+  },
+  navCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  navTitle: {
+    fontFamily: Fonts.semiBold,
     fontSize: 16,
     lineHeight: 22,
     fontWeight: '600',
     color: Colors.light.text,
   },
-  email: {
-    fontSize: 15,
-    lineHeight: 22,
-    color: Colors.light.text,
-    fontWeight: '600',
-  },
-  actionButton: {
-    marginTop: 2,
-    width: 'auto',
-    alignSelf: 'flex-start',
-    minWidth: 136,
-    minHeight: Layout.minTouchTarget,
-    paddingVertical: 10,
-    paddingHorizontal: Spacing.md,
-  },
-  list: {
-    gap: Spacing.sm,
-  },
-  activityList: {
-    borderTopWidth: 1,
-    borderTopColor: Colors.light.border,
-  },
-  orderCard: {
-    paddingVertical: Spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.light.border,
-    gap: Spacing.sm,
-  },
-  orderCardHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-  },
-  orderCardHeaderCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  orderCardProduct: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-  },
-  orderCardSummary: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-  },
-  orderDetailGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  orderDetailItem: {
-    minWidth: 140,
-    flexGrow: 1,
-    gap: 2,
-    paddingVertical: 4,
-  },
-  orderDetailLabel: {
-    fontSize: 11,
-    lineHeight: 14,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    color: Colors.light.textSecondary,
-    fontWeight: '700',
-  },
-  orderDetailValue: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.text,
-    fontWeight: '600',
-  },
-  activityRow: {
-    paddingVertical: Spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.light.border,
-  },
-  activityRowMain: {
-    gap: 4,
-  },
-  activityRowTop: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-  },
-  activityType: {
+  navDetail: {
+    fontFamily: Fonts.regular,
     fontSize: 14,
     lineHeight: 20,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  activityAmount: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  activitySubtitle: {
-    fontSize: 13,
-    lineHeight: 18,
     color: Colors.light.textSecondary,
   },
-  activityDetail: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
+  chevron: {
+    width: 22,
+    height: 22,
+    flexShrink: 0,
   },
-  activityMetaRow: {
+  headerRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-  },
-  activityDate: {
-    fontSize: 12,
-    lineHeight: 16,
-    color: Colors.light.textSecondary,
-  },
-  activityStatus: {
-    fontSize: 12,
-    lineHeight: 16,
-    color: Colors.light.primary,
-    fontWeight: '600',
-    textTransform: 'capitalize',
-  },
-  statusChip: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  statusChipText: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '700',
-  },
-  noticeCard: {
-    padding: Spacing.md,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.light.surfaceMuted,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    gap: 4,
-  },
-  noticeTitle: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  noticeBody: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-  },
-  emptyState: {
-    paddingVertical: Spacing.sm,
-    gap: 6,
-  },
-  mockRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-    padding: Spacing.md,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.light.surface,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-  },
-  rowMain: {
-    flex: 1,
-    gap: 2,
-  },
-  rowTitle: {
-    fontSize: 15,
-    lineHeight: 21,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  rowSubtitle: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-  },
-  recipientRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-    padding: Spacing.md,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.light.surface,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
+    gap: Spacing.xs,
+    minWidth: 0,
   },
-  deleteButton: {
+  headerTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: Fonts.semiBold,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  iconButton: {
+    width: Layout.minTouchTarget,
     minHeight: Layout.minTouchTarget,
-    paddingHorizontal: Spacing.sm,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  deleteButtonText: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.danger,
-    fontWeight: '600',
+  loadingRow: {
+    minHeight: 96,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    gap: Spacing.sm,
   },
-  rowDetail: {
-    fontSize: 13,
-    lineHeight: 18,
+  emptyText: {
+    fontFamily: Fonts.regular,
+    fontSize: 16,
+    lineHeight: 24,
     color: Colors.light.textSecondary,
   },
-  badge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: Colors.light.surfaceMuted,
-    color: Colors.light.text,
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    overflow: 'hidden',
+  errorText: {
+    fontFamily: Fonts.medium,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.danger,
   },
-  successBadge: {
-    backgroundColor: Colors.light.surfaceMuted,
+  successText: {
+    fontFamily: Fonts.medium,
+    fontSize: 14,
+    lineHeight: 20,
     color: Colors.light.success,
   },
-  pendingBadge: {
-    backgroundColor: Colors.light.surfaceMuted,
+  group: {
+    gap: Spacing.sm,
+  },
+  groupLabel: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
     color: Colors.light.textSecondary,
   },
-  settingsCard: {
-    gap: 6,
+  transactionCard: {
+    minHeight: Layout.minTouchTarget,
+    gap: 4,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
   },
-  settingRow: {
+  transactionTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  transactionTitle: {
+    flex: 1,
+    fontFamily: Fonts.semiBold,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  transactionAmount: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  transactionMeta: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.textSecondary,
+  },
+  transactionBottom: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  transactionStatus: {
+    flex: 1,
+    fontFamily: Fonts.medium,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  transactionTime: {
+    fontFamily: Fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.textSecondary,
+  },
+  statusSuccess: {
+    color: Colors.light.primary,
+  },
+  statusDanger: {
+    color: Colors.light.danger,
+  },
+  statusPending: {
+    color: '#8A6A12',
+  },
+  statusNeutral: {
+    color: Colors.light.textSecondary,
+  },
+  detailCard: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  detailRow: {
+    gap: 2,
+    minWidth: 0,
+  },
+  detailLabel: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.light.textSecondary,
+  },
+  detailValue: {
+    fontFamily: Fonts.medium,
+    fontSize: 16,
+    lineHeight: 22,
+    color: Colors.light.text,
+  },
+  recipientCard: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  recipientMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minWidth: 0,
+  },
+  recipientActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  actionButton: {
+    minHeight: Layout.minTouchTarget,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
+  },
+  actionButtonText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.primary,
+  },
+  deleteText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.danger,
+  },
+  languageRow: {
+    minHeight: Layout.minTouchTarget,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
-    paddingVertical: 2,
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
   },
-  supportCard: {
+  languageRowSelected: {
+    backgroundColor: Colors.light.primarySoft,
+    borderColor: '#D5E6E0',
+  },
+  languageLabelSelected: {
+    color: Colors.light.primary,
+  },
+  aboutCard: {
     gap: 4,
-  },
-  profileCancelButton: {
-    alignSelf: 'flex-start',
-    paddingVertical: 8,
-    paddingHorizontal: 0,
-  },
-  profileCancelText: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-    fontWeight: '600',
+    padding: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
   },
 });
-
-const statusToneStyles = {
-  neutral: {
-    backgroundColor: Colors.light.surfaceMuted,
-    borderColor: Colors.light.border,
-  },
-  success: {
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-  },
-  warning: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#FDE68A',
-  },
-  danger: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-  },
-} as const;
-
-const statusToneTextStyles = {
-  neutral: {
-    color: Colors.light.textSecondary,
-  },
-  success: {
-    color: '#15803D',
-  },
-  warning: {
-    color: '#B45309',
-  },
-  danger: {
-    color: '#B91C1C',
-  },
-} as const;
