@@ -63,7 +63,7 @@ check('language selection no longer uses the blue wash', !files.layout.includes(
 check('language selection shows a check', files.layout.includes('✓') && files.layout.includes('setLanguage(language.code)'));
 
 check('back actions use the secondary button without new handlers', (files.topup.match(/variant="secondary"/g) ?? []).length === 7 && files.topup.includes('onPress={() => setSendStep(1)}') && files.topup.includes('confirmSendOrder()'));
-check('payment button guards are unchanged', files.topup.includes('disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}'));
+check('payment button guards stay in place without an email requirement', files.topup.includes('disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}') && !files.topup.includes('keyboardType="email-address"'));
 check('country choices keep a 48 point target', files.phone.includes('minHeight: Layout.minTouchTarget'));
 check('carrier cards are white with carrier colors and a centered mark', files.carrier.includes('Colors.light.digicel') && files.carrier.includes('Colors.light.natcom') && files.carrier.includes('backgroundColor: Colors.light.surface') && !files.carrier.includes('backgroundColor: Colors.light.primary'));
 check('carrier choice keeps the same selection callback', files.topup.includes('<CarrierChoice value={sendCarrier}') && files.topup.includes('onChange={changeSendCarrier}'));

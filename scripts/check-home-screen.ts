@@ -33,7 +33,7 @@ check('phone numbers are masked', home.includes('maskPhoneNumber(recipient.phone
 check('send again opens the existing airtime recipient flow', home.includes("params: { mode: 'airtime', recipient: recipient.id }") && topup.includes('requestedRecipientId') && topup.includes('selectSendRecipient(recipient)') && topup.includes('setSendStep(2)'));
 check('see all opens the existing contacts section', home.includes("pathname: '/account', params: { section: 'contacts' }") && account.includes("requestedSection === 'contacts'"));
 check('home does not add a sign-in action', !home.includes('signIn') && !home.includes('/login'));
-check('payment guard is unchanged', topup.includes('disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}'));
+check('payment guard no longer requires an email address', topup.includes('disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}'));
 check('tab routes stay on the approved four destinations', layout.includes("ios: 'house'") && layout.includes("ios: 'iphone'") && layout.includes("ios: 'list.number'") && layout.includes("ios: 'person.circle'"));
 
 if (failed > 0) {
