@@ -141,30 +141,37 @@ export default function RootLayout() {
           screenOptions={{
             headerShown: false,
             tabBarActiveTintColor: Colors.light.primary,
-            tabBarInactiveTintColor: Colors.light.muted,
+            tabBarInactiveTintColor: Colors.light.textSecondary,
             tabBarShowLabel: true,
             tabBarItemStyle: {
               flex: 1,
               minWidth: 0,
-              paddingTop: 4,
-              paddingBottom: 4,
+              paddingTop: 8,
+              paddingBottom: 8,
               alignItems: 'center',
               justifyContent: 'center',
             },
             tabBarIconStyle: {
+              width: 26,
+              height: 26,
               marginTop: 0,
+              marginBottom: 2,
             },
             tabBarStyle: {
               position: 'relative',
-              height: 76 + insets.bottom,
+              height: 64 + insets.bottom,
               borderRadius: 0,
-              backgroundColor: Colors.light.surface,
+              backgroundColor: Colors.light.background,
               borderTopColor: Colors.light.border,
               borderTopWidth: 1,
               elevation: 0,
+              shadowOpacity: 0,
+              shadowRadius: 0,
+              shadowOffset: { width: 0, height: 0 },
               paddingHorizontal: 0,
-              paddingBottom: insets.bottom + 4,
+              paddingBottom: insets.bottom,
               display: hideTabs ? 'none' : 'flex',
+              ...(Platform.OS === 'web' ? { boxShadow: 'none' } : null),
             },
           }}>
           <Tabs.Screen
@@ -174,8 +181,8 @@ export default function RootLayout() {
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('home')}</Text>
               ),
-              tabBarIcon: ({ color, focused }) => (
-                <TabIcon color={color} focused={focused} name={{ ios: 'house.fill', android: 'home', web: 'home' }} />
+              tabBarIcon: ({ color }) => (
+                <TabIcon color={color} name={{ ios: 'house', android: 'home', web: 'home' }} />
               ),
             }}
           />
@@ -186,8 +193,8 @@ export default function RootLayout() {
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('topup')}</Text>
               ),
-              tabBarIcon: ({ color, focused }) => (
-                <TabIcon color={color} focused={focused} name={{ ios: 'iphone', android: 'smartphone', web: 'smartphone' }} />
+              tabBarIcon: ({ color }) => (
+                <TabIcon color={color} name={{ ios: 'iphone', android: 'smartphone', web: 'smartphone' }} />
               ),
             }}
           />
@@ -198,8 +205,8 @@ export default function RootLayout() {
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('results')}</Text>
               ),
-              tabBarIcon: ({ color, focused }) => (
-                <TabIcon color={color} focused={focused} name={{ ios: 'list.number', android: 'format_list_numbered', web: 'format_list_numbered' }} />
+              tabBarIcon: ({ color }) => (
+                <TabIcon color={color} name={{ ios: 'list.number', android: 'format_list_numbered', web: 'format_list_numbered' }} />
               ),
             }}
           />
@@ -210,8 +217,8 @@ export default function RootLayout() {
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('account')}</Text>
               ),
-              tabBarIcon: ({ color, focused }) => (
-                <TabIcon color={color} focused={focused} name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }} />
+              tabBarIcon: ({ color }) => (
+                <TabIcon color={color} name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }} />
               ),
             }}
           />
@@ -275,17 +282,11 @@ export default function RootLayout() {
 function TabIcon({
   name,
   color,
-  focused,
 }: {
-  name: { ios: 'house.fill' | 'iphone' | 'list.number' | 'person.circle'; android: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle'; web: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle' };
+  name: { ios: 'house' | 'iphone' | 'list.number' | 'person.circle'; android: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle'; web: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle' };
   color: ColorValue;
-  focused: boolean;
 }) {
-  return (
-    <View style={[styles.tabIconWrap, focused && styles.tabIconActive]}>
-      <SymbolView name={name} size={20} tintColor={color} />
-    </View>
-  );
+  return <SymbolView name={name} size={25} tintColor={color} style={styles.tabIcon} />;
 }
 
 const styles = StyleSheet.create({
@@ -336,27 +337,20 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  tabIcon: {
+    width: 25,
+    height: 25,
+  },
   tabLabel: {
     fontFamily: Fonts.medium,
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '500',
-    marginBottom: 8,
     textAlign: 'center',
   },
   tabLabelActive: {
-    fontFamily: Fonts.semiBold,
-    fontWeight: '600',
-  },
-  tabIconWrap: {
-    width: 32,
-    height: 28,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabIconActive: {
-    backgroundColor: Colors.light.primarySoft,
+    fontFamily: Fonts.medium,
+    fontWeight: '500',
   },
   modalBackdrop: {
     flex: 1,

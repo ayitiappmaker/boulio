@@ -67,8 +67,9 @@ check('payment button guards are unchanged', files.topup.includes('disabled={sen
 check('country choices keep a 48 point target', files.phone.includes('minHeight: Layout.minTouchTarget'));
 check('carrier cards are white with carrier colors and a centered mark', files.carrier.includes('Colors.light.digicel') && files.carrier.includes('Colors.light.natcom') && files.carrier.includes('backgroundColor: Colors.light.surface') && !files.carrier.includes('backgroundColor: Colors.light.primary'));
 check('carrier choice keeps the same selection callback', files.topup.includes('<CarrierChoice value={sendCarrier}') && files.topup.includes('onChange={changeSendCarrier}'));
-check('the official logo file is displayed without redrawing it', files.logo.includes("require('@/assets/images/branding/boulio-logo.png')") && files.logo.includes('contentFit="contain"'));
-check('navigation keeps Akèy, Voye minit, Rezilta, and Kont', files.layout.includes("ios: 'house.fill'") && files.layout.includes("ios: 'iphone'") && files.layout.includes("ios: 'list.number'") && files.layout.includes("ios: 'person.circle'") && files.i18n.includes("topup: 'Voye minit'") && files.i18n.includes("account: 'Kont'") && !files.layout.includes('Istorik'));
+check('the official logo file is displayed without redrawing it', files.logo.includes("require('@/assets/images/branding/boulio-logo.png')") && files.logo.includes('contentFit="contain"') && files.logo.includes('1600 / 845'));
+check('navigation keeps Akèy, Voye minit, Rezilta, and Kont', files.layout.includes("ios: 'house'") && files.layout.includes("ios: 'iphone'") && files.layout.includes("ios: 'list.number'") && files.layout.includes("ios: 'person.circle'") && files.i18n.includes("topup: 'Voye minit'") && files.i18n.includes("account: 'Kont'") && !files.layout.includes('Istorik') && !files.layout.includes('house.fill'));
+check('tab icons are 25dp outline marks without an active background', files.layout.includes('size={25}') && !files.layout.includes('tabIconActive') && files.layout.includes('fontSize: 12') && files.layout.includes('Colors.light.textSecondary'));
 check('the header does not show a sign-in action', !files.layout.includes("t('signIn')"));
 check('account overview does not show a sign-in button', !files.account.includes("label={t('signIn')}") && !files.account.includes("label={t('createAccount')}"));
 
