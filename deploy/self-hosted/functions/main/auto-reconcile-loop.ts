@@ -3,16 +3,19 @@ import {
   AUTO_RECONCILE_ACTION,
   AUTO_RECONCILE_STOP_CODE,
   AUTO_RECONCILE_TICK_MS,
-  accumulateReconcilePage,
   createReconcileScheduler,
   isAutoReconcileEnabled,
   runReconcileTick,
+  scanReconcileOrders,
   type ReconcileAuditRecord,
   type ReconcileCandidate,
+  type ReconcileScanCursor,
 } from '../_shared/autoReconcile.ts'
 
 const PAGE_SIZE = 50
 const MAX_PAGES = 40
+const SCAN_LIMIT = PAGE_SIZE * MAX_PAGES
+let scanCursor: ReconcileScanCursor = null
 
 export function startAutoReconcileLoop(): void {
   const scheduler = createReconcileScheduler({
@@ -49,46 +52,45 @@ async function runProductionTick() {
 }
 
 async function loadCandidates(baseUrl: string, serviceRoleKey: string) {
-  let orders: ReconcileCandidate[] = []
-  let audits: ReconcileAuditRecord[] = []
-  let stops: Array<{ order: ReconcileCandidate; reason: 'attempt_cap' | 'window_elapsed' }> = []
-  let offset = 0
+  const scanned = await scanReconcileOrders({
+    now: Date.now(),
+    cursor: scanCursor,
+    scanLimit: SCAN_LIMIT,
+    pageSize: PAGE_SIZE,
+    dueLimit: PAGE_SIZE,
+    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, after, limit),
+    fetchAudits: (orders) => fetchOrderAudits(baseUrl, serviceRoleKey, orders),
+  })
+  scanCursor = scanned.cursor
+  return { orders: scanned.orders, audits: scanned.audits, stops: scanned.stops }
+}
 
-  for (let page = 0; page < MAX_PAGES && orders.length < PAGE_SIZE; page += 1) {
-    const listed = await readJson<ReconcileCandidate[]>(
-      `${baseUrl}/rest/v1/topup_orders?payment_status=eq.paid&status=eq.processing&supplier_status=eq.pending&supplier_reference=not.is.null&select=id,payment_status,status,supplier_status,supplier_reference,created_at&order=created_at.asc&limit=${PAGE_SIZE}&offset=${offset}`,
-      serviceRoleKey,
-    )
-    const batch = Array.isArray(listed) ? listed : []
-    if (batch.length === 0) {
-      break
-    }
-    offset += batch.length
-    const ids = batch.map((order) => order.id).filter((id) => id).join(',')
-    const logged = ids
-      ? await readJson<ReconcileAuditRecord[]>(
-          `${baseUrl}/rest/v1/fulfillment_action_logs?action=eq.${AUTO_RECONCILE_ACTION}&target_id=in.(${ids})&select=target_id,supplier_reference,created_at,response_code&order=created_at.asc&limit=1000`,
-          serviceRoleKey,
-        )
-      : []
-    const accumulated = accumulateReconcilePage({
-      now: Date.now(),
-      retained: orders,
-      retainedAudits: audits,
-      stops,
-      batch,
-      batchAudits: Array.isArray(logged) ? logged : [],
-      limit: PAGE_SIZE,
-    })
-    orders = accumulated.retained
-    audits = accumulated.audits
-    stops = accumulated.stops
-    if (accumulated.full || batch.length < PAGE_SIZE) {
-      break
-    }
+async function fetchOrderPage(
+  baseUrl: string,
+  serviceRoleKey: string,
+  after: ReconcileScanCursor,
+  limit: number,
+) {
+  const cursor = after
+    ? `&or=(created_at.gt.${encodeURIComponent(after.createdAt)},and(created_at.eq.${encodeURIComponent(after.createdAt)},id.gt.${encodeURIComponent(after.id)}))`
+    : ''
+  const listed = await readJson<ReconcileCandidate[]>(
+    `${baseUrl}/rest/v1/topup_orders?payment_status=eq.paid&status=eq.processing&supplier_status=eq.pending&supplier_reference=not.is.null&select=id,payment_status,status,supplier_status,supplier_reference,created_at&order=created_at.asc,id.asc&limit=${limit}${cursor}`,
+    serviceRoleKey,
+  )
+  return Array.isArray(listed) ? listed : []
+}
+
+async function fetchOrderAudits(baseUrl: string, serviceRoleKey: string, orders: ReconcileCandidate[]) {
+  const ids = orders.map((order) => order.id).filter((id) => id).join(',')
+  if (!ids) {
+    return []
   }
-
-  return { orders, audits, stops }
+  const logged = await readJson<ReconcileAuditRecord[]>(
+    `${baseUrl}/rest/v1/fulfillment_action_logs?action=eq.${AUTO_RECONCILE_ACTION}&target_id=in.(${ids})&select=target_id,supplier_reference,created_at,response_code&order=created_at.asc&limit=1000`,
+    serviceRoleKey,
+  )
+  return Array.isArray(logged) ? logged : []
 }
 
 async function recordStop(

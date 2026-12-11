@@ -183,11 +183,14 @@ export function accumulateReconcilePage(input: {
   audits: ReconcileAuditRecord[];
   stops: Array<{ order: ReconcileCandidate; reason: "attempt_cap" | "window_elapsed" }>;
   full: boolean;
+  consumed: number;
 } {
   const retained = [...input.retained];
   const stops = [...input.stops];
   const audits = [...input.retainedAudits, ...input.batchAudits];
+  let consumed = 0;
   for (const order of input.batch) {
+    consumed += 1;
     const decision = reconcileDueDecision({ now: input.now, order, audits });
     if (decision.reason === "stopped" || decision.reason === "ineligible" || decision.reason === "not_due") {
       continue;
@@ -201,10 +204,107 @@ export function accumulateReconcilePage(input: {
     }
     retained.push(order);
     if (retained.length >= input.limit) {
-      return { retained, audits, stops, full: true };
+      return { retained, audits, stops, full: true, consumed };
     }
   }
-  return { retained, audits, stops, full: false };
+  return { retained, audits, stops, full: false, consumed };
+}
+
+export type ReconcileScanCursor = { createdAt: string; id: string } | null;
+
+export function isBeforeReconcileCursor(order: { created_at: string; id: string }, cursor: { createdAt: string; id: string }) {
+  const left = `${order.created_at}\u0000${order.id}`;
+  const right = `${cursor.createdAt}\u0000${cursor.id}`;
+  return left < right;
+}
+
+export async function scanReconcileOrders(input: {
+  now: number;
+  cursor: ReconcileScanCursor;
+  scanLimit: number;
+  pageSize: number;
+  dueLimit: number;
+  fetchPage: (after: ReconcileScanCursor, limit: number) => Promise<ReconcileCandidate[]>;
+  fetchAudits: (orders: ReconcileCandidate[]) => Promise<ReconcileAuditRecord[]>;
+}): Promise<{
+  cursor: ReconcileScanCursor;
+  orders: ReconcileCandidate[];
+  audits: ReconcileAuditRecord[];
+  stops: Array<{ order: ReconcileCandidate; reason: "attempt_cap" | "window_elapsed" }>;
+  wrapped: boolean;
+  examined: number;
+}> {
+  const origin = input.cursor;
+  let cursor = input.cursor;
+  let wrapped = false;
+  let examined = 0;
+  let completedCycle = false;
+  let retained: ReconcileCandidate[] = [];
+  let retainedAudits: ReconcileAuditRecord[] = [];
+  let stops: Array<{ order: ReconcileCandidate; reason: "attempt_cap" | "window_elapsed" }> = [];
+
+  while (examined < input.scanLimit && retained.length < input.dueLimit) {
+    const limit = Math.min(input.pageSize, input.scanLimit - examined);
+    const batch = await input.fetchPage(cursor, limit);
+    if (batch.length === 0) {
+      if (origin === null || wrapped) {
+        cursor = null;
+        completedCycle = true;
+        break;
+      }
+      wrapped = true;
+      cursor = null;
+      continue;
+    }
+
+    const boundary = wrapped && origin
+      ? batch.findIndex((order) => !isBeforeReconcileCursor(order, origin))
+      : -1;
+    const usable = boundary >= 0 ? batch.slice(0, boundary) : batch;
+    examined += boundary >= 0 ? usable.length : batch.length;
+    if (usable.length > 0) {
+      const pageAudits = await input.fetchAudits(usable);
+      const accumulated = accumulateReconcilePage({
+        now: input.now,
+        retained,
+        retainedAudits,
+        stops,
+        batch: usable,
+        batchAudits: pageAudits,
+        limit: input.dueLimit,
+      });
+      retained = accumulated.retained;
+      retainedAudits = accumulated.audits;
+      stops = accumulated.stops;
+      const last = usable[accumulated.consumed - 1];
+      if (last) {
+        cursor = { createdAt: last.created_at, id: last.id };
+      }
+      if (accumulated.full) {
+        break;
+      }
+    }
+
+    if (boundary >= 0 || batch.length < limit) {
+      if (!wrapped && origin !== null && boundary < 0) {
+        wrapped = true;
+        cursor = null;
+        continue;
+      }
+      cursor = null;
+      completedCycle = true;
+      break;
+    }
+  }
+
+  return {
+    cursor: completedCycle ? null : cursor,
+    orders: retained,
+    audits: retainedAudits,
+    stops,
+    wrapped,
+    examined,
+  };
 }
 
 export function classifyReconcileOrders(input: {

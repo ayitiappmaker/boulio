@@ -14,6 +14,7 @@ import {
   reconcileEligibility,
   reconcileOutcomeFromLookup,
   runReconcileTick,
+  scanReconcileOrders,
   selectDueReconcileOrder,
   type ReconcileAuditRecord,
   type ReconcileCandidate,
@@ -343,6 +344,80 @@ const dueAfterCap = accumulateReconcilePage({
 check(
   'capped orders do not fill the page ahead of a later due order',
   !cappedPage.full && cappedPage.stops.length === 1 && dueAfterCap.retained[0]?.id === otherId,
+);
+
+function scanId(index: number) {
+  return `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
+}
+
+function scanRows(count: number, start = 0) {
+  return Array.from({ length: count }, (_, offset) => {
+    const index = start + offset;
+    return candidate(scanId(index), `bt_${index.toString(16).padStart(32, '0')}`, iso(-((count + start) - index) * 1000));
+  });
+}
+
+function pageAfter(rows: ReconcileCandidate[], after: { createdAt: string; id: string } | null, limit: number) {
+  const start = after
+    ? rows.findIndex((order) => order.created_at > after.createdAt || (order.created_at === after.createdAt && order.id > after.id))
+    : 0;
+  if (start < 0) {
+    return [];
+  }
+  return rows.slice(start, start + limit);
+}
+
+async function scanFixture(rows: ReconcileCandidate[], audits: ReconcileAuditRecord[], cursor: { createdAt: string; id: string } | null) {
+  return scanReconcileOrders({
+    now,
+    cursor,
+    scanLimit: 2000,
+    pageSize: 50,
+    dueLimit: 50,
+    fetchPage: async (after, limit) => pageAfter(rows, after, limit),
+    fetchAudits: async (orders) => audits.filter((entry) => orders.some((order) => order.id === entry.target_id)),
+  });
+}
+
+const parked = scanRows(2001);
+const reachable = candidate(otherId, otherReference, iso(1000));
+const parkedAudits = parked.map((order) => audit(order.id, order.supplier_reference ?? '', iso(-60_000), 'reconcile_stopped'));
+const firstPass = await scanFixture([...parked, reachable], parkedAudits, null);
+const secondPass = await scanFixture([...parked, reachable], parkedAudits, firstPass.cursor);
+const reached = selectDueReconcileOrder({ now, orders: secondPass.orders, audits: secondPass.audits });
+check(
+  'a due order behind more than 2000 stopped orders is selected on a later bounded tick',
+  firstPass.examined === 2000 &&
+    firstPass.orders.length === 0 &&
+    firstPass.cursor !== null &&
+    secondPass.examined <= 2000 &&
+    reached?.id === otherId,
+);
+
+const normalRows = [older, busy];
+const normalAudits = [
+  audit(orderId, reference, iso(-20 * 60 * 1000)),
+  audit(orderId, reference, iso(-15 * 60 * 1000)),
+  audit(orderId, reference, iso(-10 * 60 * 1000)),
+  audit(thirdId, busy.supplier_reference ?? '', iso(-16 * 60 * 1000)),
+];
+const normalPass = await scanFixture(normalRows, normalAudits, null);
+const normalChoice = selectDueReconcileOrder({ now, orders: normalPass.orders, audits: normalPass.audits });
+const normalAgain = await scanFixture(normalRows, normalAudits, normalPass.cursor);
+const normalChoiceAgain = selectDueReconcileOrder({ now, orders: normalAgain.orders, audits: normalAgain.audits });
+check(
+  'a fully scanned set keeps the fair order and starts the next tick at the beginning',
+  normalChoice?.id === thirdId && normalPass.cursor === null && normalChoiceAgain?.id === thirdId,
+);
+
+const earlyDue = candidate(otherId, otherReference, iso(-4000 * 1000));
+const wrappedRows = [earlyDue, ...parked];
+const wrappedCursor = { createdAt: parked[parked.length - 1].created_at, id: parked[parked.length - 1].id };
+const wrappedPass = await scanFixture(wrappedRows, parkedAudits, wrappedCursor);
+const wrappedChoice = selectDueReconcileOrder({ now, orders: wrappedPass.orders, audits: wrappedPass.audits });
+check(
+  'the scan wraps to a due order that sits before the cursor',
+  wrappedPass.wrapped && wrappedPass.examined <= 2000 && wrappedChoice?.id === earlyDue.id,
 );
 const paged = selectDueReconcileOrder({ now, orders: secondPage.retained, audits: secondPage.audits });
 check('an order waiting out its backoff cannot hide another due order', firstPage.retained.length === 0 && paged?.id === otherId);
