@@ -8,6 +8,7 @@
 // - DTONE_API_USERNAME
 // - DTONE_API_PASSWORD
 // - FULFILLMENT_ADMIN_SECRET
+// - BOULIO_AUTO_FULFILLMENT
 //
 // This function validates a paid top-up order, loads the exact mapped DT One
 // product, normalizes the recipient phone, and either:
@@ -21,15 +22,22 @@
 // verifies the caller is a signed-in allowlisted admin before attaching this
 // secret server-side; the browser never sees it.
 //
-// It never exposes DT One credentials to the client. It does not automate
-// fulfillment from Stripe and it does not mark orders completed unless DT One
-// returns a confirmed success response.
+// It never exposes DT One credentials to the client. It marks an order
+// completed only when DT One returns a confirmed success response.
+// mode automatic is the first-send path used after a verified payment. It
+// stays off unless BOULIO_AUTO_FULFILLMENT=enabled, and it never recovers a
+// failed or already referenced order.
 //
 // A failed paid order can be reconciled through check_status. check_status
 // never creates a supplier transaction. live_manual sends again only after a
 // fresh lookup shows the previous request was not accepted, or that DT One
 // terminally rejected it.
 
+import {
+  executeAutomaticFirstSend,
+  isAutoFulfillmentEnabled,
+  type SupplierSendResult,
+} from "../_shared/autoFulfillment.ts";
 import {
   fulfillmentPreparationDecision,
   hasDtOneErrorCode,
@@ -42,7 +50,7 @@ import {
 } from "../_shared/supplierRecovery.ts";
 
 type FulfillmentTargetType = "topup_order" | "data_request";
-type FulfillmentMode = "dry_run" | "live_manual" | "check_status";
+type FulfillmentMode = "dry_run" | "live_manual" | "check_status" | "automatic";
 
 type FulfillTopupRequest = {
   target_type?: FulfillmentTargetType;
@@ -223,7 +231,8 @@ type FulfillmentErrorCode =
   | "SUPPLIER_REQUEST_NOT_ACCEPTED"
   | "SUPPLIER_RETRY_BLOCKED"
   | "SUPPLIER_STATUS_AMBIGUOUS"
-  | "SUPPLIER_REFERENCE_ALREADY_USED";
+  | "SUPPLIER_REFERENCE_ALREADY_USED"
+  | "AUTOMATION_DISABLED";
 
 type FulfillmentErrorResponse = {
   ok: false;
@@ -302,7 +311,8 @@ Deno.serve(async (req) => {
     !targetId ||
     (mode !== "dry_run" &&
       mode !== "live_manual" &&
-      mode !== "check_status")
+      mode !== "check_status" &&
+      mode !== "automatic")
   ) {
     return jsonResponse(
       400,
@@ -310,7 +320,20 @@ Deno.serve(async (req) => {
         targetId ?? "unknown",
         false,
         "INVALID_REQUEST",
-        "target_type must be topup_order, mode must be dry_run, live_manual, or check_status, and target_id is required.",
+        "target_type must be topup_order, mode must be dry_run, live_manual, check_status, or automatic, and target_id is required.",
+      ),
+      corsHeaders,
+    );
+  }
+
+  if (mode === "automatic" && !isAutoFulfillmentEnabled(Deno.env.get("BOULIO_AUTO_FULFILLMENT"))) {
+    return jsonResponse(
+      409,
+      errorResponse(
+        targetId,
+        false,
+        "AUTOMATION_DISABLED",
+        "Automatic fulfillment is disabled.",
       ),
       corsHeaders,
     );
@@ -354,6 +377,19 @@ Deno.serve(async (req) => {
 
   const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
   if (!order) {
+    if (mode === "automatic") {
+      await recordAutomaticFulfillmentAudit(baseUrl, serviceRoleKey, {
+        targetId,
+        ok: false,
+        code: "ORDER_NOT_FOUND",
+        message: "Top-up order not found.",
+        orderStatusBefore: null,
+        supplierStatusBefore: null,
+        orderStatusAfter: null,
+        supplierStatusAfter: null,
+        supplierReference: null,
+      });
+    }
     return jsonResponse(
       404,
       errorResponse(
@@ -375,6 +411,19 @@ Deno.serve(async (req) => {
     mode,
   );
   if ("error" in readiness) {
+    if (mode === "automatic") {
+      await recordAutomaticFulfillmentAudit(baseUrl, serviceRoleKey, {
+        targetId,
+        ok: false,
+        code: readiness.error.code,
+        message: readiness.error.message,
+        orderStatusBefore: order.status,
+        supplierStatusBefore: order.supplier_status,
+        orderStatusAfter: order.status,
+        supplierStatusAfter: order.supplier_status,
+        supplierReference: order.supplier_reference,
+      });
+    }
     return jsonResponse(
       readiness.error.httpStatus,
       errorResponse(
@@ -411,6 +460,26 @@ Deno.serve(async (req) => {
     }
 
     return jsonResponse(200, liveResult.response, corsHeaders);
+  }
+
+  if (mode === "automatic") {
+    const automaticResult = await runAutomaticFulfillment(
+      baseUrl,
+      serviceRoleKey,
+      readiness.prepared,
+    );
+    await recordAutomaticFulfillmentAudit(baseUrl, serviceRoleKey, {
+      targetId,
+      ok: automaticResult.ok,
+      code: automaticResult.code,
+      message: automaticResult.message,
+      orderStatusBefore: order.status,
+      supplierStatusBefore: order.supplier_status,
+      orderStatusAfter: automaticResult.orderStatus,
+      supplierStatusAfter: automaticResult.supplierStatus,
+      supplierReference: automaticResult.supplierReference,
+    });
+    return jsonResponse(automaticResult.httpStatus, automaticResult.response, corsHeaders);
   }
 
   const liveResult = await runLiveManualFulfillment(
@@ -544,6 +613,219 @@ async function prepareFulfillment(
       ),
     },
   };
+}
+
+async function runAutomaticFulfillment(
+  baseUrl: string,
+  serviceRoleKey: string,
+  prepared: PreparedFulfillment,
+): Promise<{
+  ok: boolean;
+  httpStatus: number;
+  code: string;
+  message: string;
+  orderStatus: string;
+  supplierStatus: string;
+  supplierReference: string | null;
+  response: FulfillmentErrorResponse | {
+    ok: true;
+    dry_run: false;
+    automatic: true;
+    ready_for_fulfillment: true;
+    target_type: "topup_order";
+    target_id: string;
+    code: string;
+    order: {
+      id: string;
+      status: string;
+      supplier_status: string;
+      supplier_reference: string | null;
+    };
+    message: string;
+  };
+}> {
+  const unchanged = {
+    orderStatus: prepared.order.status,
+    supplierStatus: prepared.order.supplier_status,
+    supplierReference: prepared.order.supplier_reference,
+  };
+  const dtoneConfig = getDtoneConfig();
+  if (!dtoneConfig.ok) {
+    const response = errorResponse(
+      prepared.order.id,
+      false,
+      "DTONE_NOT_CONFIGURED",
+      dtoneConfig.message,
+    );
+    return {
+      ok: false,
+      httpStatus: 500,
+      code: response.code,
+      message: response.message,
+      ...unchanged,
+      response,
+    };
+  }
+
+  const result = await executeAutomaticFirstSend({
+    order: {
+      id: prepared.order.id,
+      payment_status: prepared.order.payment_status,
+      status: prepared.order.status,
+      supplier_status: prepared.order.supplier_status,
+      supplier_reference: prepared.order.supplier_reference,
+      recipient_phone: prepared.order.recipient_phone,
+    },
+    externalId: prepared.externalId,
+    claim: async (orderId, externalId) => {
+      const claim = await claimTopUpFulfillment(baseUrl, serviceRoleKey, orderId, externalId);
+      if (!claim.ok) {
+        return { ok: false as const };
+      }
+      if (!claim.claimed) {
+        return { ok: true as const, claimed: false as const };
+      }
+      return {
+        ok: true as const,
+        claimed: true as const,
+        supplierReference: claim.row.supplier_reference ?? externalId,
+      };
+    },
+    finalize: async (orderId, update) => {
+      const finalized = await finalizeTopUpFulfillment(baseUrl, serviceRoleKey, orderId, {
+        supplier_status: update.supplierStatus,
+        status: update.orderStatus,
+        supplier_reference: update.supplierReference,
+      });
+      return { ok: finalized.ok, finalized: finalized.ok && finalized.finalized };
+    },
+    send: (externalId) => sendAutomaticSupplier(prepared, dtoneConfig, externalId),
+  });
+
+  if (!result.ok) {
+    const response = errorResponse(
+      prepared.order.id,
+      false,
+      result.code as FulfillmentErrorCode,
+      result.message,
+    );
+    return {
+      ok: false,
+      httpStatus: result.httpStatus,
+      code: result.code,
+      message: result.message,
+      orderStatus: result.orderStatus,
+      supplierStatus: result.supplierStatus,
+      supplierReference: result.supplierReference,
+      response,
+    };
+  }
+
+  return {
+    ok: true,
+    httpStatus: result.httpStatus,
+    code: result.code,
+    message: result.message,
+    orderStatus: result.orderStatus,
+    supplierStatus: result.supplierStatus,
+    supplierReference: result.supplierReference,
+    response: {
+      ok: true,
+      dry_run: false,
+      automatic: true,
+      ready_for_fulfillment: true,
+      target_type: "topup_order",
+      target_id: prepared.order.id,
+      code: result.code,
+      order: {
+        id: prepared.order.id,
+        status: result.orderStatus,
+        supplier_status: result.supplierStatus,
+        supplier_reference: result.supplierReference,
+      },
+      message: result.message,
+    },
+  };
+}
+
+async function sendAutomaticSupplier(
+  prepared: PreparedFulfillment,
+  config: DtOneConfigOk,
+  externalId: string,
+): Promise<SupplierSendResult> {
+  try {
+    const response = await callDtOne(
+      { ...prepared.payloadPreview, external_id: externalId },
+      config,
+    );
+    if (!response.ok) {
+      if (hasDtOneErrorCode(response.body, DTONE_EXTERNAL_ID_ALREADY_USED_CODE)) {
+        return { kind: "ambiguous", code: "SUPPLIER_REFERENCE_ALREADY_USED" };
+      }
+      return { kind: "rejected", httpStatus: response.httpStatus };
+    }
+    if (!response.body) {
+      return { kind: "ambiguous", code: "DTONE_INVALID_RESPONSE" };
+    }
+    const summary = summarizeDtOneResponse(response);
+    if (summary.outcome === "success") {
+      return { kind: "success" };
+    }
+    if (summary.outcome === "pending") {
+      return { kind: "pending" };
+    }
+    return { kind: "rejected", httpStatus: summary.httpStatus };
+  } catch {
+    return { kind: "ambiguous", code: "FULFILLMENT_UNCONFIRMED" };
+  }
+}
+
+async function recordAutomaticFulfillmentAudit(
+  baseUrl: string,
+  serviceRoleKey: string,
+  input: {
+    targetId: string;
+    ok: boolean;
+    code: string;
+    message: string;
+    orderStatusBefore: string | null;
+    supplierStatusBefore: string | null;
+    orderStatusAfter: string | null;
+    supplierStatusAfter: string | null;
+    supplierReference: string | null;
+  },
+) {
+  try {
+    const response = await fetch(`${baseUrl}/rest/v1/fulfillment_action_logs`, {
+      method: "POST",
+      headers: {
+        ...buildServiceHeaders(serviceRoleKey),
+        Prefer: "return=minimal",
+      },
+      body: JSON.stringify({
+        admin_user_id: null,
+        admin_email: null,
+        action: "automatic",
+        target_type: "topup_order",
+        target_id: input.targetId,
+        order_status_before: input.orderStatusBefore,
+        supplier_status_before: input.supplierStatusBefore,
+        order_status_after: input.orderStatusAfter,
+        supplier_status_after: input.supplierStatusAfter,
+        ok: input.ok,
+        response_code: input.code,
+        response_message: input.message.slice(0, 500),
+        supplier_reference: input.supplierReference,
+        dtone_transaction_id: null,
+        safe_response: { code: input.code },
+      }),
+    });
+    if (!response.ok) {
+      console.error("BOULIO_AUTO_FULFILLMENT audit_failed");
+    }
+  } catch {
+    console.error("BOULIO_AUTO_FULFILLMENT audit_failed");
+  }
 }
 
 async function runLiveManualFulfillment(

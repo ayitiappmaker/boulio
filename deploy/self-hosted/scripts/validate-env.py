@@ -219,6 +219,10 @@ def main() -> None:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]+", values.get(name, "")):
             raise SystemExit(f"{name} must be a non-empty Docker volume name.")
 
+    auto_fulfillment = values.get("BOULIO_AUTO_FULFILLMENT", "")
+    if auto_fulfillment not in {"", "enabled", "disabled"}:
+        raise SystemExit("BOULIO_AUTO_FULFILLMENT must be enabled, disabled, or empty.")
+
     stripe_values = [values.get("STRIPE_SECRET_KEY", ""), values.get("STRIPE_WEBHOOK_SECRET", "")]
     if any(stripe_values) and not all(stripe_values):
         raise SystemExit("Set both Stripe secrets together, or leave both empty.")

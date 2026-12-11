@@ -50,7 +50,6 @@ FORBIDDEN_ENV = {
         "STRIPE_SECRET_KEY",
         "CHECKOUT_SUCCESS_URL",
         "CHECKOUT_CANCEL_URL",
-        "FULFILLMENT_ADMIN_SECRET",
         "FULFILLMENT_ADMIN_EMAILS",
         "FULFILLMENT_ADMIN_USER_IDS",
         "DTONE_API_BASE_URL",
@@ -140,8 +139,16 @@ def check_static_configuration() -> None:
             fail(f"{name} allowlist includes isolated secrets: {', '.join(leaked)}")
         if "SUPABASE_URL" not in present or "SUPABASE_SERVICE_ROLE_KEY" not in present:
             fail(f"{name} allowlist is missing its Supabase connection")
-
+    for name in ("stripe-webhook", "fulfill-topup", "admin-fulfillment-action"):
+        if "BOULIO_AUTO_FULFILLMENT" not in allowlist[name]:
+            fail(f"{name} allowlist does not receive BOULIO_AUTO_FULFILLMENT")
+    if "FULFILLMENT_ADMIN_SECRET" not in allowlist["stripe-webhook"]:
+        fail("stripe-webhook allowlist cannot dispatch fulfillment")
+    if "DTONE_API_PASSWORD" in allowlist["stripe-webhook"] or "DTONE_API_USERNAME" in allowlist["stripe-webhook"]:
+        fail("stripe-webhook allowlist includes DT One credentials")
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    if "BOULIO_AUTO_FULFILLMENT: ${BOULIO_AUTO_FULFILLMENT:-disabled}" not in compose:
+        fail("Compose does not default BOULIO_AUTO_FULFILLMENT to disabled")
     for name in FUNCTIONS:
         mount = f"../../supabase/functions/{name}:/home/deno/functions/{name}:ro"
         if mount not in compose:

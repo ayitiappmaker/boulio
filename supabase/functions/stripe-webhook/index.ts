@@ -8,13 +8,20 @@
 // - STRIPE_EXPECTED_LIVEMODE
 //
 // Stripe webhook events are the source of truth for payment completion once
-// test checkout is enabled. This function verifies the webhook signature,
-// applies idempotent status updates, and does not trigger fulfillment.
+// test checkout is enabled. This function verifies the webhook signature and
+// applies idempotent status updates. After the first verified paid result,
+// and only when BOULIO_AUTO_FULFILLMENT=enabled, it schedules fulfill-topup
+// with EdgeRuntime.waitUntil. The HTTP response does not wait for DT One.
 // A native top-up payment is marked paid only by payment_intent.succeeded after
 // the stored total, amount received, currency, order, owner, and PaymentIntent
 // all match. A hosted Checkout session still uses the same confirmation
 // function when that session is the order's only payable object.
 
+import {
+  isAutoFulfillmentEnabled,
+  scheduleAutomaticFulfillment,
+  type WaitUntil,
+} from '../_shared/autoFulfillment.ts';
 import {
   acknowledgeTopupPayment,
   evaluateTopupCheckoutCompleted,
@@ -62,6 +69,8 @@ type TopUpOrderRow = {
   status: string;
   payment_status: string;
   supplier_status: string;
+  supplier_reference: string | null;
+  recipient_phone: string;
   total_usd: number | string;
   stripe_checkout_session_id: string | null;
   stripe_payment_intent_id: string | null;
@@ -188,6 +197,7 @@ async function handleCheckoutSessionCompleted(
       p_currency: decision.currency,
     });
     const response = acknowledgeTopupPayment(confirmed);
+    schedulePaidTopupFulfillment(baseUrl, serviceRoleKey, confirmed, targetType, targetId, order);
     return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
   }
 
@@ -254,6 +264,7 @@ async function handlePaymentIntentSucceeded(
       p_currency: decision.currency,
     });
     const response = acknowledgeTopupPayment(confirmed);
+    schedulePaidTopupFulfillment(baseUrl, serviceRoleKey, confirmed, targetType, targetId, order);
     return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
   }
 
@@ -384,7 +395,7 @@ function parseStripeEvent(rawBody: string): StripeEventPayload | null {
 
 async function fetchTopUpOrderById(baseUrl: string, serviceRoleKey: string, orderId: string) {
   const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,status,payment_status,supplier_status,total_usd,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
+    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,status,payment_status,supplier_status,supplier_reference,recipient_phone,total_usd,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     }
@@ -495,6 +506,61 @@ function buildServiceHeaders(serviceRoleKey: string) {
     apikey: serviceRoleKey,
     Authorization: `Bearer ${serviceRoleKey}`,
     'Content-Type': 'application/json',
+  };
+}
+
+function schedulePaidTopupFulfillment(
+  baseUrl: string,
+  serviceRoleKey: string,
+  confirmed: { result?: string } | null,
+  targetType: PaymentTargetType,
+  targetId: string,
+  order: TopUpOrderRow | null,
+) {
+  try {
+    const waitUntil = edgeWaitUntil();
+    if (!waitUntil) {
+      console.error('BOULIO_AUTO_FULFILLMENT dispatch_failed');
+      return;
+    }
+    scheduleAutomaticFulfillment({
+      enabled: isAutoFulfillmentEnabled(Deno.env.get('BOULIO_AUTO_FULFILLMENT')),
+      confirmationResult: confirmed?.result,
+      targetType,
+      targetId,
+      order: order
+        ? {
+            payment_status: order.payment_status,
+            status: order.status,
+            supplier_status: order.supplier_status,
+            supplier_reference: order.supplier_reference,
+            recipient_phone: order.recipient_phone,
+          }
+        : null,
+      baseUrl,
+      serviceRoleKey,
+      fulfillmentAdminSecret: Deno.env.get('FULFILLMENT_ADMIN_SECRET')?.trim() ?? '',
+      waitUntil,
+      log: (message) => {
+        console.error(message);
+      },
+    });
+  } catch {
+    console.error('BOULIO_AUTO_FULFILLMENT dispatch_failed');
+  }
+}
+
+// v1.79.2 provides EdgeRuntime.waitUntil on the same runtime object this
+// router uses for user workers. A missing method leaves the paid order
+// unsent so an operator can fulfill it manually.
+function edgeWaitUntil(): WaitUntil | null {
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: WaitUntil } }).EdgeRuntime;
+  if (typeof runtime?.waitUntil !== 'function') {
+    return null;
+  }
+  const waitUntil = runtime.waitUntil.bind(runtime);
+  return (task) => {
+    waitUntil(task);
   };
 }
 

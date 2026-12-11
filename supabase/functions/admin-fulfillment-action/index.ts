@@ -7,6 +7,7 @@
 // - FULFILLMENT_ADMIN_SECRET
 // - FULFILLMENT_ADMIN_EMAILS
 // - FULFILLMENT_ADMIN_USER_IDS
+// - BOULIO_AUTO_FULFILLMENT
 //
 // This function verifies the signed-in Supabase user, checks their email
 // against the admin allowlist, and then either:
@@ -14,10 +15,13 @@
 // - lists recent fulfillment audit rows, or
 // - forwards a manual fulfillment action to fulfill-topup with the server-side
 //   admin secret attached and records a server-side audit row.
+// - forwards one explicit automatic action when BOULIO_AUTO_FULFILLMENT=enabled.
 //
 // The browser never receives DT One credentials or the fulfillment secret.
 
-type AdminAction = 'list' | 'list_logs' | 'dry_run' | 'live_manual' | 'check_status';
+import { isAutoFulfillmentEnabled } from '../_shared/autoFulfillment.ts';
+
+type AdminAction = 'list' | 'list_logs' | 'dry_run' | 'live_manual' | 'check_status' | 'automatic';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
@@ -174,7 +178,7 @@ Deno.serve(async (req) => {
         {
           ok: false,
           code: 'INVALID_REQUEST',
-          message: 'Action must be dry_run, live_manual, or check_status.',
+          message: 'Action must be dry_run, live_manual, check_status, or automatic.',
         },
         corsHeaders,
       );
@@ -192,13 +196,25 @@ Deno.serve(async (req) => {
       );
     }
 
+    const targetId = body.target_id.trim();
     const forwardPayload = {
       target_type: 'topup_order' as const,
-      target_id: body.target_id,
+      target_id: targetId,
       mode: action,
     };
 
-    const targetId = body.target_id;
+    if (action === 'automatic' && !isAutoFulfillmentEnabled(Deno.env.get('BOULIO_AUTO_FULFILLMENT'))) {
+      return jsonResponse(
+        409,
+        {
+          ok: false,
+          code: 'AUTOMATION_DISABLED',
+          message: 'Automatic fulfillment is disabled.',
+        },
+        corsHeaders,
+      );
+    }
+
     const orderBefore = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
 
     console.error('ADMIN_STAGE_FORWARD');
@@ -424,8 +440,8 @@ function mapFulfillmentActionLogRow(row: FulfillmentActionLogRow) {
   };
 }
 
-function isManualFulfillmentAction(action: AdminAction): action is 'dry_run' | 'live_manual' | 'check_status' {
-  return action === 'dry_run' || action === 'live_manual' || action === 'check_status';
+function isManualFulfillmentAction(action: AdminAction): action is 'dry_run' | 'live_manual' | 'check_status' | 'automatic' {
+  return action === 'dry_run' || action === 'live_manual' || action === 'check_status' || action === 'automatic';
 }
 
 async function insertFulfillmentActionLog(
