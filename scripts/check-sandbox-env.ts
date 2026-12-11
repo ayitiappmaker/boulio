@@ -51,7 +51,7 @@ check(
   !/sk_(test|live)_|rk_(test|live)_|pk_(test|live)_|whsec_/.test(sandboxValues)
 );
 check(
-  'compose keeps anonymous authentication off unless the sandbox env enables it',
+  'compose keeps anonymous authentication off unless the env enables it',
   compose.includes('GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: ${ENABLE_ANONYMOUS_USERS:-false}') &&
     compose.includes('GOTRUE_RATE_LIMIT_ANONYMOUS_USERS: "30"') &&
     !compose.includes('0.0.0.0:')
@@ -67,8 +67,11 @@ check(
     !override.includes('boulio-supabase-')
 );
 check(
-  'production validation rejects anonymous authentication',
-  validator.includes('ENABLE_ANONYMOUS_USERS must stay false outside the sandbox.')
+  'production validation accepts explicit anonymous authentication and sandbox still requires it',
+  validator.includes('ENABLE_ANONYMOUS_USERS must be true, false, or empty.') &&
+    validator.includes('values.get("ENABLE_ANONYMOUS_USERS", "false")') &&
+    validator.includes('Sandbox requires ENABLE_ANONYMOUS_USERS=true.') &&
+    !validator.includes('ENABLE_ANONYMOUS_USERS must stay false outside the sandbox.')
 );
 check('sandbox env template is committable and the filled file is not', gitignore.includes('!.env.sandbox.example') && gitignore.includes('.env.*'));
 
