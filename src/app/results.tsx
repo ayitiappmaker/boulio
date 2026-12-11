@@ -289,8 +289,8 @@ function StateDrawCard({
         <Text style={styles.navTitle}>{state}</Text>
       </View>
       {(['Midday', 'Evening'] as LotteryDraw[]).map((draw) => {
-        const morning = draw === 'Midday';
-        const label = morning ? t('lotteryMorning') : t('lotteryEvening');
+        const daytime = draw === 'Midday';
+        const label = daytime ? t('lotteryDaytime') : t('lotteryEvening');
         return (
           <Pressable
             accessibilityRole="button"
@@ -299,7 +299,7 @@ function StateDrawCard({
             onPress={() => onOpenDraw(state, draw)}
             style={styles.sessionChoice}>
             <SymbolView
-              name={morning
+              name={daytime
                 ? { ios: 'sun.max', android: 'wb_sunny', web: 'wb_sunny' }
                 : { ios: 'moon', android: 'dark_mode', web: 'dark_mode' }}
               size={18}
@@ -352,6 +352,25 @@ function DateBrowser({
   return (
     <>
       <ScreenHeader title={t('lotteryChooseDateTitle')} onBack={onBack} />
+      <View style={styles.shortcutRow}>
+        <DateShortcut
+          label={t('lotteryToday')}
+          selected={draftDate === today}
+          onPress={() => {
+            onSelectDate(today);
+            onChangeMonth(monthKey(today));
+          }}
+        />
+        <DateShortcut
+          label={t('lotteryYesterday')}
+          selected={draftDate === shiftIsoDate(today, -1)}
+          onPress={() => {
+            const yesterday = shiftIsoDate(today, -1);
+            onSelectDate(yesterday);
+            onChangeMonth(monthKey(yesterday));
+          }}
+        />
+      </View>
       <View style={styles.calendarCard}>
         <View style={styles.monthRow}>
           <IconButton
@@ -536,6 +555,26 @@ function ScreenHeader({ title, onBack }: { title: string; onBack: () => void }) 
   );
 }
 
+function DateShortcut({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.shortcut, selected && styles.shortcutSelected]}>
+      <Text style={[styles.shortcutText, selected && styles.shortcutTextSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function IconButton({
   disabled,
   label,
@@ -626,6 +665,11 @@ function capitalize(value: string) {
 
 function monthKey(date: string) {
   return date.slice(0, 7);
+}
+
+function shiftIsoDate(date: string, amount: number) {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + amount)).toISOString().slice(0, 10);
 }
 
 function shiftMonth(monthValue: string, amount: number) {
@@ -863,6 +907,35 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 22,
     color: Colors.light.text,
+  },
+  shortcutRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  shortcut: {
+    flex: 1,
+    minHeight: Layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.round,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: Spacing.md,
+  },
+  shortcutSelected: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
+  },
+  shortcutText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  shortcutTextSelected: {
+    color: Colors.light.primary,
   },
   calendarCard: {
     borderRadius: Radius.lg,

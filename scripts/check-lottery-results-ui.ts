@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 
+import { formatLotteryDigits } from '../src/lib/lotteryNumbers.ts';
+
 const results = readFileSync('src/app/results.tsx', 'utf8');
 const card = readFileSync('src/components/ResultCard.tsx', 'utf8');
 const data = readFileSync('src/lib/publicData.ts', 'utf8');
@@ -26,7 +28,13 @@ check('result cards still show Pick 3 and Pick 4 from the feed', card.includes("
 check('an unavailable date still uses the existing empty state', results.includes("t('resultsUnavailable')") && results.includes("t('resultsUnavailableDetail')"));
 check('sample and stale results stay labeled', results.includes('resultsStatus_'));
 check('navigation controls keep a 48 point target', results.includes('minHeight: Layout.minTouchTarget'));
-check('the five languages have the new lottery copy', ['en', 'ht', 'fr', 'es', 'pt'].every(() => i18n.includes('lotteryOfficialOnly')) && i18n.split('lotteryMorning:').length === 6);
+check('the five languages have the new lottery copy', i18n.split('lotteryOfficialOnly:').length === 6 && i18n.split('lotteryToday:').length === 6 && i18n.split('lotteryYesterday:').length === 6);
+check('today and yesterday shortcuts use the draw calendar', results.includes("t('lotteryToday')") && results.includes("t('lotteryYesterday')") && results.includes('shiftIsoDate(today, -1)') && results.includes('getDrawDate()'));
+check('midday stays the daytime draw and evening stays Aswè', results.includes("t('lotteryDaytime')") && i18n.includes("lotteryDaytime: 'Midi'") && i18n.includes("lotteryEvening: 'Aswè'") && !results.includes('lotteryMorning'));
+check('published examples are not hardcoded', !results.includes('5972') && !results.includes('0649') && !card.includes('5972') && !card.includes('0649'));
+check('digits combine into one number and keep leading zeros', formatLotteryDigits('Pick 3', ['0', '4', '5']) === '045' && formatLotteryDigits('Pick 4', ['0', '6', '4', '9']) === '0649' && formatLotteryDigits('Pick 3', ['3', '4', '5']) === '345' && formatLotteryDigits('Pick 4', ['06', '49']) === '0649');
+check('incomplete numbers are not padded or truncated', formatLotteryDigits('Pick 3', ['3', '4']) === null && formatLotteryDigits('Pick 4', ['5', '9', '7', '2', '0']) === null && formatLotteryDigits('Pick 3', ['12', '3', '4']) === null);
+check('day and evening cards use separate surfaces', card.includes('primarySoft') && card.includes('#FBF6E4') && card.includes("backgroundColor: Colors.light.primary"));
 
 if (failed) {
   console.error(`${failed} lottery results checks failed`);
