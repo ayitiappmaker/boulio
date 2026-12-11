@@ -26,12 +26,12 @@ import {
 } from '@expo-google-fonts/inter';
 
 import { AppStripeProvider } from '@/components/AppStripeProvider';
+import { BrandLogo } from '@/components/BrandLogo';
+import { SymbolView } from 'expo-symbols';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
-import { getCurrentSession, subscribeToSessionChanges } from '@/lib/auth';
 import { hasAuthPayload, noteAuthCallbackUrl } from '@/lib/authCallbackUrl';
 import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
-import type { Session } from '@supabase/supabase-js';
 import { analyticsClient } from '@/lib/analytics';
 import '@/global.css';
 
@@ -44,7 +44,6 @@ export default function RootLayout() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const hideTabs = pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
-  const [session, setSession] = useState<Session | null>(null);
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const [fontsLoaded, fontError] = useFonts({
@@ -97,32 +96,6 @@ export default function RootLayout() {
     };
   }, [pathname, router]);
 
-  useEffect(() => {
-    let active = true;
-
-    void getCurrentSession()
-      .then((nextSession) => {
-        if (active) {
-          setSession(nextSession);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setSession(null);
-        }
-      });
-
-    const unsubscribe = subscribeToSessionChanges((nextSession) => {
-      setSession(nextSession);
-    });
-
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-
-  const accountTarget = session ? '/account' : '/login';
   const currentLanguage = supportedLanguages.find((language) => language.code === languageCode) ?? supportedLanguages[0];
   const compactHeader = width < 420;
   const compactLanguageLabel = languageCode === 'ht' && width >= 240 ? 'Kreyòl' : languageCode.toUpperCase();
@@ -158,28 +131,16 @@ export default function RootLayout() {
             </Text>
             <Text style={styles.languageChevron}>⌄</Text>
           </Pressable>
-          {pathname === '/' ? (
-            <View style={styles.brandSpacer} />
-          ) : (
-            <Text numberOfLines={1} style={[styles.brandName, compactHeader && styles.brandNameCompact]}>
-              {t('appName')}
-            </Text>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={session ? t('account') : t('signIn')}
-            onPress={() => router.push(accountTarget)}
-            style={styles.accountButton}>
-            <Text numberOfLines={1} style={styles.accountText}>
-              {compactHeader ? t('account') : session ? t('account') : t('signIn')}
-            </Text>
-          </Pressable>
+          <View style={styles.brandSlot}>
+            <BrandLogo />
+          </View>
+          <View style={styles.headerBalance} />
         </View>
 
         <Tabs
           screenOptions={{
             headerShown: false,
-            tabBarActiveTintColor: Colors.light.gold,
+            tabBarActiveTintColor: Colors.light.primary,
             tabBarInactiveTintColor: Colors.light.muted,
             tabBarShowLabel: true,
             tabBarItemStyle: {
@@ -210,30 +171,53 @@ export default function RootLayout() {
             name="index"
             options={{
               title: t('home'),
-              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('home')}</Text>,
-              tabBarIcon: ({ color, focused }) => <TabIcon glyph="⌂" color={color} focused={focused} />,
-            }}
-          />
-          <Tabs.Screen
-            name="results"
-            options={{
-              title: t('results'),
-              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('results')}</Text>,
-              tabBarIcon: ({ color, focused }) => <TabIcon glyph="▥" color={color} focused={focused} />,
+              tabBarLabel: ({ color, focused }) => (
+                <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('home')}</Text>
+              ),
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon color={color} focused={focused} name={{ ios: 'house.fill', android: 'home', web: 'home' }} />
+              ),
             }}
           />
           <Tabs.Screen
             name="topup"
             options={{
               title: t('topup'),
-              tabBarLabel: ({ color }) => <Text style={[styles.tabLabel, { color }]}>{t('topup')}</Text>,
-              tabBarIcon: ({ color, focused }) => <TabIcon glyph="＋" color={color} focused={focused} />,
+              tabBarLabel: ({ color, focused }) => (
+                <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('topup')}</Text>
+              ),
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon color={color} focused={focused} name={{ ios: 'iphone', android: 'smartphone', web: 'smartphone' }} />
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="results"
+            options={{
+              title: t('results'),
+              tabBarLabel: ({ color, focused }) => (
+                <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('results')}</Text>
+              ),
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon color={color} focused={focused} name={{ ios: 'list.number', android: 'format_list_numbered', web: 'format_list_numbered' }} />
+              ),
+            }}
+          />
+          <Tabs.Screen
+            name="account"
+            options={{
+              title: t('account'),
+              tabBarLabel: ({ color, focused }) => (
+                <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('account')}</Text>
+              ),
+              tabBarIcon: ({ color, focused }) => (
+                <TabIcon color={color} focused={focused} name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }} />
+              ),
             }}
           />
           <Tabs.Screen name="admin/fulfillment" options={{ href: null }} />
           <Tabs.Screen name="checkout-success" options={{ href: null }} />
           <Tabs.Screen name="notifications" options={{ href: null }} />
-          <Tabs.Screen name="account" options={{ href: null }} />
           <Tabs.Screen name="login" options={{ href: null }} />
           <Tabs.Screen name="auth/callback" options={{ href: null }} />
           <Tabs.Screen name="[...requestPath]" options={{ href: null }} />
@@ -288,10 +272,18 @@ export default function RootLayout() {
   );
 }
 
-function TabIcon({ glyph, color, focused }: { glyph: string; color: ColorValue; focused: boolean }) {
+function TabIcon({
+  name,
+  color,
+  focused,
+}: {
+  name: { ios: 'house.fill' | 'iphone' | 'list.number' | 'person.circle'; android: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle'; web: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle' };
+  color: ColorValue;
+  focused: boolean;
+}) {
   return (
-    <View style={styles.tabIconWrap}>
-      <Text style={[styles.tabIcon, focused && styles.tabIconFocused, { color }]}>{glyph}</Text>
+    <View style={[styles.tabIconWrap, focused && styles.tabIconActive]}>
+      <SymbolView name={name} size={20} tintColor={color} />
     </View>
   );
 }
@@ -334,60 +326,37 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.light.text,
   },
-  accountButton: {
+  brandSlot: {
     flex: 1,
     minWidth: 0,
-    minHeight: Layout.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  accountText: {
-    ...Typography.label,
-    fontFamily: Fonts.semiBold,
-    textAlign: 'right',
-    alignSelf: 'stretch',
-    color: Colors.light.text,
-  },
-  brandName: {
-    fontFamily: Fonts.extraBold,
+  headerBalance: {
     flex: 1,
     minWidth: 0,
-    fontSize: 22,
-    lineHeight: 28,
-    fontWeight: '800',
-    textAlign: 'center',
-    color: Colors.light.text,
-  },
-  brandNameCompact: {
-    fontSize: 14,
-    lineHeight: 18,
-  },
-  brandSpacer: {
-    flex: 1,
-    minWidth: 0,
-  },
-  tabIcon: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 20,
-    lineHeight: 20,
-    fontWeight: '600',
-    textAlign: 'center',
   },
   tabLabel: {
-    fontFamily: Fonts.semiBold,
+    fontFamily: Fonts.medium,
     fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '600',
+    lineHeight: 14,
+    fontWeight: '500',
     marginBottom: 8,
+    textAlign: 'center',
   },
-  tabIconFocused: {
-    fontFamily: Fonts.extraBold,
-    fontWeight: '800',
+  tabLabelActive: {
+    fontFamily: Fonts.semiBold,
+    fontWeight: '600',
   },
   tabIconWrap: {
-    position: 'relative',
+    width: 32,
+    height: 28,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tabIconActive: {
+    backgroundColor: Colors.light.primarySoft,
   },
   modalBackdrop: {
     flex: 1,

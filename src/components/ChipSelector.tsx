@@ -28,14 +28,14 @@ export function ChipSelector<T extends string>({
             aria-checked={selected}
             onPress={() => onChange(option)}
             style={[styles.chip, selected && styles.selectedChip]}>
+            <Text style={[styles.label, selected && styles.selectedLabel]}>
+              {renderLabel ? renderLabel(option) : option}
+            </Text>
             <Text
               accessibilityElementsHidden
               importantForAccessibility="no"
               style={[styles.check, selected ? styles.checkSelected : styles.checkReserved]}>
               ✓
-            </Text>
-            <Text style={[styles.label, selected && styles.selectedLabel]}>
-              {renderLabel ? renderLabel(option) : option}
             </Text>
           </Pressable>
         );
@@ -64,8 +64,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   selectedChip: {
-    backgroundColor: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
     borderColor: Colors.light.primary,
+    borderWidth: 2,
   },
   check: {
     width: 16,
@@ -76,7 +77,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   checkSelected: {
-    color: '#FFFFFF',
+    color: Colors.light.primary,
     opacity: 1,
   },
   checkReserved: {
@@ -90,7 +91,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   selectedLabel: {
-    color: '#FFFFFF',
+    color: Colors.light.primary,
     fontFamily: Fonts.semiBold,
     fontWeight: '600',
   },

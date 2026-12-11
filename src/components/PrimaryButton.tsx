@@ -33,7 +33,7 @@ export function PrimaryButton({ label, onPress, disabled, variant = 'primary', s
 
 const styles = StyleSheet.create({
   button: {
-    borderRadius: Radius.lg,
+    borderRadius: Radius.control,
     minHeight: 52,
     width: '100%',
     paddingVertical: 14,

@@ -9,6 +9,10 @@ const files = {
   layout: readFileSync('src/app/_layout.tsx', 'utf8'),
   topup: readFileSync('src/app/topup.tsx', 'utf8'),
   phone: readFileSync('src/components/SenderPhoneField.tsx', 'utf8'),
+  carrier: readFileSync('src/components/CarrierChoice.tsx', 'utf8'),
+  logo: readFileSync('src/components/BrandLogo.tsx', 'utf8'),
+  account: readFileSync('src/app/account.tsx', 'utf8'),
+  i18n: readFileSync('src/lib/i18n.ts', 'utf8'),
 };
 
 let failed = 0;
@@ -29,7 +33,9 @@ check('approved secondary text is unchanged', files.theme.includes("textSecondar
 check('approved secondary surface is unchanged', files.theme.includes("surfaceMuted: '#F0F4F2'"));
 check('approved border is unchanged', files.theme.includes("border: '#DDE5E1'"));
 check('Inter remains the shared typeface', files.theme.includes("regular: 'Inter_400Regular'") && files.theme.includes("semiBold: 'Inter_600SemiBold'"));
-check('disabled control uses a neutral gray', files.theme.includes("disabled: '#D9DDDB'") && files.theme.includes("disabledText: '#3D4A46'"));
+check('disabled control uses a light neutral surface and muted text', files.theme.includes("disabled: '#F0F4F2'") && files.theme.includes("disabledText: '#52655E'"));
+check('brand yellow, Digicel red, and Natcom blue are defined', files.theme.includes("brandYellow: '#F2C530'") && files.theme.includes("digicel: '#E60026'") && files.theme.includes("natcom: '#0072CE'"));
+check('yellow is not the primary button color', !files.button.includes('brandYellow') && !files.button.includes('#F2C530'));
 
 check('primary button stays solid green', files.button.includes('backgroundColor: Colors.light.primary'));
 check('primary button text stays white', files.button.includes("color: '#FFFFFF'"));
@@ -38,15 +44,16 @@ check('secondary button text is green', files.button.includes('color: Colors.lig
 check('disabled button uses the neutral gray tokens', files.button.includes('backgroundColor: Colors.light.disabled') && files.button.includes('color: Colors.light.disabledText'));
 check('disabled button stays non-interactive', files.button.includes('disabled={disabled}') && files.button.includes('pressed && !disabled'));
 check('button labels use Inter semibold', files.button.includes('fontFamily: Fonts.semiBold'));
+check('buttons use the reference corner radius', files.button.includes('borderRadius: Radius.control') && files.theme.includes('control: 14'));
+check('disabled continue text does not add Andikape', !files.button.includes('Andikape') && !files.topup.includes('Andikape'));
 
 check('chips keep their radio selection behavior', files.chip.includes('accessibilityRole="radio"') && files.chip.includes('onPress={() => onChange(option)}'));
 check('selected chips use a check as well as color', files.chip.includes('✓') && files.chip.includes('accessibilityElementsHidden'));
 check('unselected chips stay on a white surface', files.chip.includes('backgroundColor: Colors.light.surface') && files.chip.includes('borderColor: Colors.light.border'));
 
-const badgeStart = files.product.indexOf('selectedBadge:');
-const badgeBlock = files.product.slice(badgeStart, files.product.indexOf('selectedBadgePlaceholder:'));
-check('selected product badge is white with green text', badgeBlock.includes('backgroundColor: Colors.light.surface') && files.product.includes('selectedBadgeText:') && files.product.slice(files.product.indexOf('selectedBadgeText:')).includes('color: Colors.light.primary'));
-check('selected product tag no longer uses the off-palette gray', !files.product.includes('#D9DFE8'));
+check('selected products use a soft green surface, green border, and check', files.product.includes('backgroundColor: Colors.light.primarySoft') && files.product.includes('borderColor: Colors.light.primary') && files.product.includes('✓'));
+check('product cards do not use the illustrative reference prices', !files.product.includes('650') && !files.product.includes('5.99'));
+check('product payment stays on the product total', files.product.includes('product.totalUsd') && files.product.includes('getRecipientReceivesLabel'));
 check('product selection behavior is unchanged', files.product.includes('onPress={onPress}') && files.product.includes('accessibilityState={{ checked: Boolean(selected) }}'));
 
 check('airtime cards mark selection with a check', files.airtime.includes('✓') && files.airtime.includes('accessibilityState={{ checked: Boolean(selected) }}'));
@@ -58,6 +65,12 @@ check('language selection shows a check', files.layout.includes('✓') && files.
 check('back actions use the secondary button without new handlers', (files.topup.match(/variant="secondary"/g) ?? []).length === 7 && files.topup.includes('onPress={() => setSendStep(1)}') && files.topup.includes('confirmSendOrder()'));
 check('payment button guards are unchanged', files.topup.includes('disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !senderEmailValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}'));
 check('country choices keep a 48 point target', files.phone.includes('minHeight: Layout.minTouchTarget'));
+check('carrier cards are white with carrier colors and a centered mark', files.carrier.includes('Colors.light.digicel') && files.carrier.includes('Colors.light.natcom') && files.carrier.includes('backgroundColor: Colors.light.surface') && !files.carrier.includes('backgroundColor: Colors.light.primary'));
+check('carrier choice keeps the same selection callback', files.topup.includes('<CarrierChoice value={sendCarrier}') && files.topup.includes('onChange={changeSendCarrier}'));
+check('the official logo file is displayed without redrawing it', files.logo.includes("require('@/assets/images/branding/boulio-logo.png')") && files.logo.includes('contentFit="contain"'));
+check('navigation keeps Akèy, Voye minit, Rezilta, and Kont', files.layout.includes("ios: 'house.fill'") && files.layout.includes("ios: 'iphone'") && files.layout.includes("ios: 'list.number'") && files.layout.includes("ios: 'person.circle'") && files.i18n.includes("topup: 'Voye minit'") && files.i18n.includes("account: 'Kont'") && !files.layout.includes('Istorik'));
+check('the header does not show a sign-in action', !files.layout.includes("t('signIn')"));
+check('account overview does not show a sign-in button', !files.account.includes("label={t('signIn')}") && !files.account.includes("label={t('createAccount')}"));
 
 if (failed > 0) {
   console.error(`${failed} visual foundation checks failed`);

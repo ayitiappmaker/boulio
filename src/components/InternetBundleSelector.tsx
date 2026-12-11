@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
-import { ChipSelector } from '@/components/ChipSelector';
+import { CarrierChoice } from '@/components/CarrierChoice';
 import { TopUpAmountCard } from '@/components/TopUpAmountCard';
 import type { TopUpCarrier, TopUpProduct } from '@/lib/types';
 import { t } from '@/lib/i18n';
@@ -76,7 +76,7 @@ export function InternetBundleSelector({
         />
       </View>
 
-      <ChipSelector
+      <CarrierChoice
         value={carrierFilter}
         options={carrierFilters}
         onChange={setCarrierFilter}

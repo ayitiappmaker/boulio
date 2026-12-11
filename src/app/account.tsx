@@ -393,7 +393,6 @@ export default function AccountScreen() {
                 <View style={styles.emptyState}>
                   <Text style={styles.sectionTitle}>{t('accountSignedOut')}</Text>
                   <Text style={styles.helper}>{t('accountSignedOutDetail')}</Text>
-                  <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
                 </View>
               )}
             </SectionCard>
@@ -470,12 +469,14 @@ export default function AccountScreen() {
               ) : savedRecipientsError ? null : savedRecipients.length === 0 ? (
                 <View style={styles.emptyState}>
                   <Text style={styles.sectionTitle}>{t('noSavedRecipients')}</Text>
-                  <Text style={styles.helper}>{session ? t('addRecipient') : t('signInToContinue')}</Text>
-                  <PrimaryButton
-                    label={session ? t('addRecipient') : t('signIn')}
-                    onPress={() => router.push(session ? '/topup' : '/login')}
-                    style={styles.actionButton}
-                  />
+                  <Text style={styles.helper}>{session ? t('addRecipient') : t('guestAccountBody')}</Text>
+                  {session ? (
+                    <PrimaryButton
+                      label={t('addRecipient')}
+                      onPress={() => router.push('/topup')}
+                      style={styles.actionButton}
+                    />
+                  ) : null}
                 </View>
               ) : (
                 <View style={styles.list}>
@@ -507,15 +508,13 @@ export default function AccountScreen() {
               subtitle={session?.user.is_anonymous ? t('guestAccountBody') : t('completeProfileToContinue')}>
               {!session ? (
                 <View style={styles.emptyState}>
-                  <Text style={styles.sectionTitle}>{t('accountSignedOut')}</Text>
-                  <Text style={styles.helper}>{t('signInToContinue')}</Text>
-                  <PrimaryButton label={t('signIn')} onPress={() => router.push('/login')} style={styles.actionButton} />
+                  <Text style={styles.sectionTitle}>{t('guestAccountTitle')}</Text>
+                  <Text style={styles.helper}>{t('guestAccountBody')}</Text>
                 </View>
               ) : session.user.is_anonymous ? (
                 <View style={styles.emptyState}>
                   <Text style={styles.sectionTitle}>{t('guestAccountTitle')}</Text>
                   <Text style={styles.helper}>{t('guestAccountBody')}</Text>
-                  <PrimaryButton label={t('createAccount')} onPress={() => router.push('/login')} style={styles.actionButton} />
                 </View>
               ) : profileLoading ? (
                 <EmptyState title={t('myInformation')} body={t('loadingProfile')} />
