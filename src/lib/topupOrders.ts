@@ -46,6 +46,7 @@ export type CreatePendingTopUpOrderInput = {
   recipientName?: string | null;
   senderPhone: string;
   senderEmail?: string | null;
+  carrierConfirmed?: boolean;
 };
 
 type TopUpOrderRow = {
@@ -88,6 +89,7 @@ export async function createPendingTopUpOrder(
     p_recipient_name: input.recipientName?.trim() || null,
     p_sender_phone: input.senderPhone,
     p_sender_email: input.senderEmail ?? null,
+    p_carrier_confirmed: input.carrierConfirmed === true,
   });
 
   if (error) {

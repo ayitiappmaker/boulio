@@ -8,5 +8,8 @@ export function orderErrorCode(message: string) {
   if (message.includes('SENDER_EMAIL_INVALID')) {
     return 'SENDER_EMAIL_INVALID';
   }
+  if (message.includes('CARRIER_MISMATCH_UNCONFIRMED')) {
+    return 'CARRIER_MISMATCH_UNCONFIRMED';
+  }
   return message;
 }
