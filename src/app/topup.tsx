@@ -1534,7 +1534,7 @@ export default function TopUpScreen() {
 
             {sendStep === 2 ? (
               <SectionCard title={copy.recipientTitle}>
-                <View style={styles.sectionStack}>
+                <View style={styles.stepTwoStack}>
                   <Text style={styles.groupTitle}>{copy.senderSection}</Text>
                   <SenderPhoneField
                     language={language}
@@ -1672,7 +1672,7 @@ export default function TopUpScreen() {
                     />
                   ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
-                  <View style={styles.actionStack}>
+                  <View style={[styles.actionStack, styles.stepTwoActions]}>
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => {
@@ -2439,13 +2439,15 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
     marginTop: Spacing.sm,
   },
+  stepTwoActions: {
+    marginTop: 0,
+  },
   groupTitle: {
     fontFamily: Fonts.medium,
     fontSize: 16,
     lineHeight: 22,
     fontWeight: '500',
     color: Colors.light.text,
-    marginTop: Spacing.xs,
   },
   phoneRow: {
     flexDirection: 'row',
@@ -2755,6 +2757,9 @@ const styles = StyleSheet.create({
   },
   sectionStack: {
     gap: Spacing.sm,
+  },
+  stepTwoStack: {
+    gap: Spacing.xs,
   },
   inputGroup: {
     gap: 6,

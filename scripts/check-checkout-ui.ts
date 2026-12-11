@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 const topup = readFileSync('src/app/topup.tsx', 'utf8');
+const senderPhone = readFileSync('src/components/SenderPhoneField.tsx', 'utf8');
 const carrier = readFileSync('src/components/CarrierChoice.tsx', 'utf8');
 const amounts = readFileSync('src/components/TopUpAmountCard.tsx', 'utf8');
 
@@ -28,6 +29,9 @@ check('product cards use catalog benefit and price', amounts.includes('getRecipi
 check('step four reviews and pays without an email row', topup.includes("reviewTitle: 'Revize epi peye'") && topup.includes("continueToPayment: 'Peye kounye a'") && topup.includes('copy.youPay') && !topup.includes('senderEmail: t('));
 check('payment still uses the existing sheet flow', topup.includes('runTopUpPayment') && topup.includes('createPaymentForTopUpOrder') && topup.includes('beginPaymentAttempt'));
 check('the four steps stay in order', topup.includes('setSendStep(2)') && topup.includes('setSendStep(3)') && topup.includes('setSendStep(4)'));
+check('the country selector shows a dropdown chevron', senderPhone.includes("android: 'expand_more'") && senderPhone.includes("ios: 'chevron.down'"));
+check('the sender phone field can shrink on a narrow screen', senderPhone.includes('minWidth: 0') && senderPhone.includes('flexShrink: 1') && senderPhone.includes('minHeight: Layout.minTouchTarget'));
+check('step two uses tighter spacing', topup.includes('stepTwoStack') && topup.includes('gap: Spacing.xs'));
 
 if (failed > 0) {
   console.error(`${failed} checkout checks failed`);

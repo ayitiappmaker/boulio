@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
 
 import { Colors, Fonts, Layout, Radius, Spacing } from '@/constants/theme';
 import type { LanguageCode } from '@/lib/i18n';
@@ -38,6 +39,12 @@ export function SenderPhoneField({
           onPress={() => setOpen((current) => !current)}
           style={styles.countryButton}>
           <Text style={styles.countryText}>{`+${country.dialCode}`}</Text>
+          <SymbolView
+            name={{ ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }}
+            size={18}
+            tintColor={Colors.light.textSecondary}
+            style={styles.chevron}
+          />
         </Pressable>
         <TextInput
           accessibilityLabel={label}
@@ -80,7 +87,9 @@ export function SenderPhoneField({
 
 const styles = StyleSheet.create({
   group: {
-    gap: Spacing.xs,
+    gap: 4,
+    minWidth: 0,
+    width: '100%',
   },
   label: {
     color: Colors.light.text,
@@ -91,18 +100,28 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.xs,
+    minWidth: 0,
+    width: '100%',
   },
   countryButton: {
-    minHeight: 48,
-    minWidth: 84,
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    flexGrow: 0,
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surfaceAlt,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.sm,
+    paddingHorizontal: 10,
+  },
+  chevron: {
+    width: 18,
+    height: 18,
   },
   countryText: {
     color: Colors.light.text,
@@ -112,7 +131,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   input: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
     minHeight: Layout.minTouchTarget,
     borderRadius: Radius.md,
     borderWidth: 1,
