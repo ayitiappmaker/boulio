@@ -404,7 +404,7 @@ async function runDatabaseChecks() {
         amount_usd, service_fee_usd, total_usd, sender_phone,
         created_at, checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt
       ) values (
-        '${guestC}', '${productId}', 'Digicel', 'airtime', 'Forged', '50937000099', 'Forged',
+        '${guestC}', '${productId}', 'Digicel', 'airtime', 'Forged', '50940000099', 'Forged',
         0.01, 0.01, 0.02, '+15551230005',
         now() - interval '48 hours', 'creating', 'client-forged', 9
       );
@@ -440,7 +440,7 @@ async function runDatabaseChecks() {
           amount_usd, service_fee_usd, total_usd, sender_phone,
           created_at, checkout_claim_status, stripe_checkout_idempotency_key, checkout_attempt
         ) values (
-          '${guestF}', '${productId}', 'Digicel', 'airtime', 'Forged', '50937000099', 'Forged',
+          '${guestF}', '${productId}', 'Digicel', 'airtime', 'Forged', '50940000099', 'Forged',
           0.01, 0.01, 0.02, '+15551230006',
           now() - interval '48 hours', 'creating', 'client-forged', 9
         )
