@@ -172,9 +172,14 @@ export function fulfillmentPreparationDecision(
     supplier_status: string;
     supplier_reference: string | null;
     recipient_phone: string;
+    refunded_amount_usd?: number | string | null;
   },
   mode: "dry_run" | "live_manual" | "check_status" | "automatic",
 ): { ready: true } | { ready: false; message: string } {
+  if (order.payment_status === "refunded" || Number(order.refunded_amount_usd ?? 0) > 0) {
+    return { ready: false, message: "Refunded top-up orders cannot be fulfilled." };
+  }
+
   if (order.payment_status !== "paid") {
     return { ready: false, message: "Paid top-up order required before fulfillment." };
   }
