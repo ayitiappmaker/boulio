@@ -170,12 +170,32 @@ check(
   const nullField = normalizeAdminOrderRefundFields({ refundedAmountUsd: null });
   const invalidField = normalizeAdminOrderRefundFields({ refundedAmountUsd: 'not-a-number' });
   const stringZero = normalizeAdminOrderRefundFields({ refundedAmountUsd: '0' });
+  const negativeNumeric = normalizeAdminOrderRefundFields({ refundedAmountUsd: -1 });
+  const negativeString = normalizeAdminOrderRefundFields({ refundedAmountUsd: '-0.01' });
 
   check('explicit numeric zero refund stays zero', explicitZero.refundedAmountUsd === 0);
   check('explicit string zero refund stays zero', stringZero.refundedAmountUsd === 0);
   check('missing refundedAmountUsd stays unavailable (null)', missingField.refundedAmountUsd === null);
   check('null refundedAmountUsd stays unavailable', nullField.refundedAmountUsd === null);
   check('invalid refundedAmountUsd stays unavailable', invalidField.refundedAmountUsd === null);
+  check('negative numeric refundedAmountUsd is rejected', negativeNumeric.refundedAmountUsd === null);
+  check('negative string refundedAmountUsd is rejected', negativeString.refundedAmountUsd === null);
+}
+
+{
+  const negativeOrder = {
+    ...paidOrder,
+    refundedAmountUsd: -2.5 as number | null,
+  };
+
+  check('negative refund amount is not available refund information', !isRefundInformationAvailable(negativeOrder));
+  check(
+    'fulfillment stays disabled for negative refund amounts',
+    !canRunUnsafeFulfillmentAction(negativeOrder) &&
+      !canRunAdminDryRun(negativeOrder) &&
+      !canRunAdminLiveManual(negativeOrder) &&
+      getUnsafeFulfillmentBlockReason(negativeOrder) === REFUND_INFO_UNAVAILABLE_MESSAGE
+  );
 }
 
 {

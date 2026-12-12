@@ -20,7 +20,11 @@ export const REFUND_INFO_UNAVAILABLE_MESSAGE =
 export function isRefundInformationAvailable(
   order: Pick<AdminRefundOrderView, 'refundedAmountUsd'>
 ) {
-  return typeof order.refundedAmountUsd === 'number' && Number.isFinite(order.refundedAmountUsd);
+  return (
+    typeof order.refundedAmountUsd === 'number' &&
+    Number.isFinite(order.refundedAmountUsd) &&
+    order.refundedAmountUsd >= 0
+  );
 }
 
 export function hasRecordedRefund(order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd'>) {
@@ -242,7 +246,7 @@ function parseRefundAmount(value: unknown): number | null {
     return null;
   }
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
+    return Number.isFinite(value) && value >= 0 ? value : null;
   }
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -250,14 +254,14 @@ function parseRefundAmount(value: unknown): number | null {
       return null;
     }
     const parsed = Number(trimmed);
-    return Number.isFinite(parsed) ? parsed : null;
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
   }
   return null;
 }
 
 /**
  * Distinguishes an explicit zero refund from missing or invalid refund information.
- * Missing keys, null/undefined, empty strings, and non-finite values become `null`.
+ * Missing keys, null/undefined, empty strings, non-finite, and negative values become `null`.
  */
 export function normalizeAdminOrderRefundFields(raw: Record<string, unknown>) {
   const hasRefundAmountKey = Object.prototype.hasOwnProperty.call(raw, 'refundedAmountUsd');
