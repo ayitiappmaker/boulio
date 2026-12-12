@@ -22,6 +22,7 @@ import { SenderPhoneField } from '@/components/SenderPhoneField';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
 import { TopUpAmountCard } from '@/components/TopUpAmountCard';
+import { TransactionReceipt } from '@/components/TransactionReceipt';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { isProductMappedForDtone } from '@/lib/dtoneMapping';
 import { fetchActiveTopUpProducts } from '@/lib/publicData';
@@ -50,6 +51,8 @@ import {
 import { fetchMyProfile, isProfileRequiredError, upsertMyProfile, type ProfileRecord } from '@/lib/profile';
 import { getStoredUserMode, subscribeToUserModeChanges } from '@/lib/userMode';
 import { getRecipientReceivesLabel } from '@/lib/topupProductDisplay';
+import { buildTopUpTransactionReceipt } from '@/lib/transactionReceipt';
+import { copyReceiptText, shareReceiptNative, shareReceiptViaWhatsApp } from '@/lib/shareReceipt';
 import {
   carrierConfirmationBinding,
   detectHaitiCarrierFromPhone,
@@ -563,6 +566,8 @@ export default function TopUpScreen() {
   const [sendPaymentNotice, setSendPaymentNotice] = useState<string | null>(null);
   const [sendPaymentPhase, setSendPaymentPhase] = useState<PaymentAttemptPhase | null>(null);
   const [paymentDelivered, setPaymentDelivered] = useState(false);
+  const [receiptShareMessage, setReceiptShareMessage] = useState<string | null>(null);
+  const [receiptShareBusy, setReceiptShareBusy] = useState(false);
   const [sendCarrierManual, setSendCarrierManual] = useState(false);
   const [sendCarrierConfirmation, setSendCarrierConfirmation] = useState<CarrierConfirmation | null>(null);
 
@@ -1089,6 +1094,12 @@ export default function TopUpScreen() {
       ].filter((row) => row.value)
     : [];
   const paymentNotice = paymentPhaseMessage(sendPaymentPhase, paymentDelivered, copy) ?? sendPaymentNotice;
+  const confirmedReceipt =
+    sendPaymentPhase === 'confirmed' && sendOrder
+      ? buildTopUpTransactionReceipt(sendOrder, {
+          airtimeLabel: selectedSendProduct ? getRecipientReceivesLabel(selectedSendProduct) : sendOrder.productName,
+        })
+      : null;
 
   const requestReviewSummary = selectedRequestProduct
     ? [
@@ -1471,6 +1482,61 @@ export default function TopUpScreen() {
     }
   };
 
+  const handleReceiptWhatsApp = async () => {
+    if (!confirmedReceipt) {
+      return;
+    }
+    setReceiptShareBusy(true);
+    setReceiptShareMessage(null);
+    try {
+      await shareReceiptViaWhatsApp(confirmedReceipt, language);
+    } catch {
+      setReceiptShareMessage(t('receiptShareFailed'));
+    } finally {
+      setReceiptShareBusy(false);
+    }
+  };
+
+  const handleReceiptNativeShare = async () => {
+    if (!confirmedReceipt) {
+      return;
+    }
+    setReceiptShareBusy(true);
+    setReceiptShareMessage(null);
+    try {
+      await shareReceiptNative(confirmedReceipt, language);
+    } catch {
+      setReceiptShareMessage(t('receiptShareFailed'));
+    } finally {
+      setReceiptShareBusy(false);
+    }
+  };
+
+  const handleReceiptCopy = async () => {
+    if (!confirmedReceipt) {
+      return;
+    }
+    setReceiptShareBusy(true);
+    try {
+      await copyReceiptText(confirmedReceipt, language);
+      setReceiptShareMessage(t('receiptCopied'));
+    } catch {
+      setReceiptShareMessage(t('receiptShareFailed'));
+    } finally {
+      setReceiptShareBusy(false);
+    }
+  };
+
+  const handleReceiptDone = () => {
+    void writeUnresolvedTopUpOrderId(null);
+    setSendPaymentPhase(null);
+    setPaymentDelivered(false);
+    setSendOrder(null);
+    setReceiptShareMessage(null);
+    setSendStep(1);
+    router.replace('/');
+  };
+
   return (
     <>
       <Modal visible={profileModalVisible} transparent animationType="fade" onRequestClose={() => setProfileModalVisible(false)}>
@@ -1506,11 +1572,13 @@ export default function TopUpScreen() {
           </View>
 
           <View style={styles.flowStack}>
-            <ProgressIndicator
-              step={sendStep}
-              labels={copy.steps}
-              stepLabel={copy.step}
-            />
+            {confirmedReceipt ? null : (
+              <ProgressIndicator
+                step={sendStep}
+                labels={copy.steps}
+                stepLabel={copy.step}
+              />
+            )}
 
             {sendStep === 1 ? (
               <SectionCard title={copy.serviceTitle} subtitle={copy.serviceSubtitle}>
@@ -1792,7 +1860,22 @@ export default function TopUpScreen() {
               </SectionCard>
             ) : null}
 
-            {sendStep === 4 ? (
+            {sendStep === 4 && confirmedReceipt ? (
+              <SectionCard title={t('receiptViewTitle')}>
+                <TransactionReceipt
+                  receipt={confirmedReceipt}
+                  language={language}
+                  shareMessage={receiptShareMessage}
+                  shareBusy={receiptShareBusy}
+                  onShareWhatsApp={() => void handleReceiptWhatsApp()}
+                  onShareNative={() => void handleReceiptNativeShare()}
+                  onCopy={() => void handleReceiptCopy()}
+                  onDone={handleReceiptDone}
+                />
+              </SectionCard>
+            ) : null}
+
+            {sendStep === 4 && !confirmedReceipt ? (
               <SectionCard title={copy.reviewTitle} subtitle={copy.reviewSubtitle}>
                 <View style={styles.sectionStack}>
                   <View style={styles.summaryCard}>
@@ -1820,27 +1903,34 @@ export default function TopUpScreen() {
                   ) : null}
                   {sendError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendError}</Text> : null}
                   {paymentNotice ? (
-                    <Text
-                      accessibilityRole={sendPaymentPhase === 'confirmed' ? undefined : 'alert'}
-                      style={sendPaymentPhase === 'confirmed' ? styles.paymentConfirmedText : styles.noteText}>
+                    <Text accessibilityRole="alert" style={styles.noteText}>
                       {paymentNotice}
                     </Text>
                   ) : null}
                   {sendRecipientMessage ? <Text style={styles.noteText}>{sendRecipientMessage}</Text> : null}
                   <View style={styles.actionStack}>
-                    {sendPaymentPhase === 'confirmed' ? null : (
-                      <PrimaryButton
-                        label={
-                          sendPaymentPhase === 'processing'
-                            ? copy.checkPaymentStatus
-                            : sendPaymentPhase === 'preparing'
-                              ? copy.preparingPayment
-                              : copy.continueToPayment
-                        }
-                        onPress={() => void (sendPaymentPhase === 'processing' ? refreshPaymentStatus() : confirmSendOrder())}
-                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || !sendCarrierConfirmed || carrierMismatch || unresolvedSendCarrierMismatch}
-                      />
-                    )}
+                    <PrimaryButton
+                      label={
+                        sendPaymentPhase === 'processing'
+                          ? copy.checkPaymentStatus
+                          : sendPaymentPhase === 'preparing'
+                            ? copy.preparingPayment
+                            : copy.continueToPayment
+                      }
+                      onPress={() => void (sendPaymentPhase === 'processing' ? refreshPaymentStatus() : confirmSendOrder())}
+                      disabled={
+                        sendSubmitting ||
+                        sendPaymentPhase === 'confirmed' ||
+                        !selectedSendProduct ||
+                        sendCheckoutBlocked ||
+                        !senderPhoneValid ||
+                        !sendPhoneValid ||
+                        !confirmedSendCarrier ||
+                        !sendCarrierConfirmed ||
+                        carrierMismatch ||
+                        unresolvedSendCarrierMismatch
+                      }
+                    />
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} variant="secondary" />
                   </View>
                 </View>

@@ -6,7 +6,10 @@ import Constants from 'expo-constants';
 
 import { CompleteProfileForm, type ProfileFormValues } from '@/components/CompleteProfileForm';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { TransactionReceipt } from '@/components/TransactionReceipt';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
+import { copyReceiptText, shareReceiptNative, shareReceiptViaWhatsApp } from '@/lib/shareReceipt';
+import { buildTopUpTransactionReceipt } from '@/lib/transactionReceipt';
 import { getCurrentSession, signOut, subscribeToSessionChanges } from '@/lib/auth';
 import { fetchMyActivity } from '@/lib/activity';
 import {
@@ -379,7 +382,15 @@ export default function AccountScreen() {
           />
         ) : null}
         {view === 'detail' && selectedTransaction ? (
-          <TransactionDetail transaction={selectedTransaction} onBack={() => setView('transactions')} />
+          <TransactionDetail
+            transaction={selectedTransaction}
+            order={
+              selectedTransaction.source === 'topup_order'
+                ? orders.find((item) => `topup-${item.id}` === selectedTransaction.id) ?? null
+                : null
+            }
+            onBack={() => setView('transactions')}
+          />
         ) : null}
         {view === 'contacts' ? (
           <ContactsView
@@ -541,14 +552,113 @@ function TransactionHistory({
 
 function TransactionDetail({
   transaction,
+  order,
   onBack,
 }: {
   transaction: CustomerTransaction;
+  order: TopUpOrderRecord | null;
   onBack: () => void;
 }) {
   'use no memo';
   const language = useLanguage();
   const locale = language === 'ht' ? 'ht-HT' : language;
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const receipt = order
+    ? buildTopUpTransactionReceipt(order, { airtimeLabel: transaction.benefit })
+    : transaction.source === 'topup_order'
+      ? buildTopUpTransactionReceipt({
+          id: transaction.reference,
+          carrier: transaction.carrier as TopUpOrderRecord['carrier'],
+          productName: transaction.benefit,
+          recipientPhone: transaction.recipientPhone,
+          amountUsd: transaction.amountUsd,
+          serviceFeeUsd: transaction.serviceFeeUsd,
+          totalUsd: transaction.totalUsd,
+          status:
+            transaction.status.card === 'refunded'
+              ? 'refunded'
+              : transaction.status.delivery === 'successful'
+                ? 'completed'
+                : transaction.status.delivery === 'failed'
+                  ? 'failed'
+                  : transaction.status.payment === 'received'
+                    ? 'paid'
+                    : 'pending_payment',
+          paymentStatus:
+            transaction.status.payment === 'refunded'
+              ? 'refunded'
+              : transaction.status.payment === 'received'
+                ? 'paid'
+                : transaction.status.payment === 'failed'
+                  ? 'failed'
+                  : 'pending',
+          supplierStatus:
+            transaction.status.delivery === 'successful'
+              ? 'successful'
+              : transaction.status.delivery === 'failed'
+                ? 'failed'
+                : transaction.status.delivery === 'processing'
+                  ? 'processing'
+                  : 'not_sent',
+          createdAt: transaction.createdAt,
+        })
+      : null;
+
+  if (receipt) {
+    return (
+      <>
+        <ScreenHeader title={t('receiptViewTitle')} onBack={onBack} />
+        <TransactionReceipt
+          receipt={receipt}
+          language={language}
+          shareMessage={shareMessage}
+          shareBusy={shareBusy}
+          onShareWhatsApp={() => {
+            void (async () => {
+              setShareBusy(true);
+              setShareMessage(null);
+              try {
+                await shareReceiptViaWhatsApp(receipt, language);
+              } catch {
+                setShareMessage(t('receiptShareFailed'));
+              } finally {
+                setShareBusy(false);
+              }
+            })();
+          }}
+          onShareNative={() => {
+            void (async () => {
+              setShareBusy(true);
+              setShareMessage(null);
+              try {
+                await shareReceiptNative(receipt, language);
+              } catch {
+                setShareMessage(t('receiptShareFailed'));
+              } finally {
+                setShareBusy(false);
+              }
+            })();
+          }}
+          onCopy={() => {
+            void (async () => {
+              setShareBusy(true);
+              try {
+                await copyReceiptText(receipt, language);
+                setShareMessage(t('receiptCopied'));
+              } catch {
+                setShareMessage(t('receiptShareFailed'));
+              } finally {
+                setShareBusy(false);
+              }
+            })();
+          }}
+          onDone={onBack}
+        />
+      </>
+    );
+  }
+
   const rows = [
     { label: t('accountTransactionReference'), value: transaction.reference },
     { label: t('accountPaymentAmount'), value: formatUsd(transaction.totalUsd) },

@@ -314,6 +314,21 @@ export function designExampleTransactions(now = new Date()): CustomerTransaction
       time: '09:12',
       status: { card: 'delivery_failed', payment: 'received', delivery: 'failed' },
     },
+    {
+      id: 'example-refunded',
+      source: 'topup_order',
+      service: 'airtime',
+      carrier: 'Natcom',
+      recipientPhone: EXAMPLE_PHONES[1],
+      totalUsd: 8,
+      amountUsd: 7.5,
+      serviceFeeUsd: 0.5,
+      benefit: 'Natcom $7.50',
+      reference: 'egzanp-4',
+      date: earlier,
+      time: '11:20',
+      status: { card: 'refunded', payment: 'refunded', delivery: 'refunded' },
+    },
   ];
 
   return examples.map(({ date, time, ...example }) => ({
