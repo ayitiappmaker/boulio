@@ -32,8 +32,10 @@ import {
 } from '../_shared/paymentIntegrity.ts';
 import {
   centsToUsd,
-  evaluateRefundApplication,
+  expandChargeRefundedLedgerEntries,
   normalizeRefundCurrency,
+  validateRefundLedgerCandidate,
+  type StripeRefundItem,
 } from '../_shared/refundReconciliation.ts';
 
 type StripeWebhookEvent =
@@ -208,7 +210,11 @@ async function handleCheckoutSessionCompleted(
   const paymentIntentId = normalizePaymentIntentId(eventObject.payment_intent);
 
   if (targetType === 'topup_order') {
-    const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+    const orderLookup = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+    if (!orderLookup.ok) {
+      return jsonResponse(503, { ok: false, code: 'ORDER_LOOKUP_UNAVAILABLE' }, corsHeaders);
+    }
+    const order = orderLookup.order;
     const decision = evaluateTopupCheckoutCompleted({
       paymentStatus: eventObject.payment_status,
       metadata,
@@ -223,7 +229,11 @@ async function handleCheckoutSessionCompleted(
       return jsonResponse(decision.httpStatus, { ok: decision.ok, code: decision.code, message: decision.message }, corsHeaders);
     }
 
-    const confirmed = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+    const confirmedRpc = await callRpc<{
+      result?: string;
+      payment_status?: string;
+      refunded_amount_usd?: number;
+    }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
       p_order_id: decision.orderId,
       p_user_id: decision.userId,
       p_session_id: decision.sessionId,
@@ -231,6 +241,10 @@ async function handleCheckoutSessionCompleted(
       p_amount_cents: decision.amountCents,
       p_currency: decision.currency,
     });
+    if (!confirmedRpc.ok) {
+      return jsonResponse(503, { ok: false, code: 'CONFIRM_RPC_UNAVAILABLE' }, corsHeaders);
+    }
+    const confirmed = confirmedRpc.data;
     const response = acknowledgeTopupPayment(confirmed);
     schedulePaidTopupFulfillment(baseUrl, serviceRoleKey, confirmed, targetType, targetId, order);
     return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
@@ -275,7 +289,11 @@ async function handlePaymentIntentSucceeded(
   const sessionId = metadata.checkout_session_id?.trim() ?? null;
 
   if (targetType === 'topup_order') {
-    const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+    const orderLookup = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+    if (!orderLookup.ok) {
+      return jsonResponse(503, { ok: false, code: 'ORDER_LOOKUP_UNAVAILABLE' }, corsHeaders);
+    }
+    const order = orderLookup.order;
     const decision = evaluateTopupPaymentIntentSucceeded({
       status: eventObject.status,
       metadata,
@@ -290,7 +308,11 @@ async function handlePaymentIntentSucceeded(
       return jsonResponse(decision.httpStatus, { ok: decision.ok, code: decision.code, message: decision.message }, corsHeaders);
     }
 
-    const confirmed = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+    const confirmedRpc = await callRpc<{
+      result?: string;
+      payment_status?: string;
+      refunded_amount_usd?: number;
+    }>(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
       p_order_id: decision.orderId,
       p_user_id: decision.userId,
       p_session_id: null,
@@ -298,6 +320,10 @@ async function handlePaymentIntentSucceeded(
       p_amount_cents: decision.amountCents,
       p_currency: decision.currency,
     });
+    if (!confirmedRpc.ok) {
+      return jsonResponse(503, { ok: false, code: 'CONFIRM_RPC_UNAVAILABLE' }, corsHeaders);
+    }
+    const confirmed = confirmedRpc.data;
     const response = acknowledgeTopupPayment(confirmed);
     schedulePaidTopupFulfillment(baseUrl, serviceRoleKey, confirmed, targetType, targetId, order);
     return jsonResponse(response.httpStatus, { ok: response.ok, code: response.code }, corsHeaders);
@@ -339,8 +365,11 @@ async function handlePaymentFailed(
   }
 
   if (targetType === 'topup_order') {
-    const order = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
-    if (order?.payment_status === 'paid') {
+    const orderLookup = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
+    if (!orderLookup.ok) {
+      return jsonResponse(503, { ok: false, code: 'ORDER_LOOKUP_UNAVAILABLE' }, corsHeaders);
+    }
+    if (orderLookup.order?.payment_status === 'paid' || orderLookup.order?.payment_status === 'refunded') {
       return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
     }
 
@@ -385,10 +414,14 @@ async function handleCheckoutExpired(
       return jsonResponse(200, { ok: true, code: 'IGNORED' }, corsHeaders);
     }
 
-    const expired = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'expire_topup_checkout', {
+    const expiredRpc = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'expire_topup_checkout', {
       p_order_id: targetId,
       p_session_id: sessionId,
     });
+    if (!expiredRpc.ok) {
+      return jsonResponse(503, { ok: false, code: 'EXPIRE_RPC_UNAVAILABLE' }, corsHeaders);
+    }
+    const expired = expiredRpc.data;
     if (expired?.result === 'already_paid') {
       return jsonResponse(200, { ok: true, code: 'ALREADY_PROCESSED' }, corsHeaders);
     }
@@ -456,129 +489,229 @@ async function handleStripeRefundEvent(
 
   const metadataTargetId = metadata.target_id?.trim() ?? '';
   const metadataTargetType = metadata.target_type as PaymentTargetType | undefined;
-  const order =
+  const orderLookup =
     metadataTargetType === 'topup_order' && metadataTargetId
       ? await fetchTopUpOrderById(baseUrl, serviceRoleKey, metadataTargetId)
       : await fetchTopUpOrderByPaymentIntent(baseUrl, serviceRoleKey, paymentIntentId);
 
-  if (!order) {
-    return jsonResponse(200, { ok: true, code: 'IGNORED', message: 'No top-up order for refund event.' }, corsHeaders);
+  if (!orderLookup.ok) {
+    return jsonResponse(503, { ok: false, code: 'ORDER_LOOKUP_UNAVAILABLE' }, corsHeaders);
   }
 
-  const currency = normalizeRefundCurrency(eventObject.currency);
-  const cumulativeCents =
-    typeof eventObject.amount_refunded === 'number' ? eventObject.amount_refunded : null;
-  const latestRefund = eventObject.refunds?.data?.find((item) => item.status === 'succeeded') ?? eventObject.refunds?.data?.[0];
-  const refundId =
-    eventType.startsWith('refund.')
-      ? eventObject.id?.trim() ?? null
-      : latestRefund?.id?.trim() ?? null;
-  const refundAmountCents =
-    eventType.startsWith('refund.')
-      ? typeof eventObject.amount === 'number'
-        ? eventObject.amount
-        : null
-      : typeof latestRefund?.amount === 'number'
-        ? latestRefund.amount
-        : cumulativeCents;
-
-  if (refundAmountCents == null || refundAmountCents <= 0) {
-    return jsonResponse(200, { ok: true, code: 'IGNORED', message: 'Refund amount missing.' }, corsHeaders);
-  }
-
-  const decision = evaluateRefundApplication({
-    orderId: order.id,
+  const order = orderLookup.order;
+  const entries = collectRefundLedgerEntries({
+    eventId,
+    eventType,
+    eventObject,
     paymentIntentId,
-    currency,
-    refundAmountCents,
-    cumulativeRefundedCents: cumulativeCents,
-    stripeEventId: eventId,
-    stripeRefundId: refundId,
     stripeEventCreated,
-    order: {
-      id: order.id,
-      totalUsd: Number(order.total_usd),
-      paymentStatus: order.payment_status,
-      stripePaymentIntentId: order.stripe_payment_intent_id,
-      refundedAmountUsd: Number(order.refunded_amount_usd ?? 0),
-      supplierStatus: order.supplier_status,
-      lastRefundEventCreated:
-        order.last_refund_event_created == null ? null : Number(order.last_refund_event_created),
-    },
   });
 
-  if (!decision.ok) {
-    return jsonResponse(200, { ok: true, code: decision.code, order_id: order.id }, corsHeaders);
+  if (!entries.ok) {
+    return jsonResponse(200, { ok: true, code: entries.code, message: entries.message }, corsHeaders);
   }
 
-  if (decision.code === 'IDEMPOTENT_REPLAY') {
-    return jsonResponse(200, {
-      ok: true,
-      code: 'IDEMPOTENT_REPLAY',
-      order_id: order.id,
-      refunded_amount_usd: decision.nextRefundedAmountUsd,
-      payment_status: decision.paymentStatus,
+  if (!order) {
+    // Durable queue so an early refund is not lost if payment confirms later.
+    for (const entry of entries.entries) {
+      const queued = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'queue_pending_topup_stripe_refund', {
+        p_stripe_event_id: entry.stripeEventId,
+        p_stripe_refund_id: entry.stripeRefundId,
+        p_stripe_payment_intent_id: entry.paymentIntentId,
+        p_amount_usd: centsToUsd(entry.amountCents),
+        p_currency: entry.currency || 'usd',
+        p_stripe_event_created: entry.stripeEventCreated,
+      });
+      if (!queued.ok) {
+        return jsonResponse(503, { ok: false, code: 'PENDING_REFUND_QUEUE_FAILED' }, corsHeaders);
+      }
+    }
+    return jsonResponse(503, {
+      ok: false,
+      code: 'ORDER_NOT_READY',
+      message: 'Refund queued until the matching top-up order is available.',
     }, corsHeaders);
   }
 
-  const applied = await callRpc<{ result?: string; refunded_amount_usd?: number; payment_status?: string; refund_conflict?: string | null }>(
-    baseUrl,
-    serviceRoleKey,
-    'apply_topup_stripe_refund',
-    {
-      p_order_id: order.id,
-      p_stripe_event_id: eventId,
-      p_stripe_refund_id: refundId,
-      p_stripe_payment_intent_id: paymentIntentId,
-      p_amount_usd: centsToUsd(refundAmountCents),
-      p_currency: currency || 'usd',
-      p_cumulative_refunded_usd:
-        cumulativeCents != null ? centsToUsd(cumulativeCents) : decision.nextRefundedAmountUsd,
-      p_stripe_event_created: stripeEventCreated,
-      p_source: 'stripe_webhook',
+  let lastApplied: {
+    result?: string;
+    refunded_amount_usd?: number;
+    payment_status?: string;
+    refund_conflict?: string | null;
+  } | null = null;
+
+  for (const entry of entries.entries) {
+    const basic = validateRefundLedgerCandidate({
+      paymentIntentId: entry.paymentIntentId,
+      currency: entry.currency,
+      amountCents: entry.amountCents,
+      stripeRefundId: entry.stripeRefundId,
+      orderPaymentIntentId: order.stripe_payment_intent_id,
+    });
+    if (!basic.ok) {
+      return jsonResponse(200, { ok: true, code: basic.code, order_id: order.id }, corsHeaders);
     }
-  );
+
+    const applied = await callRpc<{
+      result?: string;
+      refunded_amount_usd?: number;
+      payment_status?: string;
+      refund_conflict?: string | null;
+    }>(baseUrl, serviceRoleKey, 'apply_topup_stripe_refund', {
+      p_order_id: order.id,
+      p_stripe_event_id: entry.stripeEventId,
+      p_stripe_refund_id: entry.stripeRefundId,
+      p_stripe_payment_intent_id: entry.paymentIntentId,
+      p_amount_usd: centsToUsd(entry.amountCents),
+      p_currency: entry.currency || 'usd',
+      p_stripe_event_created: entry.stripeEventCreated,
+      p_source: 'stripe_webhook',
+      p_actor: null,
+    });
+
+    if (!applied.ok) {
+      return jsonResponse(503, { ok: false, code: 'REFUND_RPC_UNAVAILABLE', order_id: order.id }, corsHeaders);
+    }
+
+    const result = applied.data?.result ?? 'APPLY_FAILED';
+    if (result === 'payment_not_confirmed') {
+      const queued = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'queue_pending_topup_stripe_refund', {
+        p_stripe_event_id: entry.stripeEventId,
+        p_stripe_refund_id: entry.stripeRefundId,
+        p_stripe_payment_intent_id: entry.paymentIntentId,
+        p_amount_usd: centsToUsd(entry.amountCents),
+        p_currency: entry.currency || 'usd',
+        p_stripe_event_created: entry.stripeEventCreated,
+      });
+      if (!queued.ok) {
+        return jsonResponse(503, { ok: false, code: 'PENDING_REFUND_QUEUE_FAILED', order_id: order.id }, corsHeaders);
+      }
+      return jsonResponse(503, {
+        ok: false,
+        code: 'PAYMENT_NOT_CONFIRMED',
+        order_id: order.id,
+        message: 'Refund queued until payment confirmation; retry later.',
+      }, corsHeaders);
+    }
+
+    if (result !== 'applied' && result !== 'idempotent_replay') {
+      // Permanent validation failures acknowledge; do not claim success for persistence failures.
+      return jsonResponse(200, {
+        ok: true,
+        code: result.toUpperCase(),
+        order_id: order.id,
+        refunded_amount_usd: applied.data?.refunded_amount_usd,
+        payment_status: applied.data?.payment_status,
+      }, corsHeaders);
+    }
+
+    lastApplied = applied.data;
+  }
 
   return jsonResponse(200, {
     ok: true,
-    code: applied?.result ?? 'APPLY_FAILED',
+    code: lastApplied?.result === 'idempotent_replay' ? 'IDEMPOTENT_REPLAY' : 'APPLIED',
     order_id: order.id,
-    refunded_amount_usd: applied?.refunded_amount_usd ?? decision.nextRefundedAmountUsd,
-    payment_status: applied?.payment_status ?? decision.paymentStatus,
-    refund_conflict: applied?.refund_conflict ?? decision.conflictReason,
+    refunded_amount_usd: lastApplied?.refunded_amount_usd,
+    payment_status: lastApplied?.payment_status,
+    refund_conflict: lastApplied?.refund_conflict ?? null,
   }, corsHeaders);
 }
 
-async function fetchTopUpOrderByPaymentIntent(baseUrl: string, serviceRoleKey: string, paymentIntentId: string) {
-  const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?stripe_payment_intent_id=eq.${encodeURIComponent(paymentIntentId)}&select=id,user_id,status,payment_status,supplier_status,supplier_reference,recipient_phone,total_usd,refunded_amount_usd,last_refund_event_created,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
-    {
-      headers: buildServiceHeaders(serviceRoleKey),
-    }
-  );
+function collectRefundLedgerEntries(input: {
+  eventId: string;
+  eventType: string;
+  eventObject: StripeEventObject;
+  paymentIntentId: string;
+  stripeEventCreated: number | null;
+}):
+  | { ok: true; entries: Array<{ stripeEventId: string; stripeRefundId: string; paymentIntentId: string; amountCents: number; currency: string; stripeEventCreated: number | null }> }
+  | { ok: false; code: string; message: string } {
+  if (input.eventType === 'charge.refunded') {
+    const refundItems: StripeRefundItem[] = (input.eventObject.refunds?.data ?? [])
+      .map((item) => ({
+        id: item.id?.trim() ?? '',
+        amountCents: typeof item.amount === 'number' ? item.amount : 0,
+        currency: normalizeRefundCurrency(item.currency ?? input.eventObject.currency),
+        status: item.status ?? null,
+        paymentIntentId: normalizePaymentIntentId(item.payment_intent) ?? input.paymentIntentId,
+      }))
+      .filter((item) => item.id);
 
-  if (!response.ok) {
-    return null;
+    const expanded = expandChargeRefundedLedgerEntries({
+      eventId: input.eventId,
+      paymentIntentId: input.paymentIntentId,
+      currency: input.eventObject.currency,
+      amountRefundedCents:
+        typeof input.eventObject.amount_refunded === 'number' ? input.eventObject.amount_refunded : null,
+      refunds: refundItems,
+      stripeEventCreated: input.stripeEventCreated,
+    });
+    if (!expanded.ok) {
+      return {
+        ok: false,
+        code: expanded.code,
+        message: 'charge.refunded must include the individual successful refund list.',
+      };
+    }
+    return { ok: true, entries: expanded.entries };
   }
 
-  const rows = (await response.json().catch(() => [])) as TopUpOrderRow[];
-  return rows[0] ?? null;
+  const refundId = input.eventObject.id?.trim() ?? null;
+  const amountCents = typeof input.eventObject.amount === 'number' ? input.eventObject.amount : null;
+  const currency = normalizeRefundCurrency(input.eventObject.currency) || 'usd';
+  if (!refundId || amountCents == null || amountCents <= 0) {
+    return { ok: false, code: 'AMOUNT_INVALID', message: 'Refund amount missing.' };
+  }
+
+  return {
+    ok: true,
+    entries: [
+      {
+        stripeEventId: input.eventId,
+        stripeRefundId: refundId,
+        paymentIntentId: input.paymentIntentId,
+        amountCents,
+        currency,
+        stripeEventCreated: input.stripeEventCreated,
+      },
+    ],
+  };
+}
+
+async function fetchTopUpOrderByPaymentIntent(baseUrl: string, serviceRoleKey: string, paymentIntentId: string) {
+  return fetchTopUpOrder(
+    baseUrl,
+    serviceRoleKey,
+    `stripe_payment_intent_id=eq.${encodeURIComponent(paymentIntentId)}`
+  );
 }
 
 async function fetchTopUpOrderById(baseUrl: string, serviceRoleKey: string, orderId: string) {
-  const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,status,payment_status,supplier_status,supplier_reference,recipient_phone,total_usd,refunded_amount_usd,last_refund_event_created,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
-    {
-      headers: buildServiceHeaders(serviceRoleKey),
+  return fetchTopUpOrder(baseUrl, serviceRoleKey, `id=eq.${encodeURIComponent(orderId)}`);
+}
+
+async function fetchTopUpOrder(baseUrl: string, serviceRoleKey: string, filter: string) {
+  try {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/topup_orders?${filter}&select=id,user_id,status,payment_status,supplier_status,supplier_reference,recipient_phone,total_usd,refunded_amount_usd,last_refund_event_created,stripe_checkout_session_id,stripe_payment_intent_id&limit=1`,
+      {
+        headers: buildServiceHeaders(serviceRoleKey),
+      }
+    );
+
+    if (!response.ok) {
+      return { ok: false as const, order: null };
     }
-  );
 
-  if (!response.ok) {
-    return null;
+    const rows = (await response.json().catch(() => null)) as TopUpOrderRow[] | null;
+    if (!rows) {
+      return { ok: false as const, order: null };
+    }
+    return { ok: true as const, order: rows[0] ?? null };
+  } catch {
+    return { ok: false as const, order: null };
   }
-
-  const rows = (await response.json().catch(() => [])) as TopUpOrderRow[];
-  return rows[0] ?? null;
 }
 
 async function fetchDataRequestByIdOrCode(baseUrl: string, serviceRoleKey: string, targetId: string) {
@@ -659,18 +792,27 @@ function isPaidOrProcessingDataRequest(row: DataRequestRow) {
   );
 }
 
-async function callRpc<T>(baseUrl: string, serviceRoleKey: string, name: string, args: Record<string, unknown>) {
-  const response = await fetch(`${baseUrl}/rest/v1/rpc/${name}`, {
-    method: 'POST',
-    headers: buildServiceHeaders(serviceRoleKey),
-    body: JSON.stringify(args),
-  });
+async function callRpc<T>(
+  baseUrl: string,
+  serviceRoleKey: string,
+  name: string,
+  args: Record<string, unknown>
+): Promise<{ ok: true; data: T | null } | { ok: false }> {
+  try {
+    const response = await fetch(`${baseUrl}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: buildServiceHeaders(serviceRoleKey),
+      body: JSON.stringify(args),
+    });
 
-  if (!response.ok) {
-    return null;
+    if (!response.ok) {
+      return { ok: false };
+    }
+
+    return { ok: true, data: (await response.json().catch(() => null)) as T | null };
+  } catch {
+    return { ok: false };
   }
-
-  return (await response.json().catch(() => null)) as T | null;
 }
 
 function buildServiceHeaders(serviceRoleKey: string) {
@@ -684,12 +826,22 @@ function buildServiceHeaders(serviceRoleKey: string) {
 function schedulePaidTopupFulfillment(
   baseUrl: string,
   serviceRoleKey: string,
-  confirmed: { result?: string } | null,
+  confirmed: { result?: string; payment_status?: string; refunded_amount_usd?: number } | null,
   targetType: PaymentTargetType,
   targetId: string,
   order: TopUpOrderRow | null,
 ) {
   try {
+    // Delayed payment-success must not fulfill after pending refunds drained onto the order.
+    if (
+      confirmed?.payment_status === 'refunded' ||
+      Number(confirmed?.refunded_amount_usd ?? 0) > 0 ||
+      Number(order?.refunded_amount_usd ?? 0) > 0 ||
+      order?.payment_status === 'refunded'
+    ) {
+      return;
+    }
+
     const waitUntil = edgeWaitUntil();
     if (!waitUntil) {
       console.error('BOULIO_AUTO_FULFILLMENT dispatch_failed');
@@ -707,6 +859,7 @@ function schedulePaidTopupFulfillment(
             supplier_status: order.supplier_status,
             supplier_reference: order.supplier_reference,
             recipient_phone: order.recipient_phone,
+            refunded_amount_usd: order.refunded_amount_usd ?? 0,
           }
         : null,
       baseUrl,

@@ -4,6 +4,7 @@ import {
   centsToUsd,
   evaluateManualRefundReconciliation,
   evaluateRefundApplication,
+  expandChargeRefundedLedgerEntries,
   isFulfillmentBlockedByRefund,
   usdToCents,
 } from '../supabase/functions/_shared/refundReconciliation.ts';
@@ -55,33 +56,12 @@ check('5.99 USD is 599 cents', usdToCents(5.99) === 599 && centsToUsd(599) === 5
 }
 
 {
-  const partial = evaluateRefundApplication({
-    orderId: orderBase.id,
-    paymentIntentId: 'pi_test_existing',
-    currency: 'usd',
-    refundAmountCents: 500,
-    cumulativeRefundedCents: 500,
-    stripeEventId: 'evt_partial',
-    stripeRefundId: 're_partial',
-    stripeEventCreated: 100,
-    order: orderBase,
-  });
-  check(
-    'partial $5.00 refund keeps payment paid with cumulative amount',
-    partial.ok &&
-      partial.code === 'APPLY' &&
-      partial.nextRefundedAmountUsd === 5 &&
-      partial.paymentStatus === 'paid'
-  );
-}
-
-{
   const first = evaluateRefundApplication({
     orderId: orderBase.id,
     paymentIntentId: 'pi_test_existing',
     currency: 'usd',
     refundAmountCents: 200,
-    cumulativeRefundedCents: 200,
+    cumulativeRefundedCents: null,
     stripeEventId: 'evt_p1',
     stripeRefundId: 're_p1',
     stripeEventCreated: 100,
@@ -92,10 +72,11 @@ check('5.99 USD is 599 cents', usdToCents(5.99) === 599 && centsToUsd(599) === 5
     paymentIntentId: 'pi_test_existing',
     currency: 'usd',
     refundAmountCents: 399,
-    cumulativeRefundedCents: 599,
+    cumulativeRefundedCents: null,
     stripeEventId: 'evt_p2',
     stripeRefundId: 're_p2',
     stripeEventCreated: 200,
+    knownRefundIds: ['re_p1'],
     order: {
       ...orderBase,
       refundedAmountUsd: first.ok ? first.nextRefundedAmountUsd : 0,
@@ -110,6 +91,116 @@ check('5.99 USD is 599 cents', usdToCents(5.99) === 599 && centsToUsd(599) === 5
       second.nextRefundedAmountUsd === 5.99 &&
       second.paymentStatus === 'refunded'
   );
+}
+
+{
+  const expanded = expandChargeRefundedLedgerEntries({
+    eventId: 'evt_charge',
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    amountRefundedCents: 599,
+    refunds: [
+      {
+        id: 're_included',
+        amountCents: 599,
+        currency: 'usd',
+        status: 'succeeded',
+        paymentIntentId: 'pi_test_existing',
+      },
+    ],
+    stripeEventCreated: 100,
+  });
+  const afterIndividual = evaluateRefundApplication({
+    orderId: orderBase.id,
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    refundAmountCents: 599,
+    cumulativeRefundedCents: 599,
+    stripeEventId: 'evt_individual',
+    stripeRefundId: 're_included',
+    stripeEventCreated: 101,
+    knownRefundIds: expanded.ok ? expanded.entries.map((entry) => entry.stripeRefundId) : [],
+    order: { ...orderBase, refundedAmountUsd: 5.99, paymentStatus: 'refunded' },
+  });
+  check(
+    'charge snapshot then included individual refund is idempotent',
+    expanded.ok &&
+      expanded.entries.length === 1 &&
+      afterIndividual.ok &&
+      afterIndividual.code === 'IDEMPOTENT_REPLAY' &&
+      afterIndividual.nextRefundedAmountUsd === 5.99
+  );
+}
+
+{
+  const first = evaluateRefundApplication({
+    orderId: orderBase.id,
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    refundAmountCents: 599,
+    cumulativeRefundedCents: null,
+    stripeEventId: 'evt_refund_first',
+    stripeRefundId: 're_then_charge',
+    stripeEventCreated: 100,
+    order: orderBase,
+  });
+  const expanded = expandChargeRefundedLedgerEntries({
+    eventId: 'evt_charge_later',
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    amountRefundedCents: 599,
+    refunds: [
+      {
+        id: 're_then_charge',
+        amountCents: 599,
+        currency: 'usd',
+        status: 'succeeded',
+        paymentIntentId: 'pi_test_existing',
+      },
+    ],
+    stripeEventCreated: 200,
+  });
+  const replay = evaluateRefundApplication({
+    orderId: orderBase.id,
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    refundAmountCents: 599,
+    cumulativeRefundedCents: 599,
+    stripeEventId: expanded.ok ? expanded.entries[0].stripeEventId : 'x',
+    stripeRefundId: 're_then_charge',
+    stripeEventCreated: 200,
+    knownRefundIds: ['re_then_charge'],
+    order: {
+      ...orderBase,
+      refundedAmountUsd: 5.99,
+      paymentStatus: 'refunded',
+      lastRefundEventCreated: 100,
+    },
+  });
+  check(
+    'individual refund then charge snapshot is idempotent',
+    first.ok && expanded.ok && replay.ok && replay.code === 'IDEMPOTENT_REPLAY'
+  );
+}
+
+{
+  const incomplete = expandChargeRefundedLedgerEntries({
+    eventId: 'evt_incomplete',
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    amountRefundedCents: 599,
+    refunds: [
+      {
+        id: 're_partial_only',
+        amountCents: 200,
+        currency: 'usd',
+        status: 'succeeded',
+        paymentIntentId: 'pi_test_existing',
+      },
+    ],
+    stripeEventCreated: 1,
+  });
+  check('incomplete charge.refunded refund list is rejected', !incomplete.ok && incomplete.code === 'REFUND_LIST_REQUIRED');
 }
 
 {
@@ -133,6 +224,7 @@ check('5.99 USD is 599 cents', usdToCents(5.99) === 599 && centsToUsd(599) === 5
     stripeEventId: 'evt_dup',
     stripeRefundId: 're_dup',
     stripeEventCreated: 100,
+    knownRefundIds: ['re_dup'],
     order: {
       ...orderBase,
       refundedAmountUsd: 5.99,
@@ -140,15 +232,16 @@ check('5.99 USD is 599 cents', usdToCents(5.99) === 599 && centsToUsd(599) === 5
       lastRefundEventCreated: 100,
     },
   });
-  const stale = evaluateRefundApplication({
+  const over = evaluateRefundApplication({
     orderId: orderBase.id,
     paymentIntentId: 'pi_test_existing',
     currency: 'usd',
     refundAmountCents: 100,
-    cumulativeRefundedCents: 100,
-    stripeEventId: 'evt_old',
-    stripeRefundId: 're_old',
+    cumulativeRefundedCents: null,
+    stripeEventId: 'evt_extra',
+    stripeRefundId: 're_extra',
     stripeEventCreated: 50,
+    knownRefundIds: ['re_dup'],
     order: {
       ...orderBase,
       refundedAmountUsd: 5.99,
@@ -157,12 +250,12 @@ check('5.99 USD is 599 cents', usdToCents(5.99) === 599 && centsToUsd(599) === 5
     },
   });
   check(
-    'duplicate and out-of-order events are protected',
+    'duplicate refund IDs are idempotent and extras cannot exceed payment',
     first.ok &&
       replay.ok &&
       replay.code === 'IDEMPOTENT_REPLAY' &&
-      !stale.ok &&
-      stale.code === 'OUT_OF_ORDER_STALE'
+      !over.ok &&
+      over.code === 'REFUND_EXCEEDS_PAYMENT'
   );
 }
 
@@ -211,21 +304,6 @@ check(
   }).ok
 );
 
-check(
-  'refund exceeding original payment is rejected',
-  !evaluateRefundApplication({
-    orderId: orderBase.id,
-    paymentIntentId: 'pi_test_existing',
-    currency: 'usd',
-    refundAmountCents: 600,
-    cumulativeRefundedCents: 600,
-    stripeEventId: 'evt_over',
-    stripeRefundId: 're_over',
-    stripeEventCreated: 1,
-    order: orderBase,
-  }).ok
-);
-
 {
   const deliveredConflict = evaluateRefundApplication({
     orderId: orderBase.id,
@@ -245,7 +323,7 @@ check(
 }
 
 check(
-  'refunded order fulfillment and recovery blocked',
+  'refunded order blocks new fulfillment but allows check_status',
   isFulfillmentBlockedByRefund({ paymentStatus: 'refunded', refundedAmountUsd: 5.99 }) &&
     isFulfillmentBlockedByRefund({ paymentStatus: 'paid', refundedAmountUsd: 1 }) &&
     !fulfillmentPreparationDecision(
@@ -259,9 +337,9 @@ check(
       },
       'live_manual'
     ).ready &&
-    !fulfillmentPreparationDecision(
+    fulfillmentPreparationDecision(
       {
-        payment_status: 'paid',
+        payment_status: 'refunded',
         status: 'failed',
         supplier_status: 'failed',
         supplier_reference: 'ext-1',
@@ -306,25 +384,59 @@ check(
     refundAmountCents: 599,
     stripeRefundId: 're_manual',
     actorAuthorized: false,
-    order: orderBase,
+    actor: null,
+    orderPaymentIntentId: 'pi_test_existing',
   }).ok
 );
 
 check(
-  'migration records cumulative refunds and blocks fulfillment/recovery',
-  migration.includes('apply_topup_stripe_refund') &&
-    migration.includes('reconcile_existing_topup_refund') &&
-    migration.includes('refunded_amount_usd') &&
-    migration.includes("coalesce(o.refunded_amount_usd, 0) = 0") &&
-    migration.includes('topup_payment_refunds')
+  'authorized manual reconcile requires matching payment intent and refund id',
+  evaluateManualRefundReconciliation({
+    orderId: orderBase.id,
+    expectedOrderId: orderBase.id,
+    paymentIntentId: 'pi_test_existing',
+    currency: 'usd',
+    refundAmountCents: 599,
+    stripeRefundId: 're_manual',
+    actorAuthorized: true,
+    actor: 'operator@boulio.test',
+    orderPaymentIntentId: 'pi_test_existing',
+  }).ok &&
+    !evaluateManualRefundReconciliation({
+      orderId: orderBase.id,
+      expectedOrderId: orderBase.id,
+      paymentIntentId: 'pi_other',
+      currency: 'usd',
+      refundAmountCents: 599,
+      stripeRefundId: 're_manual',
+      actorAuthorized: true,
+      actor: 'operator@boulio.test',
+      orderPaymentIntentId: 'pi_test_existing',
+    }).ok
 );
 
 check(
-  'webhook verifies signatures and handles refund events',
+  'migration is ledger-only with pending queue and locked sum',
+  migration.includes('topup_payment_refunds') &&
+    migration.includes('unique (stripe_refund_id)') &&
+    migration.includes('for update') &&
+    migration.includes('sum(amount_usd)') &&
+    migration.includes('queue_pending_topup_stripe_refund') &&
+    migration.includes('drain_pending_topup_stripe_refunds') &&
+    migration.includes('reconcile_existing_topup_refund') &&
+    !migration.includes('p_cumulative_refunded_usd') &&
+    migration.includes("coalesce(o.refunded_amount_usd, 0) = 0")
+);
+
+check(
+  'webhook expands charge.refunded and returns retryable failures',
   webhook.includes('verifyStripeSignature') &&
     webhook.includes('charge.refunded') &&
+    webhook.includes('expandChargeRefundedLedgerEntries') &&
+    webhook.includes('queue_pending_topup_stripe_refund') &&
+    webhook.includes("jsonResponse(503") &&
     webhook.includes('apply_topup_stripe_refund') &&
-    webhook.includes('evaluateRefundApplication')
+    !webhook.includes('p_cumulative_refunded_usd')
 );
 
 check(

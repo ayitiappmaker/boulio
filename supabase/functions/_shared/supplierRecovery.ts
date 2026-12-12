@@ -176,6 +176,27 @@ export function fulfillmentPreparationDecision(
   },
   mode: "dry_run" | "live_manual" | "check_status" | "automatic",
 ): { ready: true } | { ready: false; message: string } {
+  const reference = order.supplier_reference?.trim() ?? "";
+  const recoverable =
+    reference.length > 0 &&
+    (order.supplier_status === "failed" || order.supplier_status === "pending");
+
+  // Read-only supplier status reconciliation may run after a refund so an
+  // already-submitted transaction can still be resolved. New sends stay blocked.
+  if (mode === "check_status") {
+    if (!reference) {
+      return { ready: false, message: "Status check requires an existing supplier reference." };
+    }
+    if (
+      order.supplier_status === "pending" ||
+      order.supplier_status === "processing" ||
+      order.supplier_status === "failed"
+    ) {
+      return { ready: true };
+    }
+    return { ready: false, message: "Status check requires a claimed supplier reference." };
+  }
+
   if (order.payment_status === "refunded" || Number(order.refunded_amount_usd ?? 0) > 0) {
     return { ready: false, message: "Refunded top-up orders cannot be fulfilled." };
   }
@@ -190,25 +211,6 @@ export function fulfillmentPreparationDecision(
 
   if (!order.recipient_phone.trim()) {
     return { ready: false, message: "Recipient phone is required before fulfillment." };
-  }
-
-  const reference = order.supplier_reference?.trim() ?? "";
-  const recoverable =
-    reference.length > 0 &&
-    (order.supplier_status === "failed" || order.supplier_status === "pending");
-
-  if (mode === "check_status") {
-    if (!reference) {
-      return { ready: false, message: "Status check requires an existing supplier reference." };
-    }
-    if (
-      order.supplier_status === "pending" ||
-      order.supplier_status === "processing" ||
-      order.supplier_status === "failed"
-    ) {
-      return { ready: true };
-    }
-    return { ready: false, message: "Status check requires a claimed supplier reference." };
   }
 
   if (mode === "dry_run") {
