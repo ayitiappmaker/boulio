@@ -509,12 +509,11 @@ check(
     adminSource.includes("'live_manual'"),
 );
 check(
-  'automatic webhook submission is unchanged',
-  webhookSource.includes('EdgeRuntime.waitUntil') &&
-    webhookSource.includes('schedulePaidTopupFulfillment') &&
-    !webhookSource.includes('BOULIO_AUTO_RECONCILE') &&
+  'automatic first-send stays outside reconcile and does not recover',
+  !webhookSource.includes('BOULIO_AUTO_RECONCILE') &&
     automaticSource.includes('mode: "automatic"') &&
-    !automaticSource.includes('recover_topup_fulfillment'),
+    !automaticSource.includes('recover_topup_fulfillment') &&
+    routerSource.includes('startAutoFulfillmentLoop'),
 );
 check(
   'the selector only reads paid processing pending references',

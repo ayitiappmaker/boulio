@@ -222,6 +222,9 @@ def main() -> None:
     auto_fulfillment = values.get("BOULIO_AUTO_FULFILLMENT", "")
     if auto_fulfillment not in {"", "enabled", "disabled"}:
         raise SystemExit("BOULIO_AUTO_FULFILLMENT must be enabled, disabled, or empty.")
+    beta_ids = values.get("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS", "")
+    if any(part and len(part.strip()) < 8 for part in beta_ids.replace(",", " ").split()):
+        raise SystemExit("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS entries look too short.")
 
     stripe_values = [values.get("STRIPE_SECRET_KEY", ""), values.get("STRIPE_WEBHOOK_SECRET", "")]
     if any(stripe_values) and not all(stripe_values):

@@ -1,5 +1,6 @@
 import * as jose from 'jsr:@panva/jose@6.3.0'
 import { emitLog, logInternal } from './logging.ts'
+import { startAutoFulfillmentLoop } from './auto-fulfillment-loop.ts'
 import { startAutoReconcileLoop } from './auto-reconcile-loop.ts'
 import { startMemoryPressureLoop } from './memory-pressure.ts'
 
@@ -10,6 +11,7 @@ import { startMemoryPressureLoop } from './memory-pressure.ts'
 
 logInternal('main', 'info', 'main function started')
 startMemoryPressureLoop()
+startAutoFulfillmentLoop()
 startAutoReconcileLoop()
 
 addEventListener('unhandledrejection', (ev) => {
@@ -42,8 +44,6 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'STRIPE_SECRET_KEY',
     'STRIPE_WEBHOOK_SECRET',
     'STRIPE_EXPECTED_LIVEMODE',
-    'FULFILLMENT_ADMIN_SECRET',
-    'BOULIO_AUTO_FULFILLMENT',
   ],
   'fulfill-topup': [
     ...COMMON_FUNCTION_ENV,
