@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   carrierConfirmationBinding,
   hasUnresolvedCarrierMismatch,
+  isCarrierSelectionConfirmed,
 } from '../src/lib/carrierDetection.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,6 +32,15 @@ function canPay(input: {
       ? { phone: input.confirmationPhone, carrier: input.confirmationCarrier }
       : null;
   if (
+    !isCarrierSelectionConfirmed({
+      phone: input.phone,
+      selectedCarrier: input.selectedCarrier,
+      confirmation,
+    })
+  ) {
+    return false;
+  }
+  if (
     hasUnresolvedCarrierMismatch({
       phone: input.phone,
       selectedCarrier: input.selectedCarrier,
@@ -45,14 +55,18 @@ function canPay(input: {
 const digicelBinding = carrierConfirmationBinding('50937000001', 'Digicel');
 const natcomOverride = carrierConfirmationBinding('+509 40 00 00 01', 'Digicel');
 
-check('a matching Digicel number and product can continue', canPay({
+check('a matching Digicel number and product can continue after confirmation', canPay({
   phone: '50937000001',
   selectedCarrier: 'Digicel',
+  confirmationPhone: digicelBinding?.phone,
+  confirmationCarrier: 'Digicel',
   productCarrier: 'Digicel',
 }));
-check('a matching Natcom number and product can continue', canPay({
+check('a matching Natcom number and product can continue after confirmation', canPay({
   phone: '40123456',
   selectedCarrier: 'Natcom',
+  confirmationPhone: '50940123456',
+  confirmationCarrier: 'Natcom',
   productCarrier: 'Natcom',
 }));
 check('a known mismatch without confirmation cannot continue', !canPay({
@@ -88,15 +102,22 @@ check('a product that disagrees with the confirmed carrier cannot continue', !ca
   confirmationCarrier: 'Digicel',
   productCarrier: 'Natcom',
 }));
-check('an unknown prefix does not block the selected carrier', canPay({
-  phone: '50932000001',
+check('an unknown block can continue after explicit confirmation', canPay({
+  phone: '50948123456',
   selectedCarrier: 'Digicel',
+  confirmationPhone: '50948123456',
+  confirmationCarrier: 'Digicel',
   productCarrier: 'Digicel',
 }));
 check('carrier selection alone does not create confirmation', carrierConfirmationBinding('50940000001', 'Digicel')?.carrier === 'Digicel' && !canPay({
   phone: '50940000001',
   selectedCarrier: 'Digicel',
   productCarrier: 'Digicel',
+}));
+check('a suggested Digicel 4932 number cannot pay Natcom without confirmation', !canPay({
+  phone: '50949321234',
+  selectedCarrier: 'Natcom',
+  productCarrier: 'Natcom',
 }));
 
 const topup = readFileSync(join(root, 'src/app/topup.tsx'), 'utf8');
@@ -105,7 +126,7 @@ const migration = readFileSync(join(root, 'supabase/migrations/20261210_000019_b
 const fulfillment = readFileSync(join(root, 'supabase/functions/fulfill-topup/index.ts'), 'utf8');
 check('selecting a carrier clears confirmation', topup.includes('setSendCarrier(carrier);\n    setSendCarrierManual(true);\n    setSendCarrierConfirmation(null);'));
 check('explicit confirmation is a separate action', topup.includes('setSendCarrierConfirmation(carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier))'));
-check('continue and pay stay disabled while the mismatch is unresolved', topup.split('unresolvedSendCarrierMismatch').length >= 5);
+check('continue and pay stay disabled until confirmation', topup.includes('!sendCarrierConfirmed') && topup.split('unresolvedSendCarrierMismatch').length >= 5);
 check('order creation receives the confirmation flag', orders.includes('p_carrier_confirmed: input.carrierConfirmed === true'));
 check('confirmation is not stored on the order', !migration.includes('alter table') && !migration.includes('add column') && migration.includes('CARRIER_MISMATCH_UNCONFIRMED'));
 check('supplier fulfillment is unchanged', !fulfillment.includes('CARRIER_MISMATCH_UNCONFIRMED'));
@@ -211,7 +232,7 @@ async function runDatabaseChecks() {
     const wrongBinding = directInsert(digicelId, '50940000001', '50940000001|Natcom');
     const confirmed = order(digicelId, '50940000001', true);
     const boundDirect = directInsert(digicelId, '50940000001', '50940000001|Digicel');
-    const unknownPrefix = order(digicelId, '50932000001', false);
+    const unknownPrefix = order(digicelId, '50948123456', false);
     const legacySignature = psql(`
       do $$ begin
         perform set_config('request.jwt.claim.sub', '${userId}', false);
