@@ -2,6 +2,7 @@ import { Linking, Platform } from 'react-native';
 
 import { getCurrentSession } from '@/lib/auth';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { logPaymentDebug, sanitizePaymentCode } from '@/lib/paymentDebug';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import type { PaymentMethodType, PaymentTargetType } from '@/lib/paymentFlow';
 
@@ -109,14 +110,17 @@ async function requestPaymentPlaceholder(
 
 async function postPaymentRequest(targetType: PaymentTargetType, targetId: string): Promise<PaymentResponsePayload | null> {
   if (!isSupabaseConfigured) {
+    logPaymentDebug('create_payment', { outcome: 'supabase_not_configured', httpStatus: 0, code: 'none', clientSecretPresent: false });
     return null;
   }
 
   const baseUrl = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
   if (!baseUrl) {
+    logPaymentDebug('create_payment', { outcome: 'missing_base_url', httpStatus: 0, code: 'none', clientSecretPresent: false });
     return null;
   }
 
+  logPaymentDebug('create_payment_invoke', { targetType });
   try {
     const session = await getCurrentSession();
     const response = await fetch(`${baseUrl}${PAYMENT_ENDPOINT_PATH}`, {
@@ -128,14 +132,23 @@ async function postPaymentRequest(targetType: PaymentTargetType, targetId: strin
       }),
     });
     if (response.status === 401 || response.status === 403) {
+      logPaymentDebug('create_payment', { outcome: 'http_rejected', httpStatus: response.status, code: 'none', clientSecretPresent: false });
       return null;
     }
     const payload = (await response.json().catch(() => null)) as PaymentResponsePayload | null;
     if (!payload) {
+      logPaymentDebug('create_payment', { outcome: 'invalid_json', httpStatus: response.status, code: 'none', clientSecretPresent: false });
       return null;
     }
+    logPaymentDebug('create_payment', {
+      outcome: 'response',
+      httpStatus: response.status,
+      code: sanitizePaymentCode(payload.code),
+      clientSecretPresent: typeof payload.client_secret === 'string' && payload.client_secret.length > 0,
+    });
     return payload;
   } catch {
+    logPaymentDebug('create_payment', { outcome: 'transport_error', httpStatus: 0, code: 'none', clientSecretPresent: false });
     return null;
   }
 }

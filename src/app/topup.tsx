@@ -37,6 +37,7 @@ import { createPendingTopUpOrder, fetchMyTopUpOrder, fetchMyTopUpOrders, type To
 import { formatServiceTotal } from '@/lib/paymentFlow';
 import { createPaymentForTopUpOrder } from '@/lib/payments';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { logPaymentDebug, sanitizePaymentCode } from '@/lib/paymentDebug';
 import { useNativePaymentSheet } from '@/lib/nativePaymentSheet';
 import { readUnresolvedTopUpOrderId, writeUnresolvedTopUpOrderId } from '@/lib/unresolvedTopUpOrder';
 import {
@@ -1193,7 +1194,14 @@ export default function TopUpScreen() {
     setSendPaymentPhase('preparing');
 
     try {
-      const customerSession = await ensureAirtimeCustomerSession();
+      const customerSession = await ensureAirtimeCustomerSession().catch((error: unknown) => {
+        logPaymentDebug('guest_auth', {
+          ok: false,
+          code: sanitizePaymentCode(error instanceof Error ? error.message : null),
+        });
+        throw error;
+      });
+      logPaymentDebug('guest_auth', { ok: true, anonymous: customerSession.user.is_anonymous === true });
       setSession(customerSession);
       const customerKind = customerKindFromSession(customerSession.user.is_anonymous);
       identifyCustomer({ userId: customerSession.user.id, customerKind });
@@ -1220,21 +1228,27 @@ export default function TopUpScreen() {
           }),
         requestPayment: async (orderId) => {
           const payment = await createPaymentForTopUpOrder(orderId);
-          if (payment.status === 'payment_intent_ready' && payment.clientSecret) {
+          const clientSecretPresent = Boolean(payment.clientSecret);
+          const status =
+            payment.status === 'payment_intent_ready' && payment.clientSecret
+              ? 'payment_intent_ready'
+              : payment.status === 'already_paid'
+                ? 'already_paid'
+                : payment.status === 'not_implemented' ||
+                    payment.code === 'PAYMENT_NOT_ENABLED' ||
+                    payment.code === 'PAYMENT_UNAVAILABLE' ||
+                    payment.code === 'PAYMENT_NOT_RECORDED'
+                  ? 'unavailable'
+                  : 'error';
+          logPaymentDebug('create_payment_mapped', {
+            status,
+            code: sanitizePaymentCode(payment.code),
+            clientSecretPresent,
+          });
+          if (status === 'payment_intent_ready' && payment.clientSecret) {
             return { status: 'payment_intent_ready', clientSecret: payment.clientSecret };
           }
-          if (payment.status === 'already_paid') {
-            return { status: 'already_paid' };
-          }
-          if (
-            payment.status === 'not_implemented' ||
-            payment.code === 'PAYMENT_NOT_ENABLED' ||
-            payment.code === 'PAYMENT_UNAVAILABLE' ||
-            payment.code === 'PAYMENT_NOT_RECORDED'
-          ) {
-            return { status: 'unavailable' };
-          }
-          return { status: 'error' };
+          return { status };
         },
         initPaymentSheet: paymentSheet.initPaymentSheet,
         presentPaymentSheet: paymentSheet.presentPaymentSheet,

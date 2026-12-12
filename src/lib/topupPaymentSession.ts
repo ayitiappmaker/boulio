@@ -44,8 +44,51 @@ export type TopUpPaymentSessionResult = {
 
 export type PaymentAttemptLock = { current: boolean };
 
-const PUBLISHABLE_KEY_PATTERN = /^pk_(test|live)_[^\s]+$/;
 const SENSITIVE_PATTERN = /(sk_live_|sk_test_|rk_live_|rk_test_|pi_[A-Za-z0-9]+_secret_[A-Za-z0-9]+|client_secret)/gi;
+const PUBLISHABLE_KEY_PATTERN = /^pk_(test|live)_[^\s]+$/;
+const SAFE_CODE_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
+
+declare const __DEV__: boolean | undefined;
+
+export type PublishableKeyClass = 'live' | 'test' | 'missing' | 'invalid';
+
+export function classifyPublishableKey(publishableKey: string): PublishableKeyClass {
+  const key = publishableKey.trim();
+  if (!key) {
+    return 'missing';
+  }
+  if (!PUBLISHABLE_KEY_PATTERN.test(key)) {
+    return 'invalid';
+  }
+  return key.startsWith('pk_live_') ? 'live' : 'test';
+}
+
+export function sanitizePaymentCode(value: unknown): string {
+  if (typeof value !== 'string') {
+    return 'none';
+  }
+  const code = value.trim();
+  return SAFE_CODE_PATTERN.test(code) ? code : 'unrecognized';
+}
+
+export function logPaymentDebug(event: string, fields: Record<string, string | number | boolean> = {}) {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) {
+    return;
+  }
+
+  const parts = Object.entries(fields).map(([name, value]) => `${name}=${formatDebugValue(value)}`);
+  console.log(['[BOULIO_PAYMENT_DEBUG]', event, ...parts].join(' '));
+}
+
+function formatDebugValue(value: string | number | boolean) {
+  if (typeof value !== 'string') {
+    return String(value);
+  }
+  if (/sk_|rk_|pk_|whsec_|pi_|secret|bearer|token/i.test(value)) {
+    return 'redacted';
+  }
+  return value;
+}
 
 export function beginPaymentAttempt(lock: PaymentAttemptLock) {
   if (lock.current) {
@@ -64,7 +107,8 @@ export function isNativePaymentPlatform(platform: PaymentPlatform) {
 }
 
 export function canUsePublishableKey(publishableKey: string) {
-  return PUBLISHABLE_KEY_PATTERN.test(publishableKey.trim());
+  const keyClass = classifyPublishableKey(publishableKey);
+  return keyClass === 'live' || keyClass === 'test';
 }
 
 export function purchaseMatchesOrder(
@@ -241,7 +285,13 @@ export async function runTopUpPayment(input: {
     return emptyResult('web_unavailable', input.existingOrder);
   }
 
+  const keyClass = classifyPublishableKey(input.publishableKey);
+  logPaymentDebug('publishable_key', { keyClass });
   if (!canUsePublishableKey(input.publishableKey)) {
+    logPaymentDebug('unavailable', {
+      reason: keyClass === 'missing' ? 'publishable_key_missing' : 'publishable_key_invalid',
+      keyClass,
+    });
     return emptyResult('unavailable', input.existingOrder);
   }
 
@@ -262,19 +312,29 @@ export async function runTopUpPayment(input: {
     try {
       order = await input.createOrder();
       createdOrder = true;
+      logPaymentDebug('order_creation', { ok: true, created: true });
     } catch (error) {
+      logPaymentDebug('order_creation', {
+        ok: false,
+        created: false,
+        code: sanitizePaymentCode(error instanceof Error ? error.message : null),
+      });
       return {
         ...emptyResult('unsuccessful', null),
         failureMessage: error instanceof Error ? error.message : null,
       };
     }
+  } else {
+    logPaymentDebug('order_creation', { ok: true, created: false });
   }
 
   await input.rememberOrderId(order.id);
   let payment: TopUpPaymentRequest;
   try {
+    logPaymentDebug('create_payment_invoke', { targetType: 'topup_order' });
     payment = await input.requestPayment(order.id);
   } catch {
+    logPaymentDebug('unavailable', { reason: 'payment_request_threw' });
     return { ...emptyResult('unavailable', order), createdOrder, requestedPayment: true };
   }
 
@@ -283,8 +343,14 @@ export async function runTopUpPayment(input: {
   }
 
   if (payment.status !== 'payment_intent_ready' || !payment.clientSecret) {
+    const phase = payment.status === 'unavailable' ? 'unavailable' : 'unsuccessful';
+    logPaymentDebug(phase, {
+      reason: phase === 'unavailable' ? 'mapped_payment_status' : 'payment_not_ready',
+      status: payment.status,
+      clientSecretPresent: Boolean(payment.clientSecret),
+    });
     return {
-      ...emptyResult(payment.status === 'unavailable' ? 'unavailable' : 'unsuccessful', order),
+      ...emptyResult(phase, order),
       createdOrder,
       requestedPayment: true,
     };
@@ -292,11 +358,13 @@ export async function runTopUpPayment(input: {
 
   const clientSecret = payment.clientSecret;
   const initError = await input.initPaymentSheet(clientSecret);
+  logPaymentDebug('init_payment_sheet', { ok: !initError, code: sanitizePaymentCode(initError?.code) });
   if (initError) {
     return { ...emptyResult('unsuccessful', order), createdOrder, requestedPayment: true, initializedSheet: true };
   }
 
   const presentError = await input.presentPaymentSheet();
+  logPaymentDebug('present_payment_sheet', { ok: !presentError, code: sanitizePaymentCode(presentError?.code) });
   const presented = classifySheetError(presentError);
   if (presented === 'canceled') {
     return {
