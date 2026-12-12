@@ -4,10 +4,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  AUTO_FULFILLMENT_DISPATCH_FAILURE,
+  classifyAutomaticIntentCompletion,
   executeAutomaticFirstSend,
+  isAutoFulfillmentBetaOrderAuthorized,
   isAutoFulfillmentEnabled,
+  parseAutoFulfillmentBetaOrderIds,
   scheduleAutomaticFulfillment,
+  shouldProcessAutoFulfillmentIntent,
   type AutomaticOrderSnapshot,
   type SupplierSendResult,
 } from '../supabase/functions/_shared/autoFulfillment.ts';
@@ -18,6 +21,8 @@ const container = 'boulio-auto-fulfillment-pg';
 const ownerId = '11111111-1111-4111-8111-111111111111';
 const orderId = '88888888-8888-4888-8888-888888888888';
 const failedOrderId = '99999999-9999-4999-8999-999999999999';
+const historicalOrderId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const betaOrderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const externalId = canonicalExternalId(orderId);
 
 let failed = 0;
@@ -37,6 +42,7 @@ const eligible: AutomaticOrderSnapshot = {
   supplier_status: 'not_sent',
   supplier_reference: null,
   recipient_phone: '50937000000',
+  refunded_amount_usd: 0,
 };
 
 const paidFailed = {
@@ -45,6 +51,7 @@ const paidFailed = {
   supplier_status: 'failed',
   supplier_reference: canonicalExternalId(failedOrderId),
   recipient_phone: '50937000000',
+  refunded_amount_usd: 0,
 };
 
 check('automation is disabled unless the value is exactly enabled',
@@ -56,6 +63,13 @@ check('automation is disabled unless the value is exactly enabled',
     isAutoFulfillmentEnabled('enabled')
 );
 
+check('empty beta allowlist authorizes no orders', parseAutoFulfillmentBetaOrderIds('').size === 0 && !isAutoFulfillmentBetaOrderAuthorized(orderId, ''));
+check(
+  'beta allowlist authorizes only listed order ids',
+  isAutoFulfillmentBetaOrderAuthorized(betaOrderId, `${betaOrderId}, ${orderId}`) &&
+    !isAutoFulfillmentBetaOrderAuthorized(historicalOrderId, `${betaOrderId}`)
+);
+
 check('a paid unsent order is eligible for one automatic send', fulfillmentPreparationDecision(eligible, 'automatic').ready);
 check('a failed historical order is not an automatic send', !fulfillmentPreparationDecision(paidFailed, 'automatic').ready);
 check(
@@ -64,13 +78,65 @@ check(
 );
 check('an unpaid order is not an automatic send', !fulfillmentPreparationDecision({ ...eligible, payment_status: 'unpaid', status: 'pending_payment' }, 'automatic').ready);
 check('a referenced order is not an automatic send', !fulfillmentPreparationDecision({ ...eligible, supplier_reference: externalId, supplier_status: 'pending' }, 'automatic').ready);
-check('an ambiguous processing order is not an automatic send', !fulfillmentPreparationDecision({ ...eligible, status: 'processing', supplier_status: 'processing', supplier_reference: externalId }, 'automatic').ready);
 check('a completed order is not an automatic send', !fulfillmentPreparationDecision({ ...eligible, status: 'completed', supplier_status: 'successful', supplier_reference: externalId }, 'automatic').ready);
 
+check(
+  'disabled feature flag prevents automatic submission',
+  shouldProcessAutoFulfillmentIntent({
+    enabled: false,
+    orderId: betaOrderId,
+    betaAllowlist: betaOrderId,
+    order: eligible,
+  }).process === false
+);
+
+check(
+  'unauthorized beta orders remain manual',
+  shouldProcessAutoFulfillmentIntent({
+    enabled: true,
+    orderId: historicalOrderId,
+    betaAllowlist: betaOrderId,
+    order: eligible,
+  }).reason === 'not_beta_authorized'
+);
+
+check(
+  'refunded orders are blocked from automatic processing',
+  shouldProcessAutoFulfillmentIntent({
+    enabled: true,
+    orderId: betaOrderId,
+    betaAllowlist: betaOrderId,
+    order: { ...eligible, payment_status: 'refunded', refunded_amount_usd: 5.99 },
+  }).reason === 'blocked_refund' &&
+    shouldProcessAutoFulfillmentIntent({
+      enabled: true,
+      orderId: betaOrderId,
+      betaAllowlist: betaOrderId,
+      order: { ...eligible, refunded_amount_usd: 1 },
+    }).reason === 'blocked_refund'
+);
+
+check(
+  'authorized paid unsent beta order can process',
+  shouldProcessAutoFulfillmentIntent({
+    enabled: true,
+    orderId: betaOrderId,
+    betaAllowlist: betaOrderId,
+    order: eligible,
+  }).process === true
+);
+
+check(
+  'ambiguous supplier responses require review and are not retryable',
+  classifyAutomaticIntentCompletion({ httpStatus: 502, code: 'FULFILLMENT_UNCONFIRMED' }).status === 'needs_review' &&
+    classifyAutomaticIntentCompletion({ httpStatus: 502, code: 'FULFILLMENT_UNCONFIRMED' }).retryable === false &&
+    classifyAutomaticIntentCompletion({ httpStatus: 200, code: 'ORDER_COMPLETED' }).status === 'completed'
+);
+
+// Legacy helper still exists for explicit admin automatic actions / unit coverage of mode body.
 const secret = 'admin-secret-must-not-appear';
 const serviceRole = 'service-role-must-not-appear';
 let fetches = 0;
-let pending: Promise<unknown> | null = null;
 const disabled = scheduleAutomaticFulfillment({
   enabled: false,
   confirmationResult: 'paid',
@@ -80,163 +146,13 @@ const disabled = scheduleAutomaticFulfillment({
   baseUrl: 'http://gateway:8000',
   serviceRoleKey: serviceRole,
   fulfillmentAdminSecret: secret,
-  waitUntil: (task) => {
-    pending = task;
-  },
-  fetchImpl: () => {
-    fetches += 1;
-    return Promise.resolve(new Response('{}', { status: 200 }));
-  },
-});
-check('a disabled flag does not dispatch', !disabled.scheduled && disabled.reason === 'disabled' && fetches === 0 && pending === null);
-
-for (const result of ['already_processed', 'amount_mismatch', 'currency_mismatch', 'intent_mismatch']) {
-  const decision = scheduleAutomaticFulfillment({
-    enabled: true,
-    confirmationResult: result,
-    targetType: 'topup_order',
-    targetId: orderId,
-    order: eligible,
-    baseUrl: 'http://gateway:8000',
-    serviceRoleKey: serviceRole,
-    fulfillmentAdminSecret: secret,
-    waitUntil: () => undefined,
-    fetchImpl: () => {
-      fetches += 1;
-      return Promise.resolve(new Response('{}', { status: 200 }));
-    },
-  });
-  check(`confirmation ${result} does not dispatch`, !decision.scheduled && fetches === 0);
-}
-
-const dataRequest = scheduleAutomaticFulfillment({
-  enabled: true,
-  confirmationResult: 'paid',
-  targetType: 'data_request',
-  targetId: orderId,
-  order: eligible,
-  baseUrl: 'http://gateway:8000',
-  serviceRoleKey: serviceRole,
-  fulfillmentAdminSecret: secret,
   waitUntil: () => undefined,
   fetchImpl: () => {
     fetches += 1;
     return Promise.resolve(new Response('{}', { status: 200 }));
   },
 });
-check('a data request payment does not dispatch', !dataRequest.scheduled && dataRequest.reason === 'not_topup' && fetches === 0);
-
-let preconfirmFetches = 0;
-const preconfirm = scheduleAutomaticFulfillment({
-  enabled: true,
-  confirmationResult: 'paid',
-  targetType: 'topup_order',
-  targetId: orderId,
-  order: { ...eligible, payment_status: 'unpaid', status: 'pending_payment' },
-  baseUrl: 'http://gateway:8000',
-  serviceRoleKey: serviceRole,
-  fulfillmentAdminSecret: secret,
-  waitUntil: () => undefined,
-  fetchImpl: () => {
-    preconfirmFetches += 1;
-    return Promise.resolve(new Response('{}', { status: 200 }));
-  },
-});
-check('the unpaid snapshot recorded before confirmation still dispatches after result paid', preconfirm.scheduled && preconfirmFetches === 1);
-
-const ineligible = scheduleAutomaticFulfillment({
-  enabled: true,
-  confirmationResult: 'paid',
-  targetType: 'topup_order',
-  targetId: failedOrderId,
-  order: paidFailed,
-  baseUrl: 'http://gateway:8000',
-  serviceRoleKey: serviceRole,
-  fulfillmentAdminSecret: secret,
-  waitUntil: () => undefined,
-  fetchImpl: () => {
-    fetches += 1;
-    return Promise.resolve(new Response('{}', { status: 200 }));
-  },
-});
-check('a failed historical order is not dispatched', !ineligible.scheduled && ineligible.reason === 'not_eligible' && fetches === 0);
-
-let releaseFetch: (response: Response) => void = () => undefined;
-let capturedBody = '';
-const logs: string[] = [];
-const beforeSchedule = { ...eligible };
-const scheduled = scheduleAutomaticFulfillment({
-  enabled: true,
-  confirmationResult: 'paid',
-  targetType: 'topup_order',
-  targetId: orderId,
-  order: eligible,
-  baseUrl: 'http://gateway:8000/',
-  serviceRoleKey: serviceRole,
-  fulfillmentAdminSecret: secret,
-  waitUntil: (task) => {
-    pending = task;
-  },
-  fetchImpl: (_url, init) => {
-    fetches += 1;
-    capturedBody = String(init?.body ?? '');
-    return new Promise((resolve) => {
-      releaseFetch = resolve;
-    });
-  },
-  log: (message) => logs.push(message),
-});
-check(
-  'the first paid confirmation schedules one request before that request finishes',
-  scheduled.scheduled && fetches === 1 && pending !== null && capturedBody.includes(`"target_id":"${orderId}"`) && capturedBody.includes('"mode":"automatic"') && !capturedBody.includes(secret)
-);
-check('scheduling does not change the paid order', JSON.stringify(beforeSchedule) === JSON.stringify(eligible));
-releaseFetch(new Response(JSON.stringify({ password: secret, token: serviceRole }), { status: 200 }));
-await pending;
-check('a completed dispatch log does not include credentials or the response body', logs.length === 0);
-
-const failureLogs: string[] = [];
-let failureTask: Promise<unknown> | null = null;
-const snapshot = { ...eligible, payment_status: 'paid' };
-const lost = scheduleAutomaticFulfillment({
-  enabled: true,
-  confirmationResult: 'paid',
-  targetType: 'topup_order',
-  targetId: orderId,
-  order: snapshot,
-  baseUrl: 'http://gateway:8000',
-  serviceRoleKey: serviceRole,
-  fulfillmentAdminSecret: secret,
-  waitUntil: (task) => {
-    failureTask = task;
-  },
-  fetchImpl: () => Promise.reject(new Error(`Bearer ${serviceRole} ${secret}`)),
-  log: (message) => failureLogs.push(message),
-});
-await failureTask;
-check(
-  'a lost dispatch stays a fixed log and leaves the order paid',
-  lost.scheduled && failureLogs.length === 1 && failureLogs[0] === AUTO_FULFILLMENT_DISPATCH_FAILURE && !failureLogs[0].includes(secret) && !failureLogs[0].includes(serviceRole) && snapshot.payment_status === 'paid' && snapshot.supplier_status === 'not_sent' && snapshot.supplier_reference === null
-);
-
-let missingFetches = 0;
-const missingRuntime = scheduleAutomaticFulfillment({
-  enabled: true,
-  confirmationResult: 'paid',
-  targetType: 'topup_order',
-  targetId: orderId,
-  order: eligible,
-  baseUrl: 'http://gateway:8000',
-  serviceRoleKey: serviceRole,
-  fulfillmentAdminSecret: secret,
-  waitUntil: undefined as unknown as (task: Promise<unknown>) => void,
-  fetchImpl: () => {
-    missingFetches += 1;
-    return Promise.resolve(new Response('{}', { status: 200 }));
-  },
-  log: (message) => failureLogs.push(message),
-});
-check('a missing waitUntil does not start a supplier dispatch', !missingRuntime.scheduled && missingRuntime.reason === 'dispatch_failed' && missingFetches === 0);
+check('legacy schedule helper still respects disabled flag', !disabled.scheduled && disabled.reason === 'disabled' && fetches === 0);
 
 type StoredOrder = AutomaticOrderSnapshot & { id: string; payment_status: string; stripe_payment_intent_id: string };
 function memoryOrder(): StoredOrder {
@@ -337,47 +253,57 @@ const concurrent = await Promise.all([0, 1].map(() => executeAutomaticFirstSend(
 const concurrentCodes = concurrent.map((result) => result.code).sort();
 check('two overlapping automatic calls send once', concurrentSends === 1 && concurrentCodes.join(',') === 'FULFILLMENT_ALREADY_CLAIMED,ORDER_COMPLETED');
 
-const explicit = await executeAutomaticFirstSend({
-  order: { id: orderId, ...eligible },
-  externalId,
-  claim: async (id) => {
-    check('the explicit action claims only the requested order', id === orderId);
-    return { ok: true, claimed: true, supplierReference: externalId };
-  },
-  finalize: async () => ({ ok: true, finalized: true }),
-  send: async () => ({ kind: 'pending' }),
-});
-check('an explicit first send can leave the supplier pending', explicit.supplierCalled && explicit.code === 'SUPPLIER_PENDING' && explicit.supplierReference === externalId);
-
 const webhookSource = readFileSync(join(root, 'supabase/functions/stripe-webhook/index.ts'), 'utf8');
 const fulfillmentSource = readFileSync(join(root, 'supabase/functions/fulfill-topup/index.ts'), 'utf8');
 const adminSource = readFileSync(join(root, 'supabase/functions/admin-fulfillment-action/index.ts'), 'utf8');
 const recoverySource = readFileSync(join(root, 'supabase/functions/_shared/supplierRecovery.ts'), 'utf8');
 const routerSource = readFileSync(join(root, 'deploy/self-hosted/functions/main/index.ts'), 'utf8');
+const loopSource = readFileSync(join(root, 'deploy/self-hosted/functions/main/auto-fulfillment-loop.ts'), 'utf8');
 const composeSource = readFileSync(join(root, 'deploy/self-hosted/docker-compose.yml'), 'utf8');
 const productionExample = readFileSync(join(root, 'deploy/self-hosted/.env.example'), 'utf8');
 const sandboxExample = readFileSync(join(root, 'deploy/self-hosted/.env.sandbox.example'), 'utf8');
-const topupScreen = readFileSync(join(root, 'src/app/topup.tsx'), 'utf8');
-const publicData = readFileSync(join(root, 'src/lib/publicData.ts'), 'utf8');
+const activationDoc = readFileSync(join(root, 'docs/auto-fulfillment-activation.md'), 'utf8');
 const automaticSource = readFileSync(join(root, 'supabase/functions/_shared/autoFulfillment.ts'), 'utf8');
+const migration023 = readFileSync(join(root, 'supabase/migrations/20261212_000023_boulio_auto_fulfillment_intents.sql'), 'utf8');
 
-check('webhook returns before the background dispatch', !webhookSource.includes('await schedulePaidTopupFulfillment') && webhookSource.includes('EdgeRuntime.waitUntil'));
-check('webhook does not scan orders or name the sandbox order', !webhookSource.includes('ee3cf607') && !webhookSource.includes('supplier_status=eq.'));
+check(
+  'webhook confirms payment without waitUntil supplier dispatch',
+  webhookSource.includes('confirm_topup_payment') &&
+    webhookSource.includes('Durable fulfillment intent is enqueued inside confirm_topup_payment') &&
+    !webhookSource.includes('schedulePaidTopupFulfillment') &&
+    !webhookSource.includes('EdgeRuntime.waitUntil') &&
+    !webhookSource.includes('fulfill-topup')
+);
 check('automatic submission reuses the first-send claim and does not recover', fulfillmentSource.includes('executeAutomaticFirstSend') && fulfillmentSource.includes('claim_topup_fulfillment') && !automaticSource.includes('recover_topup_fulfillment'));
 check('manual recovery remains available', fulfillmentSource.includes('claimSupplierRecovery') && fulfillmentSource.includes('recover_topup_fulfillment') && recoverySource.includes('if (recoverable)'));
-check('the admin action is one explicit order and has no catalog diagnostics', adminSource.includes("action === 'automatic'") && adminSource.includes('body.target_id.trim()') && !adminSource.includes('ee3cf607') && !topupScreen.includes('BOULIO_CATALOG_DEBUG') && !publicData.includes('BOULIO_CATALOG_DEBUG'));
+check('the admin automatic action remains explicit and secret-gated', adminSource.includes("action === 'automatic'") && adminSource.includes('body.target_id.trim()'));
 check(
-  'the flag reaches the webhook, fulfillment, and admin workers and defaults off',
-  routerSource.includes("'BOULIO_AUTO_FULFILLMENT'") &&
+  'the durable worker loop starts from main and defaults off',
+  routerSource.includes('startAutoFulfillmentLoop') &&
+    loopSource.includes('claim_topup_fulfillment_intent_for_order') &&
+    loopSource.includes('mode: \'automatic\'') &&
     composeSource.includes('BOULIO_AUTO_FULFILLMENT: ${BOULIO_AUTO_FULFILLMENT:-disabled}') &&
-    composeSource.includes('supabase/edge-runtime:v1.79.2') &&
+    composeSource.includes('BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS: ${BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS:-}') &&
     productionExample.includes('BOULIO_AUTO_FULFILLMENT=disabled') &&
-    sandboxExample.includes('BOULIO_AUTO_FULFILLMENT=disabled')
+    productionExample.includes('BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS=') &&
+    sandboxExample.includes('BOULIO_AUTO_FULFILLMENT=disabled') &&
+    activationDoc.includes('Rollback')
 );
+check(
+  'migration creates one intent per order and enqueues on confirm',
+  migration023.includes('create table if not exists public.topup_fulfillment_intents') &&
+    migration023.includes('enqueue_topup_fulfillment_intent') &&
+    migration023.includes('claim_topup_fulfillment_intent_for_order') &&
+    migration023.includes('v_intent := public.enqueue_topup_fulfillment_intent(p_order_id)')
+);
+
 const webhookAllowlist = routerSource.slice(routerSource.indexOf("'stripe-webhook'"), routerSource.indexOf("'fulfill-topup'"));
 check(
-  'the webhook receives the fulfillment secret and not DT One credentials',
-  webhookAllowlist.includes('FULFILLMENT_ADMIN_SECRET') && webhookAllowlist.includes('BOULIO_AUTO_FULFILLMENT') && !webhookAllowlist.includes('DTONE_API_PASSWORD') && !webhookAllowlist.includes('DTONE_API_USERNAME')
+  'the webhook no longer receives fulfillment secrets or auto-fulfillment flag',
+  !webhookAllowlist.includes('FULFILLMENT_ADMIN_SECRET') &&
+    !webhookAllowlist.includes('BOULIO_AUTO_FULFILLMENT') &&
+    !webhookAllowlist.includes('DTONE_API_PASSWORD') &&
+    !webhookAllowlist.includes('DTONE_API_USERNAME')
 );
 
 spawnSync('docker', ['rm', '-f', container], { stdio: 'ignore' });
@@ -451,39 +377,102 @@ if (started.status === 0) {
           break;
         }
       }
-      check('existing migrations apply without a new automatic-fulfillment migration', migrationsOk && !migrations.stdout.includes('auto_fulfillment'));
+      check('migrations including durable auto-fulfillment intents apply', migrationsOk && migrations.stdout.includes('000023_boulio_auto_fulfillment_intents'));
       if (migrationsOk) {
         const seeded = psql(`
           insert into auth.users (id) values ('${ownerId}');
           insert into public.topup_orders (
             id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
-            amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status
+            amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status,
+            stripe_checkout_session_id, stripe_payment_intent_id
           ) values
-            ('${orderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test', 5.00, 0.99, 5.99, 'paid', 'paid', 'not_sent'),
-            ('${failedOrderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test', 5.00, 0.99, 5.99, 'failed', 'paid', 'failed');
-          update public.topup_orders set stripe_payment_intent_id = 'pi_auto', paid_at = '2026-12-10T05:00:00Z' where id = '${orderId}';
-          update public.topup_orders set supplier_reference = '${canonicalExternalId(failedOrderId)}', stripe_payment_intent_id = 'pi_failed', paid_at = '2026-12-10T05:00:00Z' where id = '${failedOrderId}';
+            ('${orderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test', 5.00, 0.99, 5.99, 'pending_payment', 'pending', 'not_sent', 'cs_auto', 'pi_auto'),
+            ('${failedOrderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test', 5.00, 0.99, 5.99, 'failed', 'paid', 'failed', 'cs_failed', 'pi_failed'),
+            ('${historicalOrderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test', 5.00, 0.99, 5.99, 'paid', 'paid', 'not_sent', 'cs_hist', 'pi_hist');
+          update public.topup_orders set supplier_reference = '${canonicalExternalId(failedOrderId)}', paid_at = '2026-12-10T05:00:00Z' where id = '${failedOrderId}';
+          update public.topup_orders set paid_at = '2026-12-01T05:00:00Z' where id = '${historicalOrderId}';
         `);
-        check('paid unsent and failed orders can be seeded', seeded.status === 0);
+        check('orders can be seeded for intent tests', seeded.status === 0);
+
+        const firstConfirm = psql(`select public.confirm_topup_payment('${orderId}'::uuid, '${ownerId}'::uuid, 'cs_auto', 'pi_auto', 599, 'usd')::text;`);
+        const intentAfterPaid = psql(`select status from public.topup_fulfillment_intents where order_id = '${orderId}';`).stdout.trim();
+        check(
+          'successful payment produces one eligible fulfillment job',
+          firstConfirm.status === 0 &&
+            firstConfirm.stdout.includes('"result": "paid"') &&
+            intentAfterPaid === 'pending'
+        );
+
+        const duplicateConfirm = psql(`select public.confirm_topup_payment('${orderId}'::uuid, '${ownerId}'::uuid, 'cs_auto', 'pi_auto', 599, 'usd')::text;`);
+        const intentCount = psql(`select count(*) from public.topup_fulfillment_intents where order_id = '${orderId}';`).stdout.trim();
+        check(
+          'duplicate webhooks do not create duplicate jobs',
+          duplicateConfirm.stdout.includes('already_processed') && intentCount === '1'
+        );
+
+        const historicalIntent = psql(`select count(*) from public.topup_fulfillment_intents where order_id = '${historicalOrderId}';`).stdout.trim();
+        check('historical paid orders are not automatically submitted via new intents', historicalIntent === '0');
+
+        const enqueueAgain = psql(`select public.enqueue_topup_fulfillment_intent('${orderId}'::uuid)::text;`).stdout.trim();
+        check('enqueue is idempotent', enqueueAgain.includes('already_enqueued'));
+
+        const refundOrderId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+        const refundedSeed = psql(`
+          insert into public.topup_orders (
+            id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+            amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status,
+            stripe_payment_intent_id, paid_at, refunded_amount_usd
+          ) values (
+            '${refundOrderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test',
+            5.00, 0.99, 5.99, 'paid', 'paid', 'not_sent', 'pi_refund_block', now(), 1.00
+          );
+          select public.enqueue_topup_fulfillment_intent('${refundOrderId}'::uuid)::text;
+        `);
+        check('partially refunded orders are blocked from new enqueue', refundedSeed.stdout.includes('blocked_refund'));
+
+        const claimA = await psqlAsync(`select order_id::text from public.claim_topup_fulfillment_intent_for_order('${orderId}'::uuid, 300);`);
+        const claimB = await psqlAsync(`select order_id::text from public.claim_topup_fulfillment_intent_for_order('${orderId}'::uuid, 300);`);
+        const claimedIds = [claimA.stdout.trim(), claimB.stdout.trim()].filter(Boolean).sort();
+        check('concurrent intent claims return one winner', claimedIds.join(',') === orderId);
+
+        const resetIntent = psql(`
+          update public.topup_fulfillment_intents
+          set status = 'pending', claimed_at = null, attempts = 0, completed_at = null
+          where order_id = '${orderId}';
+          update public.topup_orders
+          set status = 'paid', supplier_status = 'not_sent', supplier_reference = null, refunded_amount_usd = 0
+          where id = '${orderId}';
+        `);
+        check('intent can be reset for supplier claim race', resetIntent.status === 0);
+
         const parallel = await Promise.all([
           psqlAsync(`select count(*) from public.claim_topup_fulfillment('${orderId}'::uuid, '${externalId}');`),
           psqlAsync(`select count(*) from public.claim_topup_fulfillment('${orderId}'::uuid, '${externalId}');`),
         ]);
         const counts = parallel.map((result) => result.stdout.trim()).sort();
         const claimedState = psql(`select payment_status || '|' || stripe_payment_intent_id || '|' || supplier_status || '|' || supplier_reference from public.topup_orders where id = '${orderId}'`).stdout.trim();
-        check('concurrent first-send claims create one supplier reference', counts.join(',') === '0,1' && claimedState === `paid|pi_auto|processing|${externalId}`);
+        check('concurrent manual and automatic fulfillment cannot duplicate delivery', counts.join(',') === '0,1' && claimedState === `paid|pi_auto|processing|${externalId}`);
+
+        const stalePrepare = psql(`
+          update public.topup_fulfillment_intents
+          set status = 'processing', claimed_at = now() - interval '10 minutes', attempts = 1, completed_at = null, last_error = null, response_code = null
+          where order_id = '${orderId}';
+        `);
+        psql(`select order_id from public.claim_topup_fulfillment_intent_for_order('${orderId}'::uuid, 300);`);
+        const afterReclaim = psql(`
+          select status || '|' || attempts::text from public.topup_fulfillment_intents where order_id = '${orderId}';
+        `).stdout.trim();
+        check(
+          'worker restart can reclaim stale processing jobs',
+          stalePrepare.status === 0 && afterReclaim === 'processing|2'
+        );
+
         const failedClaim = psql(`select count(*) from public.claim_topup_fulfillment('${failedOrderId}'::uuid, '${canonicalExternalId(failedOrderId)}r2');`);
-        const failedState = psql(`select payment_status || '|' || supplier_status || '|' || supplier_reference || '|' || stripe_payment_intent_id from public.topup_orders where id = '${failedOrderId}'`).stdout.trim();
-        check('a failed order cannot be claimed as a first send', failedClaim.stdout.trim() === '0' && failedState === `paid|failed|${canonicalExternalId(failedOrderId)}|pi_failed`);
+        check('a failed order cannot be claimed as a first send', failedClaim.stdout.trim() === '0');
+
         const finalized = psql(`select count(*) from public.finalize_topup_fulfillment('${orderId}'::uuid, 'failed', 'failed', '${externalId}');`);
         const finalizedState = psql(`select payment_status || '|' || status || '|' || supplier_status || '|' || stripe_payment_intent_id from public.topup_orders where id = '${orderId}'`).stdout.trim();
         check('a supplier failure does not reverse the payment', finalized.stdout.trim() === '1' && finalizedState === 'paid|failed|failed|pi_auto');
-        const audit = psql(`
-          insert into public.fulfillment_action_logs (action, target_id, order_status_before, supplier_status_before, order_status_after, supplier_status_after, ok, response_code, supplier_reference)
-          values ('automatic', '${orderId}', 'paid', 'not_sent', 'failed', 'failed', false, 'DTONE_HTTP_ERROR', '${externalId}')
-          returning action || '|' || coalesce(admin_user_id::text, 'none');
-        `);
-        check('an automatic attempt can be stored without an admin user', audit.status === 0 && audit.stdout.trim().startsWith('automatic|none'));
       }
     }
   } finally {

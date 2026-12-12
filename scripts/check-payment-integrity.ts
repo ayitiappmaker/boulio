@@ -126,12 +126,18 @@ check('signature at the five-minute boundary is accepted', boundarySignature.ok)
 check('temporary database failure is not acknowledged', acknowledgeTopupPayment(null).httpStatus === 500 && acknowledgeTopupPayment(null).code === 'PAYMENT_NOT_RECORDED');
 check('duplicate payment acknowledgement stays successful', acknowledgeTopupPayment({ result: 'already_processed' }).httpStatus === 200);
 check('livemode mismatch stays a webhook rejection', webhookSource.includes("code: 'STRIPE_MODE_MISMATCH'"));
-check('top-up payment is confirmed only through the database function', webhookSource.includes("callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'confirm_topup_payment'"));
+check(
+  'top-up payment is confirmed only through the database function',
+  webhookSource.includes("callRpc<{") &&
+    webhookSource.includes("'confirm_topup_payment'") &&
+    !webhookSource.includes('function updateTopUpOrder')
+);
 check('webhook does not patch a top-up order directly', !webhookSource.includes('function updateTopUpOrder'));
 check(
-  'webhook schedules fulfillment without claiming it or calling the supplier',
-  webhookSource.includes('schedulePaidTopupFulfillment') &&
-    !webhookSource.includes('await schedulePaidTopupFulfillment') &&
+  'webhook confirms payment without claiming fulfillment or calling the supplier',
+  webhookSource.includes('confirm_topup_payment') &&
+    webhookSource.includes('Durable fulfillment intent is enqueued inside confirm_topup_payment') &&
+    !webhookSource.includes('schedulePaidTopupFulfillment') &&
     !webhookSource.includes('claim_topup_fulfillment') &&
     !webhookSource.includes('recover_topup_fulfillment') &&
     !webhookSource.includes('DTONE_')

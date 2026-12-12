@@ -138,11 +138,13 @@ def check_static_configuration() -> None:
             fail(f"{name} allowlist includes isolated secrets: {', '.join(leaked)}")
         if "SUPABASE_URL" not in present or "SUPABASE_SERVICE_ROLE_KEY" not in present:
             fail(f"{name} allowlist is missing its Supabase connection")
-    for name in ("stripe-webhook", "fulfill-topup", "admin-fulfillment-action"):
+    for name in ("fulfill-topup", "admin-fulfillment-action"):
         if "BOULIO_AUTO_FULFILLMENT" not in allowlist[name]:
             fail(f"{name} allowlist does not receive BOULIO_AUTO_FULFILLMENT")
-    if "FULFILLMENT_ADMIN_SECRET" not in allowlist["stripe-webhook"]:
-        fail("stripe-webhook allowlist cannot dispatch fulfillment")
+    if "BOULIO_AUTO_FULFILLMENT" in allowlist["stripe-webhook"]:
+        fail("stripe-webhook must not receive BOULIO_AUTO_FULFILLMENT; intents enqueue in confirm RPC")
+    if "FULFILLMENT_ADMIN_SECRET" in allowlist["stripe-webhook"]:
+        fail("stripe-webhook must not dispatch fulfillment with the admin secret")
     if "DTONE_API_PASSWORD" in allowlist["stripe-webhook"] or "DTONE_API_USERNAME" in allowlist["stripe-webhook"]:
         fail("stripe-webhook allowlist includes DT One credentials")
     # Phase 02H.6A refund reconciliation needs read-only Stripe lookups in these workers.
@@ -158,6 +160,8 @@ def check_static_configuration() -> None:
         fail("Compose does not supply STRIPE_SECRET_KEY to Edge Runtime")
     if "BOULIO_AUTO_FULFILLMENT: ${BOULIO_AUTO_FULFILLMENT:-disabled}" not in compose:
         fail("Compose does not default BOULIO_AUTO_FULFILLMENT to disabled")
+    if "BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS: ${BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS:-}" not in compose:
+        fail("Compose does not supply BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS")
     for name in FUNCTIONS:
         mount = f"../../supabase/functions/{name}:/home/deno/functions/{name}:ro"
         if mount not in compose:

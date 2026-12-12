@@ -1,19 +1,121 @@
 // Automatic first-send scheduling and supplier submission.
 // This module does not read credentials, call DT One, or create payments.
 //
-// supabase/edge-runtime:v1.79.2 exposes EdgeRuntime.waitUntil. The function
-// router keeps a user worker for 400 seconds and can retire an idle worker
-// 60 seconds after its request is gone. An unresolved waitUntil promise is
-// still active work, so that idle timer does not drop the dispatch. The
-// supplier call itself runs in the separate fulfill-topup worker.
+// Phase 02H.10A: durable intents are enqueued inside confirm_topup_payment.
+// A main-worker loop claims intents and calls fulfill-topup (mode=automatic)
+// outside the Stripe webhook request lifecycle. Supplier submission still
+// uses claim_topup_fulfillment and never recovers an ambiguous claim.
 
 import { fulfillmentPreparationDecision } from "./supplierRecovery.ts";
 
 export const AUTO_FULFILLMENT_ENABLED_VALUE = "enabled";
 export const AUTO_FULFILLMENT_DISPATCH_FAILURE = "BOULIO_AUTO_FULFILLMENT dispatch_failed";
+export const AUTO_FULFILLMENT_TICK_MS = 15_000;
+export const AUTO_FULFILLMENT_STALE_SECONDS = 300;
 
 export function isAutoFulfillmentEnabled(value: string | null | undefined) {
   return value?.trim() === AUTO_FULFILLMENT_ENABLED_VALUE;
+}
+
+/** Comma/whitespace-separated order UUID allowlist. Empty => no automatic processing. */
+export function parseAutoFulfillmentBetaOrderIds(value: string | null | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const part of (value ?? "").split(/[,\s]+/)) {
+    const trimmed = part.trim().toLowerCase();
+    if (trimmed) {
+      ids.add(trimmed);
+    }
+  }
+  return ids;
+}
+
+export function isAutoFulfillmentBetaOrderAuthorized(
+  orderId: string,
+  allowlistValue: string | null | undefined,
+): boolean {
+  const allowlist = parseAutoFulfillmentBetaOrderIds(allowlistValue);
+  if (allowlist.size === 0) {
+    return false;
+  }
+  return allowlist.has(orderId.trim().toLowerCase());
+}
+
+export type FulfillmentIntentOutcome =
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "needs_review"
+  | "pending";
+
+export function classifyAutomaticIntentCompletion(input: {
+  httpStatus: number;
+  code: string | null | undefined;
+  ok?: boolean;
+}): { status: FulfillmentIntentOutcome; retryable: boolean } {
+  const code = String(input.code ?? "").toUpperCase();
+  if (code === "ORDER_COMPLETED" || code === "SUPPLIER_PENDING") {
+    return { status: "completed", retryable: false };
+  }
+  if (
+    code === "FULFILLMENT_ALREADY_CLAIMED" ||
+    code === "FULFILLMENT_NOT_READY" ||
+    code === "ORDER_NOT_FOUND"
+  ) {
+    return { status: "cancelled", retryable: false };
+  }
+  if (code === "DTONE_HTTP_ERROR") {
+    return { status: "failed", retryable: false };
+  }
+  if (
+    code === "FULFILLMENT_UNCONFIRMED" ||
+    code === "DTONE_INVALID_RESPONSE" ||
+    code === "SUPPLIER_REFERENCE_ALREADY_USED" ||
+    code === "FULFILLMENT_FINALIZE_FAILED"
+  ) {
+    return { status: "needs_review", retryable: false };
+  }
+  if (input.httpStatus >= 500 || input.httpStatus === 0) {
+    return { status: "pending", retryable: true };
+  }
+  return { status: "needs_review", retryable: false };
+}
+
+export function shouldProcessAutoFulfillmentIntent(input: {
+  enabled: boolean;
+  orderId: string;
+  betaAllowlist: string | null | undefined;
+  order: AutomaticOrderSnapshot | null;
+}): { process: true } | { process: false; reason: string } {
+  if (!input.enabled) {
+    return { process: false, reason: "disabled" };
+  }
+  if (!isAutoFulfillmentBetaOrderAuthorized(input.orderId, input.betaAllowlist)) {
+    return { process: false, reason: "not_beta_authorized" };
+  }
+  if (!input.order) {
+    return { process: false, reason: "order_unavailable" };
+  }
+  if (
+    input.order.payment_status === "refunded" ||
+    Number(input.order.refunded_amount_usd ?? 0) > 0
+  ) {
+    return { process: false, reason: "blocked_refund" };
+  }
+  const decision = fulfillmentPreparationDecision(
+    {
+      payment_status: input.order.payment_status,
+      status: input.order.status,
+      supplier_status: input.order.supplier_status,
+      supplier_reference: input.order.supplier_reference,
+      recipient_phone: input.order.recipient_phone,
+      refunded_amount_usd: input.order.refunded_amount_usd ?? 0,
+    },
+    "automatic",
+  );
+  if (!decision.ready) {
+    return { process: false, reason: "not_eligible" };
+  }
+  return { process: true };
 }
 
 export type AutomaticOrderSnapshot = {
