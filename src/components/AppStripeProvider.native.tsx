@@ -3,10 +3,11 @@ import { StripeProvider } from '@stripe/stripe-react-native';
 import * as Linking from 'expo-linking';
 
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { canUsePublishableKey } from '@/lib/topupPaymentSession';
 
 export function AppStripeProvider({ children }: { children: ReactElement }) {
   const publishableKey = readExpoPublicEnv('EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY');
-  if (!publishableKey.startsWith('pk_test_')) {
+  if (!canUsePublishableKey(publishableKey)) {
     return children;
   }
 
