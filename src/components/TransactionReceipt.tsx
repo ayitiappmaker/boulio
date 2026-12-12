@@ -41,13 +41,20 @@ export function TransactionReceipt({
   const rows: Array<{ label: string; value: string; strong?: boolean }> = [
     { label: t('accountPaymentStatus'), value: t(receipt.paymentLabelKey) },
     { label: t('accountDeliveryStatus'), value: t(receipt.deliveryLabelKey) },
+  ];
+
+  if (receipt.refundLabelKey) {
+    rows.push({ label: t('receiptRefundStatus'), value: t(receipt.refundLabelKey) });
+  }
+
+  rows.push(
     { label: t('accountRecipientNumber'), value: receipt.recipientMasked },
     { label: t('carrier'), value: receipt.carrier },
     { label: t('receiptAirtimeAmount'), value: receipt.airtimeLabel },
     { label: t('receiptOriginalPrice'), value: formatUsd(receipt.amountUsd) },
     { label: t('serviceFee'), value: formatUsd(receipt.serviceFeeUsd) },
-    { label: t('totalPaid'), value: formatUsd(receipt.totalUsd), strong: true },
-  ];
+    { label: t('totalPaid'), value: formatUsd(receipt.totalUsd), strong: true }
+  );
 
   if (receipt.refundedUsd != null) {
     rows.push({
@@ -62,6 +69,8 @@ export function TransactionReceipt({
     { label: t('accountTransactionReference'), value: receipt.reference }
   );
 
+  const refundedVisual = receipt.refundStatus !== 'none';
+
   return (
     <View style={styles.root}>
       <View style={styles.hero}>
@@ -69,16 +78,17 @@ export function TransactionReceipt({
           style={[
             styles.iconWrap,
             receipt.deliveryState === 'failed' ? styles.iconWrapWarn : null,
-            receipt.deliveryState === 'refunded' || receipt.deliveryState === 'partially_refunded'
-              ? styles.iconWrapMuted
-              : null,
+            refundedVisual ? styles.iconWrapMuted : null,
           ]}>
-          <ReceiptIcon deliveryState={receipt.deliveryState} />
+          <ReceiptIcon receipt={receipt} />
         </View>
         <Text style={styles.brand}>{receipt.brand}</Text>
         <Text style={styles.confirmation}>{t(receipt.paymentLabelKey)}</Text>
         <Text style={styles.amount}>{receipt.amountPaidLabel}</Text>
         <Text style={styles.delivery}>{t(receipt.deliveryLabelKey)}</Text>
+        {receipt.refundLabelKey ? (
+          <Text style={styles.delivery}>{t(receipt.refundLabelKey)}</Text>
+        ) : null}
       </View>
 
       <View style={styles.card}>
@@ -126,19 +136,19 @@ export function TransactionReceipt({
   );
 }
 
-function ReceiptIcon({ deliveryState }: { deliveryState: TransactionReceiptModel['deliveryState'] }) {
+function ReceiptIcon({ receipt }: { receipt: TransactionReceiptModel }) {
+  const refundedVisual = receipt.refundStatus !== 'none';
   const tint =
-    deliveryState === 'failed'
+    receipt.deliveryState === 'failed' && !refundedVisual
       ? Colors.light.accentRed
-      : deliveryState === 'refunded' || deliveryState === 'partially_refunded'
+      : refundedVisual
         ? Colors.light.muted
         : Colors.light.primary;
-  const name =
-    deliveryState === 'failed'
+  const name = refundedVisual
+    ? ({ ios: 'arrow.uturn.backward.circle.fill', android: 'undo', web: 'undo' } as const)
+    : receipt.deliveryState === 'failed'
       ? ({ ios: 'xmark.circle.fill', android: 'cancel', web: 'cancel' } as const)
-      : deliveryState === 'refunded' || deliveryState === 'partially_refunded'
-        ? ({ ios: 'arrow.uturn.backward.circle.fill', android: 'undo', web: 'undo' } as const)
-        : ({ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' } as const);
+      : ({ ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' } as const);
 
   return <SymbolView name={name} size={42} tintColor={tint} />;
 }

@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { PrimaryButton } from '@/components/PrimaryButton';
 import { SectionCard } from '@/components/SectionCard';
 import { TransactionReceipt } from '@/components/TransactionReceipt';
 import { Colors, Spacing } from '@/constants/theme';
 import { getCurrentSession } from '@/lib/auth';
 import { t, useLanguage } from '@/lib/i18n';
 import { copyReceiptText, shareReceiptNative, shareReceiptViaWhatsApp } from '@/lib/shareReceipt';
-import { buildTopUpTransactionReceipt } from '@/lib/transactionReceipt';
+import {
+  buildTopUpTransactionReceipt,
+  selectAuthenticatedOrderForReceipt,
+} from '@/lib/transactionReceipt';
 import { fetchMyTopUpOrders, type TopUpOrderRecord } from '@/lib/topupOrders';
 
 type RouteParams = {
@@ -119,10 +123,15 @@ export default function CheckoutSuccessScreen() {
           />
         </SectionCard>
       ) : (
-        <SectionCard title={t('paymentReceived')} subtitle={t('topUpBeingProcessed')}>
-          <Text style={styles.body}>{t('noOrderDetailsAvailable')}</Text>
+        <SectionCard title={t('receiptUnavailableTitle')} subtitle={t('receiptUnavailableDetail')}>
+          <Text style={styles.body}>{t('receiptUnavailableBody')}</Text>
           <View style={styles.actions}>
-            <Text style={styles.helper}>{t('checkStatusInAccount')}</Text>
+            <PrimaryButton label={t('receiptDone')} onPress={() => router.replace('/')} />
+            <PrimaryButton
+              label={t('viewOrderStatus')}
+              onPress={() => router.push('/account')}
+              variant="secondary"
+            />
           </View>
         </SectionCard>
       )}
@@ -137,19 +146,18 @@ async function loadOrder(preferredId: string | null): Promise<TopUpOrderRecord |
   }
 
   const orders = await fetchMyTopUpOrders().catch(() => []);
-
   if (orders.length === 0) {
     return null;
   }
 
+  // An explicitly requested order ID must never fall back to another order.
   if (preferredId) {
-    const matched = orders.find((nextOrder) => nextOrder.id === preferredId);
-    if (matched) {
-      return matched;
-    }
+    return selectAuthenticatedOrderForReceipt(orders, preferredId);
   }
 
-  return orders[0] ?? null;
+  // Without a requested ID, only show a receipt for the newest server-confirmed paid/refunded order.
+  const confirmed = orders.find((nextOrder) => buildTopUpTransactionReceipt(nextOrder));
+  return confirmed ?? null;
 }
 
 function firstParam(value: string | string[] | undefined) {
@@ -174,14 +182,8 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: Colors.light.text,
   },
-  helper: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: Colors.light.muted,
-    fontWeight: '600',
-  },
   actions: {
     gap: Spacing.sm,
-    paddingTop: Spacing.xs,
+    paddingTop: Spacing.md,
   },
 });

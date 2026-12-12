@@ -564,46 +564,10 @@ function TransactionDetail({
   const locale = language === 'ht' ? 'ht-HT' : language;
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
+  // Confirmed receipts require the authenticated server order record — never reconstruct from presentation data.
   const receipt = order
     ? buildTopUpTransactionReceipt(order, { airtimeLabel: transaction.benefit })
-    : transaction.source === 'topup_order'
-      ? buildTopUpTransactionReceipt({
-          id: transaction.reference,
-          carrier: transaction.carrier as TopUpOrderRecord['carrier'],
-          productName: transaction.benefit,
-          recipientPhone: transaction.recipientPhone,
-          amountUsd: transaction.amountUsd,
-          serviceFeeUsd: transaction.serviceFeeUsd,
-          totalUsd: transaction.totalUsd,
-          status:
-            transaction.status.card === 'refunded'
-              ? 'refunded'
-              : transaction.status.delivery === 'successful'
-                ? 'completed'
-                : transaction.status.delivery === 'failed'
-                  ? 'failed'
-                  : transaction.status.payment === 'received'
-                    ? 'paid'
-                    : 'pending_payment',
-          paymentStatus:
-            transaction.status.payment === 'refunded'
-              ? 'refunded'
-              : transaction.status.payment === 'received'
-                ? 'paid'
-                : transaction.status.payment === 'failed'
-                  ? 'failed'
-                  : 'pending',
-          supplierStatus:
-            transaction.status.delivery === 'successful'
-              ? 'successful'
-              : transaction.status.delivery === 'failed'
-                ? 'failed'
-                : transaction.status.delivery === 'processing'
-                  ? 'processing'
-                  : 'not_sent',
-          createdAt: transaction.createdAt,
-        })
-      : null;
+    : null;
 
   if (receipt) {
     return (

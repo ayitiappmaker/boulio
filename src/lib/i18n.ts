@@ -474,6 +474,11 @@ const englishTranslations = {
   receiptShareFailed: 'Could not share the receipt.',
   receiptDone: 'Done',
   receiptViewTitle: 'Receipt',
+  receiptRefundStatus: 'Refund status',
+  receiptUnavailableTitle: 'Receipt unavailable',
+  receiptUnavailableDetail: 'This transaction receipt could not be confirmed.',
+  receiptUnavailableBody:
+    'We could not load a server-confirmed receipt for this order. Check your account activity, or try again after signing in.',
 } as const;
 
 const translations: TranslationDictionary = {
@@ -886,6 +891,11 @@ const translations: TranslationDictionary = {
     receiptShareFailed: 'Pa t kapab pataje resi a.',
     receiptDone: 'Fini',
     receiptViewTitle: 'Resi',
+    receiptRefundStatus: 'Estati ranbousman',
+    receiptUnavailableTitle: 'Resi a pa disponib',
+    receiptUnavailableDetail: 'Nou pa t kapab konfime resi tranzaksyon sa a.',
+    receiptUnavailableBody:
+      'Nou pa t kapab chaje yon resi ki konfime sou sèvè a pou lòd sa a. Gade aktivite kont ou, oswa eseye ankò apre w konekte.',
   },
   fr: {
     appName: 'Boulio',
@@ -1203,6 +1213,11 @@ const translations: TranslationDictionary = {
     receiptShareFailed: 'Impossible de partager le reçu.',
     receiptDone: 'Terminé',
     receiptViewTitle: 'Reçu',
+    receiptRefundStatus: 'Statut du remboursement',
+    receiptUnavailableTitle: 'Reçu indisponible',
+    receiptUnavailableDetail: 'Ce reçu de transaction n’a pas pu être confirmé.',
+    receiptUnavailableBody:
+      'Nous n’avons pas pu charger un reçu confirmé par le serveur pour cette commande. Consultez l’activité de votre compte, ou réessayez après connexion.',
   },
   es: {
     appName: 'Boulio',
@@ -1520,6 +1535,11 @@ const translations: TranslationDictionary = {
     receiptShareFailed: 'No se pudo compartir el recibo.',
     receiptDone: 'Listo',
     receiptViewTitle: 'Recibo',
+    receiptRefundStatus: 'Estado del reembolso',
+    receiptUnavailableTitle: 'Recibo no disponible',
+    receiptUnavailableDetail: 'No se pudo confirmar este recibo de transacción.',
+    receiptUnavailableBody:
+      'No pudimos cargar un recibo confirmado por el servidor para este pedido. Revisa la actividad de tu cuenta, o inténtalo de nuevo después de iniciar sesión.',
   },
   pt: {
     appName: 'Boulio',
@@ -1837,6 +1857,11 @@ const translations: TranslationDictionary = {
     receiptShareFailed: 'Não foi possível compartilhar o recibo.',
     receiptDone: 'Concluído',
     receiptViewTitle: 'Recibo',
+    receiptRefundStatus: 'Status do reembolso',
+    receiptUnavailableTitle: 'Recibo indisponível',
+    receiptUnavailableDetail: 'Não foi possível confirmar este recibo da transação.',
+    receiptUnavailableBody:
+      'Não foi possível carregar um recibo confirmado pelo servidor para este pedido. Verifique a atividade da sua conta, ou tente novamente após entrar.',
   },
 };
 

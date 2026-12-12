@@ -1097,9 +1097,12 @@ export default function TopUpScreen() {
   const confirmedReceipt =
     sendPaymentPhase === 'confirmed' && sendOrder
       ? buildTopUpTransactionReceipt(sendOrder, {
-          airtimeLabel: selectedSendProduct ? getRecipientReceivesLabel(selectedSendProduct) : sendOrder.productName,
+          airtimeLabel: selectedSendProduct
+            ? getRecipientReceivesLabel(selectedSendProduct)
+            : sendOrder.productName,
         })
       : null;
+  // Receipt requires server paymentStatus paid/refunded — local phase alone is not enough.
 
   const requestReviewSummary = selectedRequestProduct
     ? [

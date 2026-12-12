@@ -3,16 +3,11 @@ import { formatServiceTotal } from '@/lib/paymentFlow';
 import {
   calendarDate,
   formatTransactionClock,
-  summarizeTopUpOrder,
 } from '@/lib/customerTransactionStatus';
 import type { TopUpOrderRecord } from '@/lib/topupOrders';
 
-export type ReceiptDeliveryState =
-  | 'pending'
-  | 'delivered'
-  | 'failed'
-  | 'refunded'
-  | 'partially_refunded';
+export type ReceiptDeliveryState = 'pending' | 'delivered' | 'failed';
+export type ReceiptRefundStatus = 'none' | 'full' | 'partial';
 
 export type TransactionReceiptModel = {
   orderId: string;
@@ -22,15 +17,11 @@ export type TransactionReceiptModel = {
   paymentLabelKey:
     | 'receiptPaymentConfirmed'
     | 'receiptPaymentRefunded'
-    | 'receiptPaymentPartiallyRefunded'
-    | 'receiptPaymentPending';
+    | 'receiptPaymentPartiallyRefunded';
   deliveryState: ReceiptDeliveryState;
-  deliveryLabelKey:
-    | 'receiptDeliveryPending'
-    | 'receiptDeliveryDelivered'
-    | 'receiptDeliveryFailed'
-    | 'receiptDeliveryRefunded'
-    | 'receiptDeliveryPartiallyRefunded';
+  deliveryLabelKey: 'receiptDeliveryPending' | 'receiptDeliveryDelivered' | 'receiptDeliveryFailed';
+  refundStatus: ReceiptRefundStatus;
+  refundLabelKey: 'receiptDeliveryRefunded' | 'receiptDeliveryPartiallyRefunded' | null;
   recipientMasked: string;
   carrier: string;
   airtimeLabel: string;
@@ -60,75 +51,100 @@ export type ReceiptOrderInput = Pick<
   refundedAmountUsd?: number | null;
 };
 
+/** Customer-facing reference: 16 hex chars from the order UUID for uniqueness + traceability. */
 export function formatCustomerTransactionReference(orderId: string) {
   const compact = orderId.replace(/-/g, '').toUpperCase();
-  return `BL-${compact.slice(0, 4)}-${compact.slice(4, 8)}`;
+  if (compact.length < 16) {
+    return `BL-${compact}`;
+  }
+  return `BL-${compact.slice(0, 8)}-${compact.slice(8, 16)}`;
+}
+
+export function referenceMatchesOrderId(reference: string, orderId: string) {
+  const compact = orderId.replace(/-/g, '').toUpperCase();
+  const expected = formatCustomerTransactionReference(orderId);
+  return reference === expected && compact.startsWith(reference.replace(/^BL-/, '').replace(/-/g, ''));
+}
+
+/**
+ * Confirmed receipts require server payment evidence only.
+ * Order lifecycle status alone (paid/processing/completed/failed/refunded) is not enough.
+ */
+export function hasAuthoritativePaymentEvidence(order: Pick<ReceiptOrderInput, 'paymentStatus'>) {
+  return order.paymentStatus === 'paid' || order.paymentStatus === 'refunded';
 }
 
 export function isServerConfirmedPaidOrder(order: ReceiptOrderInput) {
-  return (
-    order.paymentStatus === 'paid' ||
-    order.paymentStatus === 'refunded' ||
-    order.status === 'paid' ||
-    order.status === 'processing' ||
-    order.status === 'completed' ||
-    order.status === 'failed' ||
-    order.status === 'refunded'
-  );
+  return hasAuthoritativePaymentEvidence(order);
+}
+
+export function resolveReceiptDeliveryState(
+  order: Pick<ReceiptOrderInput, 'status' | 'supplierStatus'>
+): ReceiptDeliveryState {
+  if (order.supplierStatus === 'successful' || order.status === 'completed') {
+    return 'delivered';
+  }
+  if (order.supplierStatus === 'failed' || order.status === 'failed') {
+    return 'failed';
+  }
+  return 'pending';
+}
+
+/**
+ * Refund amount is only shown when the server provides refundedAmountUsd.
+ * paymentStatus === 'refunded' marks a full refund without inventing a dollar amount.
+ */
+export function resolveReceiptRefund(
+  order: Pick<ReceiptOrderInput, 'paymentStatus' | 'totalUsd' | 'refundedAmountUsd'>
+): { refundStatus: ReceiptRefundStatus; refundedUsd: number | null } {
+  const explicit =
+    typeof order.refundedAmountUsd === 'number' &&
+    Number.isFinite(order.refundedAmountUsd) &&
+    order.refundedAmountUsd > 0
+      ? order.refundedAmountUsd
+      : null;
+
+  if (explicit != null) {
+    if (explicit >= order.totalUsd - 0.001) {
+      return { refundStatus: 'full', refundedUsd: explicit };
+    }
+    return { refundStatus: 'partial', refundedUsd: explicit };
+  }
+
+  if (order.paymentStatus === 'refunded') {
+    return { refundStatus: 'full', refundedUsd: null };
+  }
+
+  return { refundStatus: 'none', refundedUsd: null };
 }
 
 export function buildTopUpTransactionReceipt(
   order: ReceiptOrderInput,
   options?: { airtimeLabel?: string | null }
 ): TransactionReceiptModel | null {
-  if (!isServerConfirmedPaidOrder(order)) {
+  if (!hasAuthoritativePaymentEvidence(order)) {
     return null;
   }
 
-  const summary = summarizeTopUpOrder({
-    status: order.status,
-    paymentStatus: order.paymentStatus,
-    supplierStatus: order.supplierStatus,
-  });
+  const deliveryState = resolveReceiptDeliveryState(order);
+  const { refundStatus, refundedUsd } = resolveReceiptRefund(order);
 
-  const refundedUsd =
-    typeof order.refundedAmountUsd === 'number' && Number.isFinite(order.refundedAmountUsd) && order.refundedAmountUsd > 0
-      ? order.refundedAmountUsd
-      : order.paymentStatus === 'refunded' || order.status === 'refunded'
-        ? order.totalUsd
-        : null;
+  const deliveryLabelKey: TransactionReceiptModel['deliveryLabelKey'] =
+    deliveryState === 'delivered'
+      ? 'receiptDeliveryDelivered'
+      : deliveryState === 'failed'
+        ? 'receiptDeliveryFailed'
+        : 'receiptDeliveryPending';
 
-  const fullyRefunded =
-    order.paymentStatus === 'refunded' ||
-    order.status === 'refunded' ||
-    (refundedUsd != null && refundedUsd >= order.totalUsd - 0.001);
-  const partiallyRefunded =
-    !fullyRefunded && refundedUsd != null && refundedUsd > 0;
-
-  let deliveryState: ReceiptDeliveryState = 'pending';
-  let deliveryLabelKey: TransactionReceiptModel['deliveryLabelKey'] = 'receiptDeliveryPending';
   let paymentLabelKey: TransactionReceiptModel['paymentLabelKey'] = 'receiptPaymentConfirmed';
+  let refundLabelKey: TransactionReceiptModel['refundLabelKey'] = null;
 
-  if (fullyRefunded) {
-    deliveryState = 'refunded';
-    deliveryLabelKey = 'receiptDeliveryRefunded';
+  if (refundStatus === 'full') {
     paymentLabelKey = 'receiptPaymentRefunded';
-  } else if (partiallyRefunded) {
-    deliveryState = 'partially_refunded';
-    deliveryLabelKey = 'receiptDeliveryPartiallyRefunded';
+    refundLabelKey = 'receiptDeliveryRefunded';
+  } else if (refundStatus === 'partial') {
     paymentLabelKey = 'receiptPaymentPartiallyRefunded';
-  } else if (
-    // Delivery only from supplier/order completion — never from Stripe alone.
-    (order.status === 'completed' || order.supplierStatus === 'successful') &&
-    summary.delivery === 'successful'
-  ) {
-    deliveryState = 'delivered';
-    deliveryLabelKey = 'receiptDeliveryDelivered';
-  } else if (order.status === 'failed' || order.supplierStatus === 'failed' || summary.delivery === 'failed') {
-    deliveryState = 'failed';
-    deliveryLabelKey = 'receiptDeliveryFailed';
-  } else if (summary.payment === 'pending') {
-    paymentLabelKey = 'receiptPaymentPending';
+    refundLabelKey = 'receiptDeliveryPartiallyRefunded';
   }
 
   return {
@@ -139,6 +155,8 @@ export function buildTopUpTransactionReceipt(
     paymentLabelKey,
     deliveryState,
     deliveryLabelKey,
+    refundStatus,
+    refundLabelKey,
     recipientMasked: maskPhoneNumber(order.recipientPhone),
     carrier: order.carrier,
     airtimeLabel: options?.airtimeLabel?.trim() || order.productName,
@@ -150,6 +168,17 @@ export function buildTopUpTransactionReceipt(
     amountPaidLabel: formatServiceTotal(order.totalUsd),
     shareSafe: true,
   };
+}
+
+/** Pick an authenticated order for a receipt. Never substitute another order for a requested ID. */
+export function selectAuthenticatedOrderForReceipt<T extends { id: string }>(
+  orders: T[],
+  preferredOrderId: string | null
+): T | null {
+  if (preferredOrderId) {
+    return orders.find((order) => order.id === preferredOrderId) ?? null;
+  }
+  return null;
 }
 
 export function buildReceiptShareText(
@@ -167,6 +196,7 @@ export function buildReceiptShareText(
     reference: string;
     when: string;
     refunded: string;
+    refundStatus?: string | null;
   },
   locale: string
 ) {
@@ -175,8 +205,13 @@ export function buildReceiptShareText(
     `${receipt.brand} — ${labels.title}`,
     `${labels.paymentStatus}`,
     `${labels.deliveryStatus}`,
-    `${labels.total}: ${formatServiceTotal(receipt.totalUsd)}`,
   ];
+
+  if (labels.refundStatus) {
+    lines.push(labels.refundStatus);
+  }
+
+  lines.push(`${labels.total}: ${formatServiceTotal(receipt.totalUsd)}`);
 
   if (receipt.refundedUsd != null) {
     lines.push(`${labels.refunded}: ${formatServiceTotal(receipt.refundedUsd)}`);

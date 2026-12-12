@@ -15,6 +15,7 @@ export function receiptShareLabels(receipt: TransactionReceiptModel) {
     title: t('receiptTitle'),
     paymentStatus: t(receipt.paymentLabelKey),
     deliveryStatus: t(receipt.deliveryLabelKey),
+    refundStatus: receipt.refundLabelKey ? t(receipt.refundLabelKey) : null,
     recipient: t('accountRecipientNumber'),
     carrier: t('carrier'),
     airtime: t('receiptAirtimeAmount'),
