@@ -9,6 +9,7 @@
 // - DTONE_API_PASSWORD
 // - FULFILLMENT_ADMIN_SECRET
 // - BOULIO_AUTO_FULFILLMENT
+// - BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS
 // - BOULIO_AUTO_RECONCILE
 // - BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS
 //
@@ -42,6 +43,7 @@
 
 import {
   executeAutomaticFirstSend,
+  isAutoFulfillmentBetaOrderAuthorized,
   isAutoFulfillmentEnabled,
   type SupplierSendResult,
 } from "../_shared/autoFulfillment.ts";
@@ -89,6 +91,7 @@ type TopUpOrderRow = {
   refunded_amount_usd?: number | string | null;
   supplier_status: string;
   supplier_reference: string | null;
+  updated_at?: string | null;
 };
 
 type TopUpProductRow = {
@@ -352,6 +355,27 @@ Deno.serve(async (req) => {
         false,
         "AUTOMATION_DISABLED",
         "Automatic fulfillment is disabled.",
+      ),
+      corsHeaders,
+    );
+  }
+
+  // Fail closed: empty allowlist authorizes no automatic submissions even when
+  // the flag is enabled. Enforced here independently of the main worker loop.
+  if (
+    mode === "automatic" &&
+    !isAutoFulfillmentBetaOrderAuthorized(
+      targetId,
+      Deno.env.get("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS"),
+    )
+  ) {
+    return jsonResponse(
+      409,
+      errorResponse(
+        targetId,
+        false,
+        "BETA_ORDER_UNAUTHORIZED",
+        "Automatic fulfillment is not authorized for this order.",
       ),
       corsHeaders,
     );
@@ -810,6 +834,7 @@ function reconcileOrderState(order: TopUpOrderRow): ReconcileOrderState {
     status: order.status,
     supplier_status: order.supplier_status,
     supplier_reference: order.supplier_reference,
+    updated_at: order.updated_at ?? null,
   };
 }
 
@@ -1722,7 +1747,7 @@ async function fetchTopUpOrderById(
   const response = await fetch(
     `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(
       orderId,
-    )}&select=id,product_id,carrier,product_type,product_name,recipient_phone,amount_usd,service_fee_usd,total_usd,status,payment_status,refunded_amount_usd,supplier_status,supplier_reference&limit=1`,
+    )}&select=id,product_id,carrier,product_type,product_name,recipient_phone,amount_usd,service_fee_usd,total_usd,status,payment_status,refunded_amount_usd,supplier_status,supplier_reference,updated_at&limit=1`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     },

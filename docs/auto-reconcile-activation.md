@@ -45,7 +45,9 @@ Authorize a newly created order **before payment** without exposing administrati
 ## Safety notes
 
 - Empty reconcile allowlist ⇒ no automatic status lookups even when `BOULIO_AUTO_RECONCILE=enabled`.
+- Interrupted supplier claims left in `supplier_status=processing` become eligible only after the shared stale-claim threshold (5 minutes). Active claims are not raced; references are preserved and airtime is never resent.
 - Refunded (or partially refunded) orders with an existing supplier reference may still be reconciled read-only; claim / automatic send stay blocked.
+- `fulfill-topup` `mode=automatic` independently enforces `BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS` (empty ⇒ fail closed), even if invoked outside the main worker.
 - One reconcile tick processes at most one due order; overlapping ticks are suppressed in-process.
 - Attempt history and stop markers live in `fulfillment_action_logs` (`action=auto_reconcile`), so worker restarts preserve eligibility and backoff.
 - No new migration is required for Phase 02H.10B.

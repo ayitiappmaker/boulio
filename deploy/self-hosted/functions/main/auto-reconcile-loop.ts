@@ -41,16 +41,17 @@ async function runProductionTick() {
     return
   }
 
+  const now = Date.now()
   // Empty allowlist means supervised beta authorizes no orders, even when enabled.
-  const probe = buildDueBetaReconcileOrderQuery({ betaAllowlist, limit: 1 })
+  const probe = buildDueBetaReconcileOrderQuery({ betaAllowlist, limit: 1, now })
   if (!probe.ok) {
     return
   }
 
   const result = await runReconcileTick({
     enabled: true,
-    now: Date.now(),
-    load: () => loadCandidates(baseUrl, serviceRoleKey, betaAllowlist),
+    now,
+    load: () => loadCandidates(baseUrl, serviceRoleKey, betaAllowlist, now),
     stop: (order, reason) => recordStop(baseUrl, serviceRoleKey, order, reason),
     reconcile: (order) => requestReconcile(baseUrl, serviceRoleKey, adminSecret, order.id),
   })
@@ -59,14 +60,19 @@ async function runProductionTick() {
   }
 }
 
-async function loadCandidates(baseUrl: string, serviceRoleKey: string, betaAllowlist: string) {
+async function loadCandidates(
+  baseUrl: string,
+  serviceRoleKey: string,
+  betaAllowlist: string,
+  now: number,
+) {
   const scanned = await scanReconcileOrders({
-    now: Date.now(),
+    now,
     cursor: scanCursor,
     scanLimit: SCAN_LIMIT,
     pageSize: PAGE_SIZE,
     dueLimit: PAGE_SIZE,
-    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, betaAllowlist, after, limit),
+    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, betaAllowlist, after, limit, now),
     fetchAudits: (orders) => fetchOrderAudits(baseUrl, serviceRoleKey, orders),
   })
   scanCursor = scanned.cursor
@@ -79,8 +85,9 @@ async function fetchOrderPage(
   betaAllowlist: string,
   after: ReconcileScanCursor,
   limit: number,
+  now: number,
 ) {
-  const query = buildDueBetaReconcileOrderQuery({ betaAllowlist, after, limit })
+  const query = buildDueBetaReconcileOrderQuery({ betaAllowlist, after, limit, now })
   if (!query.ok) {
     return []
   }

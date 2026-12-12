@@ -2,7 +2,11 @@
 // This module does not read credentials, call DT One, create payments, or
 // claim a supplier submission. The lookup itself stays in fulfill-topup.
 
+import { AUTO_FULFILLMENT_STALE_SECONDS } from "./autoFulfillment.ts";
 import { reconciliationUpdate } from "./supplierRecovery.ts";
+
+/** Same threshold used to reclaim stale fulfillment claims / intents. */
+export const AUTO_RECONCILE_STALE_CLAIM_SECONDS = AUTO_FULFILLMENT_STALE_SECONDS;
 
 export const AUTO_RECONCILE_ENABLED_VALUE = "enabled";
 export const AUTO_RECONCILE_ACTION = "auto_reconcile";
@@ -47,6 +51,7 @@ export type ReconcileOrderState = {
   status: string;
   supplier_status: string;
   supplier_reference: string | null;
+  updated_at?: string | null;
 };
 
 export type ReconcileCandidate = ReconcileOrderState & {
@@ -78,13 +83,20 @@ export type ReconcileCheckResult = {
   supplierReference: string;
 };
 
-export function reconcileEligibility(order: {
-  payment_status: string;
-  refunded_amount_usd?: number | string | null;
-  status: string;
-  supplier_status: string;
-  supplier_reference: string | null;
-}): { eligible: true; supplierReference: string } | { eligible: false; reason: string } {
+export function reconcileEligibility(
+  order: {
+    payment_status: string;
+    refunded_amount_usd?: number | string | null;
+    status: string;
+    supplier_status: string;
+    supplier_reference: string | null;
+    updated_at?: string | null;
+  },
+  timing?: {
+    now?: number;
+    staleAfterSeconds?: number;
+  },
+): { eligible: true; supplierReference: string } | { eligible: false; reason: string } {
   // Read-only status reconciliation may continue after a full or partial refund
   // so an already-submitted supplier reference can still be resolved. New sends
   // remain blocked by the fulfillment claim path and preparation checks.
@@ -94,14 +106,26 @@ export function reconcileEligibility(order: {
   if (order.status !== "processing") {
     return { eligible: false, reason: "order_not_processing" };
   }
-  if (order.supplier_status !== "pending") {
-    return { eligible: false, reason: "supplier_not_pending" };
-  }
   const supplierReference = order.supplier_reference?.trim() ?? "";
   if (!supplierReference) {
     return { eligible: false, reason: "reference_missing" };
   }
-  return { eligible: true, supplierReference };
+  if (order.supplier_status === "pending") {
+    return { eligible: true, supplierReference };
+  }
+  // Interrupted claims can remain supplier_status=processing with a stored
+  // reference. Only reconcile after the shared stale-claim threshold so an
+  // active submission is never raced by a status lookup / resend.
+  if (order.supplier_status === "processing") {
+    const updatedAt = Date.parse(order.updated_at ?? "");
+    const now = timing?.now ?? Date.now();
+    const staleAfterSeconds = timing?.staleAfterSeconds ?? AUTO_RECONCILE_STALE_CLAIM_SECONDS;
+    if (!Number.isFinite(updatedAt) || now - updatedAt < staleAfterSeconds * 1000) {
+      return { eligible: false, reason: "supplier_claim_active" };
+    }
+    return { eligible: true, supplierReference };
+  }
+  return { eligible: false, reason: "supplier_not_pending" };
 }
 
 /**
@@ -140,7 +164,7 @@ export function reconcileDueDecision(input: {
   order: ReconcileOrderState;
   audits: ReconcileAuditRecord[];
 }): ReconcileDueDecision {
-  const eligibility = reconcileEligibility(input.order);
+  const eligibility = reconcileEligibility(input.order, { now: input.now });
   if (!eligibility.eligible) {
     return { due: false, reason: "ineligible", attempts: 0, supplierReference: null };
   }
@@ -261,12 +285,17 @@ export function buildDueBetaReconcileOrderQuery(input: {
   betaAllowlist: string | null | undefined;
   after?: ReconcileScanCursor;
   limit?: number;
+  now?: number;
+  staleAfterSeconds?: number;
 }): { ok: true; path: string } | { ok: false; reason: "empty_allowlist" } {
   const orderIds = [...parseAutoReconcileBetaOrderIds(input.betaAllowlist)];
   if (orderIds.length === 0) {
     return { ok: false, reason: "empty_allowlist" };
   }
   const limit = Math.max(1, Math.min(input.limit ?? 50, 50));
+  const now = input.now ?? Date.now();
+  const staleAfterSeconds = input.staleAfterSeconds ?? AUTO_RECONCILE_STALE_CLAIM_SECONDS;
+  const staleCutoff = new Date(now - staleAfterSeconds * 1000).toISOString();
   const cursor = input.after
     ? `&or=(created_at.gt.${encodeURIComponent(input.after.createdAt)},and(created_at.eq.${encodeURIComponent(input.after.createdAt)},id.gt.${encodeURIComponent(input.after.id)}))`
     : "";
@@ -277,9 +306,9 @@ export function buildDueBetaReconcileOrderQuery(input: {
       `?id=in.(${orderIds.join(",")})` +
       `&or=(payment_status.eq.paid,payment_status.eq.refunded)` +
       `&status=eq.processing` +
-      `&supplier_status=eq.pending` +
+      `&or=(supplier_status.eq.pending,and(supplier_status.eq.processing,updated_at.lt.${encodeURIComponent(staleCutoff)}))` +
       `&supplier_reference=not.is.null` +
-      `&select=id,payment_status,refunded_amount_usd,status,supplier_status,supplier_reference,created_at` +
+      `&select=id,payment_status,refunded_amount_usd,status,supplier_status,supplier_reference,created_at,updated_at` +
       `&order=created_at.asc,id.asc` +
       `&limit=${limit}` +
       cursor,
@@ -454,7 +483,9 @@ export async function executeReconcileAttempt(input: {
   }
 
   const fresh = await input.reconfirm();
-  const freshEligibility = fresh ? reconcileEligibility(fresh) : { eligible: false as const, reason: "missing" };
+  const freshEligibility = fresh
+    ? reconcileEligibility(fresh, { now: input.now })
+    : { eligible: false as const, reason: "missing" };
   if (!freshEligibility.eligible || freshEligibility.supplierReference !== initial.supplierReference) {
     return {
       code: "ELIGIBILITY_CHANGED",
@@ -475,7 +506,9 @@ export async function executeReconcileAttempt(input: {
   }
 
   const immediate = await input.reconfirm();
-  const immediateEligibility = immediate ? reconcileEligibility(immediate) : { eligible: false as const, reason: "missing" };
+  const immediateEligibility = immediate
+    ? reconcileEligibility(immediate, { now: input.now })
+    : { eligible: false as const, reason: "missing" };
   if (!immediateEligibility.eligible || immediateEligibility.supplierReference !== freshEligibility.supplierReference) {
     await input.finishAttempt(started.id, {
       code: "ELIGIBILITY_CHANGED",
