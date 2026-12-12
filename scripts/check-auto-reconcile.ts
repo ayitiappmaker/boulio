@@ -7,9 +7,13 @@ import {
   AUTO_RECONCILE_TICK_MS,
   AUTO_RECONCILE_WINDOW_MS,
   accumulateReconcilePage,
+  buildDueBetaReconcileOrderQuery,
   createReconcileScheduler,
   executeReconcileAttempt,
+  isAutoReconcileBetaOrderAuthorized,
   isAutoReconcileEnabled,
+  isDeliveryConfirmedFromOrder,
+  parseAutoReconcileBetaOrderIds,
   reconcileDueDecision,
   reconcileEligibility,
   reconcileOutcomeFromLookup,
@@ -84,6 +88,51 @@ check('an in-flight processing claim is ineligible', !reconcileEligibility({ ...
 check('a failed supplier order is ineligible', !reconcileEligibility({ ...eligible, status: 'failed', supplier_status: 'failed' }).eligible);
 check('a completed order is ineligible', !reconcileEligibility({ ...eligible, status: 'completed', supplier_status: 'successful' }).eligible);
 check('an empty supplier reference is ineligible', !reconcileEligibility({ ...eligible, supplier_reference: '   ' }).eligible);
+check(
+  'a fully refunded order with a pending supplier reference stays read-only eligible',
+  reconcileEligibility({ ...eligible, payment_status: 'refunded', refunded_amount_usd: 5.99 }).eligible,
+);
+check(
+  'a partially refunded paid order with a pending supplier reference stays read-only eligible',
+  reconcileEligibility({ ...eligible, payment_status: 'paid', refunded_amount_usd: 1 }).eligible,
+);
+check(
+  'delivery is confirmed only from verified order and supplier statuses',
+  !isDeliveryConfirmedFromOrder({ status: 'processing', supplier_status: 'pending' }) &&
+    !isDeliveryConfirmedFromOrder({ status: 'completed', supplier_status: 'pending' }) &&
+    isDeliveryConfirmedFromOrder({ status: 'completed', supplier_status: 'successful' }),
+);
+
+check(
+  'reconciliation beta allowlist authorizes only listed orders',
+  parseAutoReconcileBetaOrderIds('').size === 0 &&
+    !isAutoReconcileBetaOrderAuthorized(orderId, '') &&
+    !isAutoReconcileBetaOrderAuthorized(orderId, otherId) &&
+    isAutoReconcileBetaOrderAuthorized(orderId, `${orderId},${otherId}`),
+);
+
+const betaQuery = buildDueBetaReconcileOrderQuery({ betaAllowlist: orderId, limit: 50 });
+check(
+  'beta reconcile query filters by allowlist before limit and includes refunded payment status',
+  betaQuery.ok &&
+    betaQuery.path.includes(`id=in.(${orderId})`) &&
+    betaQuery.path.includes('or=(payment_status.eq.paid,payment_status.eq.refunded)') &&
+    betaQuery.path.includes('supplier_status=eq.pending') &&
+    betaQuery.path.includes('limit=50'),
+);
+check('empty reconcile beta allowlist yields no due-order query', buildDueBetaReconcileOrderQuery({ betaAllowlist: '' }).ok === false);
+
+const refundedPending = await attempt({
+  order: { ...eligible, payment_status: 'refunded', refunded_amount_usd: 5.99 },
+  checkStatus: async () => checked('delivered', { paymentStatus: 'refunded' }),
+});
+check(
+  'refunded pending reference can be reconciled without changing payment status',
+  refundedPending.result.lookupCalled &&
+    refundedPending.result.code === 'SUPPLIER_DELIVERED' &&
+    refundedPending.result.paymentStatus === 'refunded' &&
+    refundedPending.result.supplierReference === reference,
+);
 
 check('the first pending reference is due immediately', reconcileDueDecision({ now, order: eligible, audits: [] }).due);
 const backoffSteps = [
@@ -516,21 +565,39 @@ check(
     routerSource.includes('startAutoFulfillmentLoop'),
 );
 check(
-  'the selector only reads paid processing pending references',
-  loopSource.includes('payment_status=eq.paid') &&
-    loopSource.includes('status=eq.processing') &&
-    loopSource.includes('supplier_status=eq.pending') &&
-    loopSource.includes('supplier_reference=not.is.null') &&
+  'the selector reads beta-authorized paid or refunded processing pending references',
+  reconcileSource.includes('buildDueBetaReconcileOrderQuery') &&
+    loopSource.includes('buildDueBetaReconcileOrderQuery') &&
+    loopSource.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS') &&
     loopSource.includes('mode: \'reconcile\'') &&
-    !loopSource.includes('supplier_status=eq.not_sent'),
+    !loopSource.includes('supplier_status=eq.not_sent') &&
+    !loopSource.includes('payment_status=eq.paid&status=eq.processing'),
+);
+check(
+  'fulfill-topup reconcile requires the beta allowlist and loads refund fields',
+  fulfillmentSource.includes('isAutoReconcileBetaOrderAuthorized') &&
+    fulfillmentSource.includes('BETA_ORDER_UNAUTHORIZED') &&
+    fulfillmentSource.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS') &&
+    fulfillmentSource.includes('refunded_amount_usd') &&
+    reconcileSlice.includes('executeReconcileAttempt'),
 );
 check(
   'the flag defaults off in the router, compose, and env examples',
   routerSource.includes('startAutoReconcileLoop') &&
     routerSource.includes("'BOULIO_AUTO_RECONCILE'") &&
+    routerSource.includes("'BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS'") &&
     composeSource.includes('BOULIO_AUTO_RECONCILE: ${BOULIO_AUTO_RECONCILE:-disabled}') &&
+    composeSource.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS: ${BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS:-}') &&
     productionExample.includes('BOULIO_AUTO_RECONCILE=disabled') &&
-    sandboxExample.includes('BOULIO_AUTO_RECONCILE=disabled'),
+    productionExample.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS=') &&
+    sandboxExample.includes('BOULIO_AUTO_RECONCILE=disabled') &&
+    sandboxExample.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS='),
+);
+check(
+  'activation docs cover Experiment #003 without weakening production defaults',
+  readFileSync(join(root, 'docs/auto-reconcile-activation.md'), 'utf8').includes('Experiment #003') &&
+    readFileSync(join(root, 'docs/auto-reconcile-activation.md'), 'utf8').includes('BOULIO_AUTO_RECONCILE=disabled') &&
+    readFileSync(join(root, 'docs/auto-fulfillment-activation.md'), 'utf8').includes('completed fulfillment intent means automatic submission finished'),
 );
 check(
   'implementation files do not name the reserved sandbox order',

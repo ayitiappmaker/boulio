@@ -225,6 +225,12 @@ def main() -> None:
     beta_ids = values.get("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS", "")
     if any(part and len(part.strip()) < 8 for part in beta_ids.replace(",", " ").split()):
         raise SystemExit("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS entries look too short.")
+    auto_reconcile = values.get("BOULIO_AUTO_RECONCILE", "")
+    if auto_reconcile not in {"", "enabled", "disabled"}:
+        raise SystemExit("BOULIO_AUTO_RECONCILE must be enabled, disabled, or empty.")
+    reconcile_beta_ids = values.get("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS", "")
+    if any(part and len(part.strip()) < 8 for part in reconcile_beta_ids.replace(",", " ").split()):
+        raise SystemExit("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS entries look too short.")
 
     stripe_values = [values.get("STRIPE_SECRET_KEY", ""), values.get("STRIPE_WEBHOOK_SECRET", "")]
     if any(stripe_values) and not all(stripe_values):

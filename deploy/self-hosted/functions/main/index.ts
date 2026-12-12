@@ -55,6 +55,7 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'DTONE_TRANSACTION_LOOKUP_PATH',
     'BOULIO_AUTO_FULFILLMENT',
     'BOULIO_AUTO_RECONCILE',
+    'BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS',
   ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,

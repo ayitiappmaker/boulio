@@ -10,6 +10,7 @@
 // - FULFILLMENT_ADMIN_SECRET
 // - BOULIO_AUTO_FULFILLMENT
 // - BOULIO_AUTO_RECONCILE
+// - BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS
 //
 // This function validates a paid top-up order, loads the exact mapped DT One
 // product, normalizes the recipient phone, and either:
@@ -29,8 +30,10 @@
 // stays off unless BOULIO_AUTO_FULFILLMENT=enabled, and it never recovers a
 // failed or already referenced order.
 // mode reconcile polls one already pending supplier reference with the same
-// Check Status GET. It stays off unless BOULIO_AUTO_RECONCILE=enabled. It
-// does not create a supplier transaction or change the payment.
+// Check Status GET. It stays off unless BOULIO_AUTO_RECONCILE=enabled and the
+// order is listed in BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS. It does not create
+// a supplier transaction or change the payment. Refunded orders with an
+// existing supplier reference may still be reconciled read-only.
 //
 // A failed paid order can be reconciled through check_status. check_status
 // never creates a supplier transaction. live_manual sends again only after a
@@ -44,6 +47,7 @@ import {
 } from "../_shared/autoFulfillment.ts";
 import {
   executeReconcileAttempt,
+  isAutoReconcileBetaOrderAuthorized,
   isAutoReconcileEnabled,
   type ReconcileAuditRecord,
   type ReconcileCheckResult,
@@ -82,6 +86,7 @@ type TopUpOrderRow = {
   total_usd: number | string;
   status: string;
   payment_status: string;
+  refunded_amount_usd?: number | string | null;
   supplier_status: string;
   supplier_reference: string | null;
 };
@@ -801,6 +806,7 @@ function reconcileOrderState(order: TopUpOrderRow): ReconcileOrderState {
   return {
     id: order.id,
     payment_status: order.payment_status,
+    refunded_amount_usd: order.refunded_amount_usd ?? 0,
     status: order.status,
     supplier_status: order.supplier_status,
     supplier_reference: order.supplier_reference,
@@ -821,6 +827,21 @@ async function runAutomaticStatusReconcile(
         code: "AUTOMATION_DISABLED",
         target_id: targetId,
         lookup_performed: false,
+      },
+      corsHeaders,
+    );
+  }
+
+  if (!isAutoReconcileBetaOrderAuthorized(targetId, Deno.env.get("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS"))) {
+    return jsonResponse(
+      409,
+      {
+        ok: false,
+        code: "BETA_ORDER_UNAUTHORIZED",
+        target_id: targetId,
+        lookup_performed: false,
+        payment_status: order.payment_status,
+        supplier_reference: order.supplier_reference,
       },
       corsHeaders,
     );
@@ -1701,7 +1722,7 @@ async function fetchTopUpOrderById(
   const response = await fetch(
     `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(
       orderId,
-    )}&select=id,product_id,carrier,product_type,product_name,recipient_phone,amount_usd,service_fee_usd,total_usd,status,payment_status,supplier_status,supplier_reference&limit=1`,
+    )}&select=id,product_id,carrier,product_type,product_name,recipient_phone,amount_usd,service_fee_usd,total_usd,status,payment_status,refunded_amount_usd,supplier_status,supplier_reference&limit=1`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     },

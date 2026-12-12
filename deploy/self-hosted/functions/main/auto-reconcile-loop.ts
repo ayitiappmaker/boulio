@@ -3,6 +3,7 @@ import {
   AUTO_RECONCILE_ACTION,
   AUTO_RECONCILE_STOP_CODE,
   AUTO_RECONCILE_TICK_MS,
+  buildDueBetaReconcileOrderQuery,
   createReconcileScheduler,
   isAutoReconcileEnabled,
   runReconcileTick,
@@ -34,15 +35,22 @@ async function runProductionTick() {
   const baseUrl = Deno.env.get('SUPABASE_URL')?.trim().replace(/\/$/, '') ?? ''
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? ''
   const adminSecret = Deno.env.get('FULFILLMENT_ADMIN_SECRET')?.trim() ?? ''
+  const betaAllowlist = Deno.env.get('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS') ?? ''
   if (!baseUrl || !serviceRoleKey || !adminSecret) {
     logInternal('main', 'warning', 'BOULIO_AUTO_RECONCILE skipped: fulfillment configuration is incomplete')
+    return
+  }
+
+  // Empty allowlist means supervised beta authorizes no orders, even when enabled.
+  const probe = buildDueBetaReconcileOrderQuery({ betaAllowlist, limit: 1 })
+  if (!probe.ok) {
     return
   }
 
   const result = await runReconcileTick({
     enabled: true,
     now: Date.now(),
-    load: () => loadCandidates(baseUrl, serviceRoleKey),
+    load: () => loadCandidates(baseUrl, serviceRoleKey, betaAllowlist),
     stop: (order, reason) => recordStop(baseUrl, serviceRoleKey, order, reason),
     reconcile: (order) => requestReconcile(baseUrl, serviceRoleKey, adminSecret, order.id),
   })
@@ -51,14 +59,14 @@ async function runProductionTick() {
   }
 }
 
-async function loadCandidates(baseUrl: string, serviceRoleKey: string) {
+async function loadCandidates(baseUrl: string, serviceRoleKey: string, betaAllowlist: string) {
   const scanned = await scanReconcileOrders({
     now: Date.now(),
     cursor: scanCursor,
     scanLimit: SCAN_LIMIT,
     pageSize: PAGE_SIZE,
     dueLimit: PAGE_SIZE,
-    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, after, limit),
+    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, betaAllowlist, after, limit),
     fetchAudits: (orders) => fetchOrderAudits(baseUrl, serviceRoleKey, orders),
   })
   scanCursor = scanned.cursor
@@ -68,16 +76,15 @@ async function loadCandidates(baseUrl: string, serviceRoleKey: string) {
 async function fetchOrderPage(
   baseUrl: string,
   serviceRoleKey: string,
+  betaAllowlist: string,
   after: ReconcileScanCursor,
   limit: number,
 ) {
-  const cursor = after
-    ? `&or=(created_at.gt.${encodeURIComponent(after.createdAt)},and(created_at.eq.${encodeURIComponent(after.createdAt)},id.gt.${encodeURIComponent(after.id)}))`
-    : ''
-  const listed = await readJson<ReconcileCandidate[]>(
-    `${baseUrl}/rest/v1/topup_orders?payment_status=eq.paid&status=eq.processing&supplier_status=eq.pending&supplier_reference=not.is.null&select=id,payment_status,status,supplier_status,supplier_reference,created_at&order=created_at.asc,id.asc&limit=${limit}${cursor}`,
-    serviceRoleKey,
-  )
+  const query = buildDueBetaReconcileOrderQuery({ betaAllowlist, after, limit })
+  if (!query.ok) {
+    return []
+  }
+  const listed = await readJson<ReconcileCandidate[]>(`${baseUrl}${query.path}`, serviceRoleKey)
   return Array.isArray(listed) ? listed : []
 }
 

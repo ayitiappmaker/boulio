@@ -17,6 +17,29 @@ export function isAutoReconcileEnabled(value: string | null | undefined) {
   return value?.trim() === AUTO_RECONCILE_ENABLED_VALUE;
 }
 
+/** Comma/whitespace-separated order UUID allowlist. Empty => no automatic reconciliation. */
+export function parseAutoReconcileBetaOrderIds(value: string | null | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const part of (value ?? "").split(/[,\s]+/)) {
+    const trimmed = part.trim().toLowerCase();
+    if (trimmed) {
+      ids.add(trimmed);
+    }
+  }
+  return ids;
+}
+
+export function isAutoReconcileBetaOrderAuthorized(
+  orderId: string,
+  allowlistValue: string | null | undefined,
+): boolean {
+  const allowlist = parseAutoReconcileBetaOrderIds(allowlistValue);
+  if (allowlist.size === 0) {
+    return false;
+  }
+  return allowlist.has(orderId.trim().toLowerCase());
+}
+
 export type ReconcileOrderState = {
   id: string;
   payment_status: string;
@@ -62,11 +85,10 @@ export function reconcileEligibility(order: {
   supplier_status: string;
   supplier_reference: string | null;
 }): { eligible: true; supplierReference: string } | { eligible: false; reason: string } {
-  if (order.payment_status === "refunded" || Number(order.refunded_amount_usd ?? 0) > 0) {
-    return { eligible: false, reason: "payment_refunded" };
-  }
-
-  if (order.payment_status !== "paid") {
+  // Read-only status reconciliation may continue after a full or partial refund
+  // so an already-submitted supplier reference can still be resolved. New sends
+  // remain blocked by the fulfillment claim path and preparation checks.
+  if (order.payment_status !== "paid" && order.payment_status !== "refunded") {
     return { eligible: false, reason: "payment_not_paid" };
   }
   if (order.status !== "processing") {
@@ -80,6 +102,18 @@ export function reconcileEligibility(order: {
     return { eligible: false, reason: "reference_missing" };
   }
   return { eligible: true, supplierReference };
+}
+
+/**
+ * A completed fulfillment intent means automatic submission finished, not that
+ * airtime delivery succeeded. Delivery requires verified supplier evidence
+ * (order.status=completed and supplier_status=successful).
+ */
+export function isDeliveryConfirmedFromOrder(order: {
+  status: string;
+  supplier_status: string;
+}): boolean {
+  return order.status === "completed" && order.supplier_status === "successful";
 }
 
 export type ReconcileDueDecision =
@@ -217,6 +251,40 @@ export function accumulateReconcilePage(input: {
 }
 
 export type ReconcileScanCursor = { createdAt: string; id: string } | null;
+
+/**
+ * Build a due-order list query that applies beta eligibility before pagination,
+ * so an authorized order remains discoverable behind many unauthorized rows.
+ * Payment may be paid or refunded: reconciliation is read-only status lookup.
+ */
+export function buildDueBetaReconcileOrderQuery(input: {
+  betaAllowlist: string | null | undefined;
+  after?: ReconcileScanCursor;
+  limit?: number;
+}): { ok: true; path: string } | { ok: false; reason: "empty_allowlist" } {
+  const orderIds = [...parseAutoReconcileBetaOrderIds(input.betaAllowlist)];
+  if (orderIds.length === 0) {
+    return { ok: false, reason: "empty_allowlist" };
+  }
+  const limit = Math.max(1, Math.min(input.limit ?? 50, 50));
+  const cursor = input.after
+    ? `&or=(created_at.gt.${encodeURIComponent(input.after.createdAt)},and(created_at.eq.${encodeURIComponent(input.after.createdAt)},id.gt.${encodeURIComponent(input.after.id)}))`
+    : "";
+  return {
+    ok: true,
+    path:
+      `/rest/v1/topup_orders` +
+      `?id=in.(${orderIds.join(",")})` +
+      `&or=(payment_status.eq.paid,payment_status.eq.refunded)` +
+      `&status=eq.processing` +
+      `&supplier_status=eq.pending` +
+      `&supplier_reference=not.is.null` +
+      `&select=id,payment_status,refunded_amount_usd,status,supplier_status,supplier_reference,created_at` +
+      `&order=created_at.asc,id.asc` +
+      `&limit=${limit}` +
+      cursor,
+  };
+}
 
 export function isBeforeReconcileCursor(order: { created_at: string; id: string }, cursor: { createdAt: string; id: string }) {
   const left = `${order.created_at}\u0000${order.id}`;
