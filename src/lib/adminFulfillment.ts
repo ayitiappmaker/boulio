@@ -14,11 +14,14 @@ import {
   getReconcileRefundMessage,
   getRefundDisplayLabel,
   getUnsafeFulfillmentBlockReason,
+  formatRecordedRefundAmount,
   hasRecordedRefund,
   isFullRefund,
   isPartialRefund,
   isReconcileRefundSuccess,
+  isRefundInformationAvailable,
   normalizeAdminOrderRefundFields,
+  REFUND_INFO_UNAVAILABLE_MESSAGE,
   validateStripeRefundIdInput,
 } from '@/lib/adminRefundReconcileUi';
 
@@ -32,6 +35,7 @@ export {
   canRunUnsafeFulfillmentAction,
   canSendFirstFulfillment,
   formatPaymentStatusLabel,
+  formatRecordedRefundAmount,
   getReconcileRefundMessage,
   getRefundDisplayLabel,
   getUnsafeFulfillmentBlockReason,
@@ -39,6 +43,8 @@ export {
   isFullRefund,
   isPartialRefund,
   isReconcileRefundSuccess,
+  isRefundInformationAvailable,
+  REFUND_INFO_UNAVAILABLE_MESSAGE,
   validateStripeRefundIdInput,
 };
 
@@ -80,7 +86,7 @@ export type AdminFulfillmentOrderRecord = {
   supplierStatus: string | null;
   supplierReference: string | null;
   productId: string | null;
-  refundedAmountUsd: number;
+  refundedAmountUsd: number | null;
   refundConflict: string | null;
 };
 

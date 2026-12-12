@@ -6,7 +6,9 @@ import {
   canRunAdminCheckStatus,
   canRunAdminDryRun,
   canRunAdminLiveManual,
+  canRunUnsafeFulfillmentAction,
   formatPaymentStatusLabel,
+  formatRecordedRefundAmount,
   getReconcileRefundMessage,
   getRefundDisplayLabel,
   getUnsafeFulfillmentBlockReason,
@@ -14,6 +16,9 @@ import {
   isFullRefund,
   isPartialRefund,
   isReconcileRefundSuccess,
+  isRefundInformationAvailable,
+  normalizeAdminOrderRefundFields,
+  REFUND_INFO_UNAVAILABLE_MESSAGE,
   validateStripeRefundIdInput,
 } from '../src/lib/adminRefundReconcileUi.ts';
 
@@ -110,6 +115,25 @@ check(
   })
 );
 
+check(
+  'ok without APPLIED or IDEMPOTENT_REPLAY is not success',
+  !isReconcileRefundSuccess({
+    ok: true,
+    action: 'reconcile_refund',
+    message: 'Missing code.',
+  }) &&
+    !isReconcileRefundSuccess({
+      ok: true,
+      code: '',
+      message: 'Empty code.',
+    }) &&
+    !isReconcileRefundSuccess({
+      ok: true,
+      code: 'UNKNOWN',
+      message: 'Unknown code.',
+    })
+);
+
 check('partial refund display uses paid + refunded amount', isPartialRefund(partialOrder) && formatPaymentStatusLabel(partialOrder) === 'paid (partial refund)');
 check('full refund display marks refunded', isFullRefund(fullRefundOrder) && formatPaymentStatusLabel(fullRefundOrder) === 'refunded');
 check(
@@ -138,6 +162,60 @@ check(
 check(
   'unrefunded paid order can still dry-run and first-send',
   canRunAdminDryRun(paidOrder) && canRunAdminLiveManual(paidOrder) && !hasRecordedRefund(paidOrder)
+);
+
+{
+  const explicitZero = normalizeAdminOrderRefundFields({ refundedAmountUsd: 0, refundConflict: null });
+  const missingField = normalizeAdminOrderRefundFields({ id: 'order-missing' });
+  const nullField = normalizeAdminOrderRefundFields({ refundedAmountUsd: null });
+  const invalidField = normalizeAdminOrderRefundFields({ refundedAmountUsd: 'not-a-number' });
+  const stringZero = normalizeAdminOrderRefundFields({ refundedAmountUsd: '0' });
+
+  check('explicit numeric zero refund stays zero', explicitZero.refundedAmountUsd === 0);
+  check('explicit string zero refund stays zero', stringZero.refundedAmountUsd === 0);
+  check('missing refundedAmountUsd stays unavailable (null)', missingField.refundedAmountUsd === null);
+  check('null refundedAmountUsd stays unavailable', nullField.refundedAmountUsd === null);
+  check('invalid refundedAmountUsd stays unavailable', invalidField.refundedAmountUsd === null);
+}
+
+{
+  const unavailableOrder = {
+    ...paidOrder,
+    refundedAmountUsd: null as number | null,
+  };
+
+  check('missing refund info is not treated as an explicit zero refund', !isRefundInformationAvailable(unavailableOrder));
+  check(
+    'unsafe fulfillment is blocked when refund info is unavailable',
+    !canRunUnsafeFulfillmentAction(unavailableOrder) &&
+      !canRunAdminDryRun(unavailableOrder) &&
+      !canRunAdminLiveManual(unavailableOrder)
+  );
+  check(
+    'unavailable refund info shows refresh guidance',
+    getUnsafeFulfillmentBlockReason(unavailableOrder) === REFUND_INFO_UNAVAILABLE_MESSAGE &&
+      formatRecordedRefundAmount(unavailableOrder) === 'Unavailable' &&
+      getRefundDisplayLabel(unavailableOrder) === 'Unavailable'
+  );
+  check('reconcile stays hidden until refund info is available', !canReconcileExistingStripeRefund(unavailableOrder));
+  check(
+    'check status still works when refund info is missing but supplier ref exists',
+    canRunAdminCheckStatus({
+      ...unavailableOrder,
+      supplierStatus: 'failed',
+      supplierReference: 'bt_missing_refund',
+    })
+  );
+}
+
+check(
+  'admin UI surfaces unavailable refund messaging',
+  adminUi.includes('Refund information is unavailable. Refresh to reload this order before fulfilling.') &&
+    adminUi.includes('formatRecordedRefundAmount') &&
+    adminUi.includes('isRefundInformationAvailable') &&
+    helpers.includes('REFUND_INFO_UNAVAILABLE_MESSAGE') &&
+    helpers.includes('isRefundInformationAvailable') &&
+    !helpers.includes('Number(raw.refundedAmountUsd ?? 0)')
 );
 
 check(

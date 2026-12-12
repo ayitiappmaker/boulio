@@ -19,11 +19,13 @@ import {
   fetchAdminFulfillmentLogs,
   fetchAdminFulfillmentOrders,
   formatPaymentStatusLabel,
+  formatRecordedRefundAmount,
   getReconcileRefundMessage,
   getRefundDisplayLabel,
   getUnsafeFulfillmentBlockReason,
   hasRecordedRefund,
   isReconcileRefundSuccess,
+  isRefundInformationAvailable,
   runAdminFulfillmentAction,
   runAdminRefundReconcile,
   validateStripeRefundIdInput,
@@ -298,7 +300,9 @@ export default function AdminFulfillmentScreen() {
                     <View style={styles.orderHeaderBadges}>
                       <StatusBadge label={order.status} tone={statusTone(order.status)} />
                       <StatusBadge {...getSupplierBadge(order)} />
-                      {hasRecordedRefund(order) ? (
+                      {!isRefundInformationAvailable(order) ? (
+                        <StatusBadge label="Refund info unavailable" tone="warning" />
+                      ) : hasRecordedRefund(order) ? (
                         <StatusBadge
                           label={getRefundDisplayLabel(order)}
                           tone="warning"
@@ -313,7 +317,7 @@ export default function AdminFulfillmentScreen() {
                     <Detail label="Phone" value={order.recipientPhone} />
                     <Detail label="Original payment" value={formatMoney(order.totalUsd)} />
                     <Detail label="Payment status" value={formatPaymentStatusLabel(order)} />
-                    <Detail label="Recorded refund" value={formatMoney(order.refundedAmountUsd)} />
+                    <Detail label="Recorded refund" value={formatRecordedRefundAmount(order)} />
                     <Detail label="Supplier status" value={getSupplierBadge(order).label} />
                     <Detail label="Supplier ref" value={order.supplierReference ?? '-'} mono />
                     {order.refundConflict ? (
@@ -510,7 +514,7 @@ export default function AdminFulfillmentScreen() {
                 <Detail label="Order ID" value={pendingOrder.id} mono />
                 <Detail label="Original payment amount" value={formatMoney(pendingOrder.totalUsd)} />
                 <Detail label="Current payment status" value={formatPaymentStatusLabel(pendingOrder)} />
-                <Detail label="Recorded refund amount" value={formatMoney(pendingOrder.refundedAmountUsd)} />
+                <Detail label="Recorded refund amount" value={formatRecordedRefundAmount(pendingOrder)} />
               </View>
             ) : null}
 
@@ -636,10 +640,17 @@ function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrder
   }
 
   if (action === 'dry_run') {
+    if (!isRefundInformationAvailable(order)) {
+      return 'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+    }
     return 'Dry Run is only available for paid orders in paid or processing status.';
   }
 
   if (action === 'live_manual') {
+    if (!isRefundInformationAvailable(order)) {
+      return 'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+    }
+
     if (order.paymentStatus !== 'paid') {
       return 'Live Manual Fulfill requires a paid order.';
     }
@@ -715,6 +726,10 @@ function getSupplierBadge(order: AdminFulfillmentOrderRecord): { label: string; 
 }
 
 function getSupplierHelperLine(order: AdminFulfillmentOrderRecord) {
+  if (!isRefundInformationAvailable(order)) {
+    return 'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+  }
+
   if (hasRecordedRefund(order)) {
     return 'Refund recorded. New fulfillment and live retry stay disabled. Check Status remains available when a supplier reference exists.';
   }

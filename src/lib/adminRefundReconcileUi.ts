@@ -6,19 +6,35 @@
 export type AdminRefundOrderView = {
   id?: string;
   paymentStatus: string;
-  refundedAmountUsd: number;
+  /** Explicit refund amount from the server. `null` means missing or invalid. */
+  refundedAmountUsd: number | null;
   totalUsd: number;
   status?: string;
   supplierStatus?: string | null;
   supplierReference?: string | null;
 };
 
+export const REFUND_INFO_UNAVAILABLE_MESSAGE =
+  'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+
+export function isRefundInformationAvailable(
+  order: Pick<AdminRefundOrderView, 'refundedAmountUsd'>
+) {
+  return typeof order.refundedAmountUsd === 'number' && Number.isFinite(order.refundedAmountUsd);
+}
+
 export function hasRecordedRefund(order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd'>) {
-  return order.paymentStatus === 'refunded' || Number(order.refundedAmountUsd ?? 0) > 0;
+  if (order.paymentStatus === 'refunded') {
+    return true;
+  }
+  return isRefundInformationAvailable(order) && (order.refundedAmountUsd as number) > 0;
 }
 
 export function isPartialRefund(order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd' | 'totalUsd'>) {
-  const refunded = Number(order.refundedAmountUsd ?? 0);
+  if (!isRefundInformationAvailable(order)) {
+    return false;
+  }
+  const refunded = order.refundedAmountUsd as number;
   return refunded > 0 && order.paymentStatus === 'paid' && refunded < Number(order.totalUsd) - 0.001;
 }
 
@@ -26,7 +42,10 @@ export function isFullRefund(order: Pick<AdminRefundOrderView, 'paymentStatus' |
   if (order.paymentStatus === 'refunded') {
     return true;
   }
-  const refunded = Number(order.refundedAmountUsd ?? 0);
+  if (!isRefundInformationAvailable(order)) {
+    return false;
+  }
+  const refunded = order.refundedAmountUsd as number;
   return refunded > 0 && refunded >= Number(order.totalUsd) - 0.001;
 }
 
@@ -34,6 +53,9 @@ export function isFullRefund(order: Pick<AdminRefundOrderView, 'paymentStatus' |
 export function canReconcileExistingStripeRefund(
   order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd' | 'totalUsd'>
 ) {
+  if (!isRefundInformationAvailable(order)) {
+    return false;
+  }
   if (order.paymentStatus === 'paid') {
     return true;
   }
@@ -69,7 +91,7 @@ export function isReconcileRefundSuccess(response: { ok?: unknown; code?: unknow
     return false;
   }
   const code = String(response.code ?? '').toUpperCase();
-  return code === 'APPLIED' || code === 'IDEMPOTENT_REPLAY' || code === '';
+  return code === 'APPLIED' || code === 'IDEMPOTENT_REPLAY';
 }
 
 export function getReconcileRefundMessage(response: { code?: unknown; message?: unknown } | null | undefined) {
@@ -89,6 +111,9 @@ export function getReconcileRefundMessage(response: { code?: unknown; message?: 
 export function formatPaymentStatusLabel(
   order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd' | 'totalUsd'>
 ) {
+  if (!isRefundInformationAvailable(order)) {
+    return order.paymentStatus;
+  }
   if (isFullRefund(order)) {
     return 'refunded';
   }
@@ -101,7 +126,10 @@ export function formatPaymentStatusLabel(
 export function getRefundDisplayLabel(
   order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd' | 'totalUsd'>
 ) {
-  const refunded = Number(order.refundedAmountUsd ?? 0);
+  if (!isRefundInformationAvailable(order)) {
+    return 'Unavailable';
+  }
+  const refunded = order.refundedAmountUsd as number;
   if (refunded <= 0 && order.paymentStatus !== 'refunded') {
     return 'None';
   }
@@ -114,10 +142,23 @@ export function getRefundDisplayLabel(
   return `$${refunded.toFixed(2)}`;
 }
 
-/** Unsafe send/retry actions stay blocked once any refund amount is recorded. */
+export function formatRecordedRefundAmount(order: Pick<AdminRefundOrderView, 'refundedAmountUsd'>) {
+  if (!isRefundInformationAvailable(order)) {
+    return 'Unavailable';
+  }
+  return `$${(order.refundedAmountUsd as number).toFixed(2)}`;
+}
+
+/**
+ * Unsafe send/retry actions stay blocked once any refund amount is recorded,
+ * or when refund information is missing/invalid.
+ */
 export function canRunUnsafeFulfillmentAction(
   order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd'>
 ) {
+  if (!isRefundInformationAvailable(order)) {
+    return false;
+  }
   return !hasRecordedRefund(order);
 }
 
@@ -187,15 +228,49 @@ export function canRunAdminCheckStatus(
 export function getUnsafeFulfillmentBlockReason(
   order: Pick<AdminRefundOrderView, 'paymentStatus' | 'refundedAmountUsd'>
 ) {
+  if (!isRefundInformationAvailable(order)) {
+    return REFUND_INFO_UNAVAILABLE_MESSAGE;
+  }
   if (!hasRecordedRefund(order)) {
     return null;
   }
   return 'Fulfillment and live retry are disabled because a refund has been recorded.';
 }
 
+function parseRefundAmount(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Distinguishes an explicit zero refund from missing or invalid refund information.
+ * Missing keys, null/undefined, empty strings, and non-finite values become `null`.
+ */
 export function normalizeAdminOrderRefundFields(raw: Record<string, unknown>) {
+  const hasRefundAmountKey = Object.prototype.hasOwnProperty.call(raw, 'refundedAmountUsd');
+  const refundedAmountUsd = hasRefundAmountKey ? parseRefundAmount(raw.refundedAmountUsd) : null;
+  const refundConflict =
+    typeof raw.refundConflict === 'string'
+      ? raw.refundConflict
+      : raw.refundConflict == null
+        ? null
+        : null;
+
   return {
-    refundedAmountUsd: Number(raw.refundedAmountUsd ?? 0),
-    refundConflict: (raw.refundConflict as string | null | undefined) ?? null,
+    refundedAmountUsd,
+    refundConflict,
   };
 }
