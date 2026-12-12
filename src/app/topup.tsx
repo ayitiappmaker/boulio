@@ -54,6 +54,7 @@ import {
   carrierConfirmationBinding,
   detectHaitiCarrierFromPhone,
   hasUnresolvedCarrierMismatch,
+  isCarrierSelectionConfirmed,
   isValidHaitiMobilePhone,
   normalizeHaitiPhoneForDisplay,
   normalizeHaitiPhoneForFulfillment,
@@ -89,7 +90,7 @@ type AirtimeCopy = {
   namePlaceholder: string;
   savedTitle: string;
   savedSubtitle: string;
-  carrierDetected: string;
+  carrierSuggested: string;
   confirmCarrier: string;
   carrierHelp: string;
   carrierChoiceMismatch: string;
@@ -160,7 +161,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     namePlaceholder: 'Egzanp: Manman',
     savedTitle: 'Nimewo ou te sove',
     savedSubtitle: 'Chwazi yon nimewo pou ranpli enfòmasyon yo.',
-    carrierDetected: 'Operatè nou jwenn',
+    carrierSuggested: 'Operatè sijere',
     confirmCarrier: 'Konfime operatè a',
     carrierHelp: 'Nou pa ka jwenn operatè a ak nimewo sa a. Chwazi Digicel oswa Natcom.',
     carrierChoiceMismatch: 'Nimewo a sanble se {{detected}}, men ou chwazi {{selected}}. Verifye operatè a.',
@@ -229,7 +230,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     namePlaceholder: 'For example: Mom',
     savedTitle: 'Saved numbers',
     savedSubtitle: 'Choose a number to fill in the details.',
-    carrierDetected: 'Detected carrier',
+    carrierSuggested: 'Suggested carrier',
     confirmCarrier: 'Confirm carrier',
     carrierHelp: 'We could not detect the carrier. Choose Digicel or Natcom.',
     carrierChoiceMismatch: 'This number looks like {{detected}}, but you chose {{selected}}. Check the carrier.',
@@ -298,7 +299,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     namePlaceholder: 'Par exemple : Maman',
     savedTitle: 'Numéros enregistrés',
     savedSubtitle: 'Choisissez un numéro pour remplir les informations.',
-    carrierDetected: 'Opérateur détecté',
+    carrierSuggested: 'Opérateur suggéré',
     confirmCarrier: 'Confirmer l’opérateur',
     carrierHelp: 'Nous n’avons pas détecté l’opérateur. Choisissez Digicel ou Natcom.',
     carrierChoiceMismatch: 'Ce numéro semble être {{detected}}, mais vous avez choisi {{selected}}. Vérifiez l’opérateur.',
@@ -367,7 +368,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     namePlaceholder: 'Por ejemplo: Mamá',
     savedTitle: 'Números guardados',
     savedSubtitle: 'Elige un número para completar los datos.',
-    carrierDetected: 'Operador detectado',
+    carrierSuggested: 'Operador sugerido',
     confirmCarrier: 'Confirmar operador',
     carrierHelp: 'No pudimos detectar el operador. Elige Digicel o Natcom.',
     carrierChoiceMismatch: 'Este número parece ser {{detected}}, pero elegiste {{selected}}. Revisa el operador.',
@@ -436,7 +437,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     namePlaceholder: 'Por exemplo: Mãe',
     savedTitle: 'Números salvos',
     savedSubtitle: 'Escolha um número para preencher os dados.',
-    carrierDetected: 'Operadora detectada',
+    carrierSuggested: 'Operadora sugerida',
     confirmCarrier: 'Confirmar operadora',
     carrierHelp: 'Não detectamos a operadora. Escolha Digicel ou Natcom.',
     carrierChoiceMismatch: 'Este número parece ser {{detected}}, mas você escolheu {{selected}}. Confira a operadora.',
@@ -785,6 +786,11 @@ export default function TopUpScreen() {
     selectedSendProduct && confirmedSendCarrier && selectedSendProduct.carrier !== confirmedSendCarrier
   );
   const unresolvedSendCarrierMismatch = hasUnresolvedCarrierMismatch({
+    phone: sendPhoneNumber,
+    selectedCarrier: confirmedSendCarrier,
+    confirmation: sendCarrierConfirmation,
+  });
+  const sendCarrierConfirmed = isCarrierSelectionConfirmed({
     phone: sendPhoneNumber,
     selectedCarrier: confirmedSendCarrier,
     confirmation: sendCarrierConfirmation,
@@ -1144,6 +1150,17 @@ export default function TopUpScreen() {
 
     const effectiveCarrier = confirmedSendCarrier;
     if (!effectiveCarrier) {
+      setSendError(t('confirmCarrier'));
+      return;
+    }
+
+    if (
+      !isCarrierSelectionConfirmed({
+        phone: sendPhoneNumber,
+        selectedCarrier: effectiveCarrier,
+        confirmation: sendCarrierConfirmation,
+      })
+    ) {
       setSendError(t('confirmCarrier'));
       return;
     }
@@ -1617,9 +1634,7 @@ export default function TopUpScreen() {
                     detectedSendCarrier ? (
                       <View style={styles.carrierConfirmationRow}>
                         <Text style={styles.inputLabel}>
-                          {`${sendCarrierManual ? copy.confirmCarrier : copy.carrierDetected}: ${
-                            confirmedSendCarrier ?? detectedSendCarrier
-                          }`}
+                          {`${copy.carrierSuggested}: ${detectedSendCarrier}`}
                         </Text>
                         <Pressable
                           accessibilityRole="button"
@@ -1642,27 +1657,27 @@ export default function TopUpScreen() {
                   ) : null}
                   <Text style={styles.groupTitle}>{copy.carrierSection}</Text>
                   <CarrierChoice value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
-                  {sendCarrierManual && detectedSendCarrier && confirmedSendCarrier !== detectedSendCarrier ? (
-                    <>
-                      <Text accessibilityRole="alert" style={styles.warningText}>
-                        {copy.carrierChoiceMismatch
-                          .replace('{{detected}}', detectedSendCarrier)
-                          .replace('{{selected}}', confirmedSendCarrier ?? '')}
+                  {confirmedSendCarrier && detectedSendCarrier && confirmedSendCarrier !== detectedSendCarrier ? (
+                    <Text accessibilityRole="alert" style={styles.warningText}>
+                      {copy.carrierChoiceMismatch
+                        .replace('{{detected}}', detectedSendCarrier)
+                        .replace('{{selected}}', confirmedSendCarrier)}
+                    </Text>
+                  ) : null}
+                  {confirmedSendCarrier && !sendCarrierConfirmed ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setSendCarrierConfirmation(carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier));
+                      }}
+                      style={styles.carrierChangeButton}>
+                      <Text style={styles.carrierChangeText}>
+                        {copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier)}
                       </Text>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => {
-                          if (!confirmedSendCarrier) {
-                            return;
-                          }
-                          setSendCarrierConfirmation(carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier));
-                        }}
-                        style={styles.carrierChangeButton}>
-                        <Text style={styles.carrierChangeText}>
-                          {copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier ?? '')}
-                        </Text>
-                      </Pressable>
-                    </>
+                    </Pressable>
+                  ) : null}
+                  {sendCarrierConfirmed ? (
+                    <Text style={styles.noteText}>{`${copy.confirmCarrier}: ${confirmedSendCarrier}`}</Text>
                   ) : null}
                   {isSignedIn && sendRecipientName.trim() && sendPhoneValid && confirmedSendCarrier ? (
                     <RecipientSaveToggle
@@ -1694,7 +1709,7 @@ export default function TopUpScreen() {
                           setSendStep(3);
                         })();
                       }}
-                      disabled={!senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || unresolvedSendCarrierMismatch}
+                      disabled={!senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || !sendCarrierConfirmed || unresolvedSendCarrierMismatch}
                     />
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} variant="secondary" />
                   </View>
@@ -1769,7 +1784,7 @@ export default function TopUpScreen() {
                     <PrimaryButton
                       label={copy.continue}
                       onPress={() => setSendStep(4)}
-                      disabled={!selectedSendProduct || carrierMismatch || unresolvedSendCarrierMismatch || sendCheckoutBlocked}
+                      disabled={!selectedSendProduct || carrierMismatch || unresolvedSendCarrierMismatch || !sendCarrierConfirmed || sendCheckoutBlocked}
                     />
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(2)} variant="secondary" />
                   </View>
@@ -1823,7 +1838,7 @@ export default function TopUpScreen() {
                               : copy.continueToPayment
                         }
                         onPress={() => void (sendPaymentPhase === 'processing' ? refreshPaymentStatus() : confirmSendOrder())}
-                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || carrierMismatch || unresolvedSendCarrierMismatch}
+                        disabled={sendSubmitting || !selectedSendProduct || sendCheckoutBlocked || !senderPhoneValid || !sendPhoneValid || !confirmedSendCarrier || !sendCarrierConfirmed || carrierMismatch || unresolvedSendCarrierMismatch}
                       />
                     )}
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(3)} variant="secondary" />
@@ -1884,7 +1899,7 @@ export default function TopUpScreen() {
                       {requestPhoneNumber.trim() ? (
                         detectedRequestCarrier ? (
                           <View style={styles.carrierConfirmationRow}>
-                            <Text style={styles.inputLabel}>{`${t('carrierDetected')}: ${detectedRequestCarrier}`}</Text>
+                            <Text style={styles.inputLabel}>{`${t('carrierSuggested')}: ${detectedRequestCarrier}`}</Text>
                             <Pressable onPress={() => setRequestCarrierManual(true)} style={styles.carrierChangeButton}>
                               <Text style={styles.carrierChangeText}>{t('change')}</Text>
                             </Pressable>
