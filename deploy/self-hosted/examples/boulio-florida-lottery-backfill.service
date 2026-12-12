@@ -1,0 +1,13 @@
+[Unit]
+Description=Boulio Florida lottery seven-day official backfill (manual)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/usr/local/lib/boulio-lottery
+Environment=BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted
+Environment=BOULIO_LOTTERY_INGEST_LOCK=/run/boulio-florida-lottery-ingest.lock
+ExecStart=/usr/local/lib/boulio-lottery/florida_lottery_ingest.py --backfill-days 7

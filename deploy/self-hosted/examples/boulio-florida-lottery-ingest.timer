@@ -1,0 +1,14 @@
+[Unit]
+Description=Run Florida lottery ingest after Midday and Evening publication windows
+
+[Timer]
+# Official Florida times: Midday 1:30 PM ET, Evening 9:45 PM ET.
+# America/New_York tracks daylight saving automatically.
+Timezone=America/New_York
+OnCalendar=*-*-* 13:35:00
+OnCalendar=*-*-* 21:50:00
+Persistent=true
+Unit=boulio-florida-lottery-ingest.service
+
+[Install]
+WantedBy=timers.target
