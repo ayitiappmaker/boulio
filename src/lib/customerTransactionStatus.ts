@@ -49,10 +49,30 @@ export type CustomerTransaction = {
 };
 
 export function summarizeTopUpOrder(
-  order: Pick<TopUpOrderRecord, 'status' | 'paymentStatus' | 'supplierStatus'>
+  order: Pick<TopUpOrderRecord, 'status' | 'paymentStatus' | 'supplierStatus' | 'refundedAmountUsd' | 'totalUsd'>
 ): CustomerTransactionStatus {
-  if (order.status === 'refunded' || order.paymentStatus === 'refunded') {
-    return { card: 'refunded', payment: 'refunded', delivery: 'refunded' };
+  const deliveryFromSupplier = (): TransactionFactStatus => {
+    if (order.supplierStatus === 'successful' || order.status === 'completed') {
+      return 'successful';
+    }
+    if (order.supplierStatus === 'failed' || order.status === 'failed') {
+      return 'failed';
+    }
+    if (order.supplierStatus === 'pending' || order.supplierStatus === 'processing' || order.status === 'processing') {
+      return 'processing';
+    }
+    return 'not_started';
+  };
+
+  if (order.paymentStatus === 'refunded' || (order.refundedAmountUsd ?? 0) > 0) {
+    const fullyRefunded =
+      order.paymentStatus === 'refunded' ||
+      (order.refundedAmountUsd ?? 0) >= order.totalUsd - 0.001;
+    return {
+      card: 'refunded',
+      payment: fullyRefunded ? 'refunded' : 'received',
+      delivery: deliveryFromSupplier(),
+    };
   }
 
   if (order.status === 'completed' || order.supplierStatus === 'successful') {

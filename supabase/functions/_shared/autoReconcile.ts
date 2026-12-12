@@ -20,6 +20,7 @@ export function isAutoReconcileEnabled(value: string | null | undefined) {
 export type ReconcileOrderState = {
   id: string;
   payment_status: string;
+  refunded_amount_usd?: number | string | null;
   status: string;
   supplier_status: string;
   supplier_reference: string | null;
@@ -56,10 +57,15 @@ export type ReconcileCheckResult = {
 
 export function reconcileEligibility(order: {
   payment_status: string;
+  refunded_amount_usd?: number | string | null;
   status: string;
   supplier_status: string;
   supplier_reference: string | null;
 }): { eligible: true; supplierReference: string } | { eligible: false; reason: string } {
+  if (order.payment_status === "refunded" || Number(order.refunded_amount_usd ?? 0) > 0) {
+    return { eligible: false, reason: "payment_refunded" };
+  }
+
   if (order.payment_status !== "paid") {
     return { eligible: false, reason: "payment_not_paid" };
   }

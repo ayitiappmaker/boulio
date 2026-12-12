@@ -29,6 +29,7 @@ export type TopUpOrderRecord = {
   amountUsd: number;
   serviceFeeUsd: number;
   totalUsd: number;
+  refundedAmountUsd: number;
   status: TopUpOrderStatus;
   paymentStatus: TopUpPaymentStatus;
   supplierStatus: TopUpSupplierStatus;
@@ -60,6 +61,7 @@ type TopUpOrderRow = {
   amount_usd: number | string;
   service_fee_usd: number | string;
   total_usd: number | string;
+  refunded_amount_usd?: number | string | null;
   status: TopUpOrderStatus;
   payment_status: TopUpPaymentStatus;
   supplier_status: TopUpSupplierStatus;
@@ -112,7 +114,7 @@ export async function fetchMyTopUpOrders(): Promise<TopUpOrderRecord[]> {
   const { data, error } = await supabase
     .from('topup_orders')
     .select(
-      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, sender_phone, sender_email, sender_phone_verified_at, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
+      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, sender_phone, sender_email, sender_phone_verified_at, amount_usd, service_fee_usd, total_usd, refunded_amount_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
     )
     .order('created_at', { ascending: false });
 
@@ -136,7 +138,7 @@ export async function fetchMyTopUpOrder(orderId: string): Promise<TopUpOrderReco
   const { data, error } = await supabase
     .from('topup_orders')
     .select(
-      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, sender_phone, sender_email, sender_phone_verified_at, amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
+      'id, product_id, carrier, product_type, product_name, recipient_phone, recipient_name, sender_phone, sender_email, sender_phone_verified_at, amount_usd, service_fee_usd, total_usd, refunded_amount_usd, status, payment_status, supplier_status, supplier_reference, created_at, updated_at'
     )
     .eq('id', orderId)
     .maybeSingle();
@@ -160,6 +162,7 @@ function mapTopUpOrderRow(row: TopUpOrderRow): TopUpOrderRecord {
     amountUsd: Number(row.amount_usd),
     serviceFeeUsd: Number(row.service_fee_usd),
     totalUsd: Number(row.total_usd),
+    refundedAmountUsd: Number(row.refunded_amount_usd ?? 0),
     status: row.status,
     paymentStatus: row.payment_status,
     supplierStatus: row.supplier_status,

@@ -79,12 +79,12 @@ check('payment and fulfillment logic is unchanged', fulfillment.includes('export
 check('the five languages include the new account copy', i18n.split('accountNoTransactions:').length === 6 && i18n.split('accountAddContact:').length === 6);
 check('phone numbers stay masked', maskPhoneNumber('+509 3400 1234') === '•••• 1234' && account.includes('maskPhoneNumber'));
 
-const paidWaiting = summarizeTopUpOrder({ status: 'paid', paymentStatus: 'paid', supplierStatus: 'not_sent' });
-const delivered = summarizeTopUpOrder({ status: 'completed', paymentStatus: 'paid', supplierStatus: 'successful' });
-const processing = summarizeTopUpOrder({ status: 'processing', paymentStatus: 'paid', supplierStatus: 'pending' });
-const failedDelivery = summarizeTopUpOrder({ status: 'failed', paymentStatus: 'paid', supplierStatus: 'failed' });
-const pendingPayment = summarizeTopUpOrder({ status: 'pending_payment', paymentStatus: 'pending', supplierStatus: 'not_sent' });
-const refunded = summarizeTopUpOrder({ status: 'refunded', paymentStatus: 'refunded', supplierStatus: 'successful' });
+const paidWaiting = summarizeTopUpOrder({ status: 'paid', paymentStatus: 'paid', supplierStatus: 'not_sent', refundedAmountUsd: 0, totalUsd: 10 });
+const delivered = summarizeTopUpOrder({ status: 'completed', paymentStatus: 'paid', supplierStatus: 'successful', refundedAmountUsd: 0, totalUsd: 10 });
+const processing = summarizeTopUpOrder({ status: 'processing', paymentStatus: 'paid', supplierStatus: 'pending', refundedAmountUsd: 0, totalUsd: 10 });
+const failedDelivery = summarizeTopUpOrder({ status: 'failed', paymentStatus: 'paid', supplierStatus: 'failed', refundedAmountUsd: 0, totalUsd: 10 });
+const pendingPayment = summarizeTopUpOrder({ status: 'pending_payment', paymentStatus: 'pending', supplierStatus: 'not_sent', refundedAmountUsd: 0, totalUsd: 10 });
+const refunded = summarizeTopUpOrder({ status: 'failed', paymentStatus: 'refunded', supplierStatus: 'failed', refundedAmountUsd: 5.99, totalUsd: 5.99 });
 const requestPaid = summarizeDataRequest({
   publicStatus: 'paid',
   internalStatus: 'processing',

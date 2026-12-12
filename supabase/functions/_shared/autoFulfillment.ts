@@ -22,6 +22,7 @@ export type AutomaticOrderSnapshot = {
   supplier_status: string;
   supplier_reference: string | null;
   recipient_phone: string;
+  refunded_amount_usd?: number | string | null;
 };
 
 export type AutomaticScheduleReason =
@@ -55,6 +56,13 @@ export function automaticScheduleDecision(input: {
   // confirm_topup_payment has already set payment_status and status to paid.
   // Supplier fields are unchanged by that update, so the pre-confirm snapshot
   // is the right source for them.
+  if (
+    input.order.payment_status === "refunded" ||
+    Number(input.order.refunded_amount_usd ?? 0) > 0
+  ) {
+    return { schedule: false, reason: "not_eligible" };
+  }
+
   const decision = fulfillmentPreparationDecision(
     {
       payment_status: "paid",
@@ -62,6 +70,7 @@ export function automaticScheduleDecision(input: {
       supplier_status: input.order.supplier_status,
       supplier_reference: input.order.supplier_reference,
       recipient_phone: input.order.recipient_phone,
+      refunded_amount_usd: input.order.refunded_amount_usd ?? 0,
     },
     "automatic",
   );
