@@ -38,6 +38,8 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
   ],
   'stripe-webhook': [
     ...COMMON_FUNCTION_ENV,
+    // Read-only Stripe refund lookups for incomplete charge.refunded evidence.
+    'STRIPE_SECRET_KEY',
     'STRIPE_WEBHOOK_SECRET',
     'STRIPE_EXPECTED_LIVEMODE',
     'FULFILLMENT_ADMIN_SECRET',
@@ -56,6 +58,8 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
   ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,
+    // Read-only Stripe refund verification for reconcile_refund. Never creates refunds.
+    'STRIPE_SECRET_KEY',
     'FULFILLMENT_ADMIN_SECRET',
     'FULFILLMENT_ADMIN_EMAILS',
     'FULFILLMENT_ADMIN_USER_IDS',
