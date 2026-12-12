@@ -44,7 +44,7 @@ export type TopUpPaymentSessionResult = {
 
 export type PaymentAttemptLock = { current: boolean };
 
-const SECRET_KEY_PATTERN = /^(sk|rk)_(test|live)_/i;
+const PUBLISHABLE_KEY_PATTERN = /^pk_(test|live)_[^\s]+$/;
 const SENSITIVE_PATTERN = /(sk_live_|sk_test_|rk_live_|rk_test_|pi_[A-Za-z0-9]+_secret_[A-Za-z0-9]+|client_secret)/gi;
 
 export function beginPaymentAttempt(lock: PaymentAttemptLock) {
@@ -64,8 +64,7 @@ export function isNativePaymentPlatform(platform: PaymentPlatform) {
 }
 
 export function canUsePublishableKey(publishableKey: string) {
-  const key = publishableKey.trim();
-  return key.startsWith('pk_test_') && !SECRET_KEY_PATTERN.test(key);
+  return PUBLISHABLE_KEY_PATTERN.test(publishableKey.trim());
 }
 
 export function purchaseMatchesOrder(

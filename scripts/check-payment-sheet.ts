@@ -116,7 +116,10 @@ check('top-up screen does not open hosted checkout', !screenSource.includes('ope
 check('data-request checkout still opens the hosted session', requestSource.includes('openCheckoutUrl'));
 check('payment requests are not logged', !paymentSource.includes('console.'));
 check('card sheet does not enable wallets or saved cards', !sheetSource.includes('applePay') && !sheetSource.includes('googlePay') && !sheetSource.includes('customerId'));
-check('provider accepts only a test publishable key', providerSource.includes("startsWith('pk_test_')") && !providerSource.includes('sk_'));
+check(
+  'provider uses the shared publishable key check',
+  providerSource.includes('canUsePublishableKey') && !providerSource.includes("startsWith('pk_test_')") && !providerSource.includes('sk_')
+);
 
 function memoryStore() {
   let value: string | null = null;
@@ -279,9 +282,30 @@ check(
 const web = await attempt({ platform: 'web' });
 check('web does not create an order or open PaymentSheet', web.result.phase === 'web_unavailable' && web.creates === 0 && web.initCalls === 0 && web.presentCalls === 0);
 
-check('a secret key cannot initialize payment', !canUsePublishableKey('sk_test_secret') && !canUsePublishableKey('pk_live_secret'));
+check('a test publishable key is accepted', canUsePublishableKey('pk_test_boulio_example'));
+check('a live publishable key is accepted', canUsePublishableKey('pk_live_boulio_example'));
+check('a secret key is rejected', !canUsePublishableKey('sk_test_secret') && !canUsePublishableKey('sk_live_secret'));
+check('a restricted key is rejected', !canUsePublishableKey('rk_test_secret') && !canUsePublishableKey('rk_live_secret'));
+check('a webhook signing secret is rejected', !canUsePublishableKey('whsec_boulio_example'));
+check(
+  'empty and malformed keys are rejected',
+  !canUsePublishableKey('') &&
+    !canUsePublishableKey('   ') &&
+    !canUsePublishableKey('pk_live') &&
+    !canUsePublishableKey('pk_test_') &&
+    !canUsePublishableKey('pk_live_') &&
+    !canUsePublishableKey('not-a-key')
+);
+const liveKey = await attempt({
+  publishableKey: 'pk_live_boulio_example',
+  present: { code: 'Canceled', message: 'Canceled' },
+});
+check(
+  'a live publishable key is not rejected before PaymentSheet',
+  liveKey.result.phase === 'canceled' && liveKey.creates === 1 && liveKey.initCalls === 1 && liveKey.presentCalls === 1
+);
 const blockedKey = await attempt({ publishableKey: 'sk_live_secret' });
-check('a live or secret key does not start payment', blockedKey.result.phase === 'unavailable' && blockedKey.creates === 0);
+check('a secret key does not start payment', blockedKey.result.phase === 'unavailable' && blockedKey.creates === 0);
 
 check('payment text redacts secrets', !redactPaymentText(`secret ${clientSecret} sk_test_abc`).includes(clientSecret) && !redactPaymentText('sk_test_abc').includes('sk_test_'));
 check('analytics properties have no payment secrets', !containsSensitivePaymentData(paymentEventProperties({ phase: 'processing', priceUsd: 5.99 })));
