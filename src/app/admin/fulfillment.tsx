@@ -12,18 +12,36 @@ import {
 
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import {
+  canReconcileExistingStripeRefund,
+  canRunAdminCheckStatus,
+  canRunAdminDryRun,
+  canRunAdminLiveManual,
   fetchAdminFulfillmentLogs,
   fetchAdminFulfillmentOrders,
+  formatPaymentStatusLabel,
+  formatRecordedRefundAmount,
+  getReconcileRefundMessage,
+  getRefundDisplayLabel,
+  getUnsafeFulfillmentBlockReason,
+  hasRecordedRefund,
+  isReconcileRefundSuccess,
+  isRefundInformationAvailable,
   runAdminFulfillmentAction,
+  runAdminRefundReconcile,
+  validateStripeRefundIdInput,
   type AdminFulfillmentAction,
   type AdminFulfillmentActionResult,
   type AdminFulfillmentLogRecord,
   type AdminFulfillmentOrderRecord,
+  type AdminRefundReconcileResult,
 } from '@/lib/adminFulfillment';
 
 type FilterKey = 'needs_review' | 'pending_supplier' | 'completed' | 'failed' | 'all';
 type ManualAction = Exclude<AdminFulfillmentAction, 'list'>;
 type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger';
+type PendingModal =
+  | { kind: 'live_manual'; order: AdminFulfillmentOrderRecord }
+  | { kind: 'reconcile_refund'; order: AdminFulfillmentOrderRecord };
 
 const FILTERS: Array<{ key: FilterKey; label: string }> = [
   { key: 'needs_review', label: 'Needs Review' },
@@ -33,6 +51,8 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
   { key: 'all', label: 'All' },
 ];
 
+const RECONCILE_NOTICE = 'This records an existing Stripe refund. It does not issue a new refund.';
+
 export default function AdminFulfillmentScreen() {
   const [orders, setOrders] = useState<AdminFulfillmentOrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,13 +61,15 @@ export default function AdminFulfillmentScreen() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageMessage, setPageMessage] = useState<string | null>(null);
   const [lastResultLabel, setLastResultLabel] = useState<string>('Latest response');
-  const [lastResult, setLastResult] = useState<AdminFulfillmentActionResult | null>(null);
+  const [lastResult, setLastResult] = useState<AdminFulfillmentActionResult | AdminRefundReconcileResult | null>(null);
   const [recentActions, setRecentActions] = useState<AdminFulfillmentLogRecord[]>([]);
   const [recentActionsLoading, setRecentActionsLoading] = useState(true);
   const [recentActionsError, setRecentActionsError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [pendingAction, setPendingAction] = useState<{ action: ManualAction; order: AdminFulfillmentOrderRecord } | null>(null);
+  const [pendingModal, setPendingModal] = useState<PendingModal | null>(null);
   const [confirmationValue, setConfirmationValue] = useState('');
+  const [stripeRefundIdInput, setStripeRefundIdInput] = useState('');
+  const [reconcileFieldError, setReconcileFieldError] = useState<string | null>(null);
 
   useEffect(() => {
     void loadDashboardData();
@@ -105,6 +127,16 @@ export default function AdminFulfillmentScreen() {
     setRecentActionsLoading(false);
   }
 
+  function closePendingModal() {
+    if (actionLoading) {
+      return;
+    }
+    setPendingModal(null);
+    setConfirmationValue('');
+    setStripeRefundIdInput('');
+    setReconcileFieldError(null);
+  }
+
   async function handleAction(action: ManualAction, order: AdminFulfillmentOrderRecord) {
     if (!isActionAllowed(action, order)) {
       setPageError(getActionBlockReason(action, order));
@@ -112,12 +144,22 @@ export default function AdminFulfillmentScreen() {
     }
 
     if (action === 'live_manual') {
-      setPendingAction({ action, order });
+      setPendingModal({ kind: 'live_manual', order });
       setConfirmationValue('');
       return;
     }
 
     await runAction(action, order);
+  }
+
+  function openReconcileModal(order: AdminFulfillmentOrderRecord) {
+    if (!canReconcileExistingStripeRefund(order)) {
+      setPageError('Reconcile Stripe Refund is only available for paid or partially refunded orders.');
+      return;
+    }
+    setPendingModal({ kind: 'reconcile_refund', order });
+    setStripeRefundIdInput('');
+    setReconcileFieldError(null);
   }
 
   async function runAction(action: ManualAction, order: AdminFulfillmentOrderRecord) {
@@ -138,14 +180,51 @@ export default function AdminFulfillmentScreen() {
       setPageError('Action failed.');
     } finally {
       setActionLoading(false);
-      setPendingAction(null);
+      setPendingModal(null);
       setConfirmationValue('');
     }
   }
 
-  const pendingOrder = pendingAction?.order ?? null;
+  async function confirmReconcileRefund(order: AdminFulfillmentOrderRecord) {
+    const validated = validateStripeRefundIdInput(stripeRefundIdInput);
+    if (!validated.ok) {
+      setReconcileFieldError(validated.message);
+      return;
+    }
+
+    setActionLoading(true);
+    setPageError(null);
+    setReconcileFieldError(null);
+    setLastResultLabel(`Reconcile Stripe Refund - ${shortOrderId(order.id)}`);
+
+    try {
+      const response = await runAdminRefundReconcile(order.id, validated.stripeRefundId);
+      setLastResult(response);
+      if (isReconcileRefundSuccess(response)) {
+        setPageMessage(
+          getReconcileRefundMessage(response) ?? 'Stripe refund recorded. No new refund was issued.'
+        );
+        setPendingModal(null);
+        setStripeRefundIdInput('');
+        await loadDashboardData('refresh');
+      } else {
+        setPageError(getResponseMessage(response) ?? 'Refund reconciliation failed.');
+        setReconcileFieldError(getResponseMessage(response) ?? 'Refund reconciliation failed.');
+      }
+    } catch {
+      setPageError('Refund reconciliation failed.');
+      setReconcileFieldError('Refund reconciliation failed.');
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  const pendingOrder = pendingModal?.order ?? null;
   const confirmationMatches = !!pendingOrder && matchesConfirmation(confirmationValue, pendingOrder.id);
   const liveManualAllowed = pendingOrder ? isActionAllowed('live_manual', pendingOrder) : false;
+  const refundIdValidation = validateStripeRefundIdInput(stripeRefundIdInput);
+  const reconcileConfirmEnabled =
+    pendingModal?.kind === 'reconcile_refund' && refundIdValidation.ok && !actionLoading;
 
   return (
     <View style={styles.page}>
@@ -175,13 +254,13 @@ export default function AdminFulfillmentScreen() {
             ))}
           </View>
 
-            <Pressable
-              accessibilityRole="button"
-              disabled={loading || refreshing || actionLoading}
-              onPress={() => void loadDashboardData('refresh')}
-              style={({ pressed }) => [
-                styles.refreshButton,
-                pressed && !loading && !refreshing && !actionLoading && styles.refreshButtonPressed,
+          <Pressable
+            accessibilityRole="button"
+            disabled={loading || refreshing || actionLoading}
+            onPress={() => void loadDashboardData('refresh')}
+            style={({ pressed }) => [
+              styles.refreshButton,
+              pressed && !loading && !refreshing && !actionLoading && styles.refreshButtonPressed,
             ]}>
             {refreshing ? <ActivityIndicator color={Colors.light.primary} /> : <Text style={styles.refreshText}>Refresh</Text>}
           </Pressable>
@@ -221,6 +300,14 @@ export default function AdminFulfillmentScreen() {
                     <View style={styles.orderHeaderBadges}>
                       <StatusBadge label={order.status} tone={statusTone(order.status)} />
                       <StatusBadge {...getSupplierBadge(order)} />
+                      {!isRefundInformationAvailable(order) ? (
+                        <StatusBadge label="Refund info unavailable" tone="warning" />
+                      ) : hasRecordedRefund(order) ? (
+                        <StatusBadge
+                          label={getRefundDisplayLabel(order)}
+                          tone="warning"
+                        />
+                      ) : null}
                     </View>
                   </View>
 
@@ -228,10 +315,14 @@ export default function AdminFulfillmentScreen() {
                     <Detail label="Carrier" value={order.carrier} />
                     <Detail label="Product" value={order.productName} />
                     <Detail label="Phone" value={order.recipientPhone} />
-                    <Detail label="Total USD" value={formatMoney(order.totalUsd)} />
-                    <Detail label="Payment" value={order.paymentStatus} />
-                    <Detail label="Supplier" value={getSupplierBadge(order).label} />
+                    <Detail label="Original payment" value={formatMoney(order.totalUsd)} />
+                    <Detail label="Payment status" value={formatPaymentStatusLabel(order)} />
+                    <Detail label="Recorded refund" value={formatRecordedRefundAmount(order)} />
+                    <Detail label="Supplier status" value={getSupplierBadge(order).label} />
                     <Detail label="Supplier ref" value={order.supplierReference ?? '-'} mono />
+                    {order.refundConflict ? (
+                      <Detail label="Refund conflict" value={order.refundConflict} />
+                    ) : null}
                   </View>
 
                   <View style={styles.actionRow}>
@@ -253,10 +344,20 @@ export default function AdminFulfillmentScreen() {
                       onPress={() => void handleAction('check_status', order)}
                       tone="neutral"
                     />
+                    {canReconcileExistingStripeRefund(order) ? (
+                      <ActionButton
+                        label="Reconcile Stripe Refund"
+                        disabled={actionLoading}
+                        onPress={() => openReconcileModal(order)}
+                        tone="neutral"
+                      />
+                    ) : null}
                   </View>
 
                   <Text style={styles.hintText}>{getSupplierHelperLine(order)}</Text>
-                  {!isActionAllowed('live_manual', order) ? (
+                  {getUnsafeFulfillmentBlockReason(order) ? (
+                    <Text style={styles.hintTextSecondary}>{getUnsafeFulfillmentBlockReason(order)}</Text>
+                  ) : !isActionAllowed('live_manual', order) ? (
                     <Text style={styles.hintTextSecondary}>{getActionBlockReason('live_manual', order)}</Text>
                   ) : null}
                 </View>
@@ -308,7 +409,8 @@ export default function AdminFulfillmentScreen() {
                   {log.adminEmail ?? 'Unknown admin'} · {log.action} · {shortOrderId(log.targetId)}
                 </Text>
                 <Text style={styles.recentActionMeta}>
-                  {formatAuditStatus(log.orderStatusBefore, log.supplierStatusBefore)} → {formatAuditStatus(log.orderStatusAfter, log.supplierStatusAfter)}
+                  {formatAuditStatus(log.orderStatusBefore, log.supplierStatusBefore)} →{' '}
+                  {formatAuditStatus(log.orderStatusAfter, log.supplierStatusAfter)}
                 </Text>
                 {log.responseMessage ? <Text style={styles.recentActionMessage}>{log.responseMessage}</Text> : null}
               </View>
@@ -317,8 +419,12 @@ export default function AdminFulfillmentScreen() {
         </View>
       </ScrollView>
 
-      <Modal visible={pendingAction != null} transparent animationType="fade" onRequestClose={() => setPendingAction(null)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => !actionLoading && setPendingAction(null)}>
+      <Modal
+        visible={pendingModal?.kind === 'live_manual'}
+        transparent
+        animationType="fade"
+        onRequestClose={closePendingModal}>
+        <Pressable style={styles.modalBackdrop} onPress={closePendingModal}>
           <Pressable
             tabIndex={-1}
             style={styles.modalCard}
@@ -357,7 +463,7 @@ export default function AdminFulfillmentScreen() {
               <Pressable
                 accessibilityRole="button"
                 disabled={actionLoading}
-                onPress={() => setPendingAction(null)}
+                onPress={closePendingModal}
                 style={({ pressed }) => [styles.secondaryButton, pressed && !actionLoading && styles.secondaryButtonPressed]}>
                 <Text style={styles.secondaryButtonText}>Cancel</Text>
               </Pressable>
@@ -379,6 +485,85 @@ export default function AdminFulfillmentScreen() {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text style={styles.primaryButtonText}>Create DT One Transaction</Text>
+                )}
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal
+        visible={pendingModal?.kind === 'reconcile_refund'}
+        transparent
+        animationType="fade"
+        onRequestClose={closePendingModal}>
+        <Pressable style={styles.modalBackdrop} onPress={closePendingModal}>
+          <Pressable
+            tabIndex={-1}
+            style={styles.modalCard}
+            onPress={(event) => {
+              event.stopPropagation();
+            }}>
+            <Text style={styles.modalTitle}>Reconcile Stripe Refund</Text>
+            <View style={styles.reconcileNotice}>
+              <Text style={styles.reconcileNoticeText}>{RECONCILE_NOTICE}</Text>
+            </View>
+
+            {pendingOrder ? (
+              <View style={styles.confirmSummary}>
+                <Detail label="Order ID" value={pendingOrder.id} mono />
+                <Detail label="Original payment amount" value={formatMoney(pendingOrder.totalUsd)} />
+                <Detail label="Current payment status" value={formatPaymentStatusLabel(pendingOrder)} />
+                <Detail label="Recorded refund amount" value={formatRecordedRefundAmount(pendingOrder)} />
+              </View>
+            ) : null}
+
+            <Text style={styles.confirmLabel}>Stripe refund ID</Text>
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!actionLoading}
+              placeholder="re_..."
+              placeholderTextColor={Colors.light.textTertiary}
+              selectionColor={Colors.light.primary}
+              style={styles.confirmInput}
+              value={stripeRefundIdInput}
+              onChangeText={(value) => {
+                setStripeRefundIdInput(value);
+                setReconcileFieldError(null);
+              }}
+            />
+            {reconcileFieldError ? <Text style={styles.fieldErrorText}>{reconcileFieldError}</Text> : null}
+            {!refundIdValidation.ok && stripeRefundIdInput.trim() ? (
+              <Text style={styles.fieldErrorText}>{refundIdValidation.message}</Text>
+            ) : null}
+
+            <View style={styles.modalActions}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={actionLoading}
+                onPress={closePendingModal}
+                style={({ pressed }) => [styles.secondaryButton, pressed && !actionLoading && styles.secondaryButtonPressed]}>
+                <Text style={styles.secondaryButtonText}>Cancel</Text>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                disabled={!reconcileConfirmEnabled}
+                onPress={() => {
+                  if (pendingOrder && refundIdValidation.ok) {
+                    void confirmReconcileRefund(pendingOrder);
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  !reconcileConfirmEnabled && styles.primaryButtonDisabled,
+                  pressed && reconcileConfirmEnabled && styles.primaryButtonPressed,
+                ]}>
+                {actionLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>Confirm Reconciliation</Text>
                 )}
               </Pressable>
             </View>
@@ -438,50 +623,34 @@ function getNeedsReviewPriority(order: AdminFulfillmentOrderRecord) {
 
 function isActionAllowed(action: ManualAction, order: AdminFulfillmentOrderRecord) {
   if (action === 'dry_run') {
-    return order.paymentStatus === 'paid' && (order.status === 'paid' || order.status === 'processing');
+    return canRunAdminDryRun(order);
   }
 
   if (action === 'live_manual') {
-    return canSendFirstFulfillment(order) || canRequestSupplierRecovery(order);
+    return canRunAdminLiveManual(order);
   }
 
-  return canReconcileSupplierStatus(order);
-}
-
-function canSendFirstFulfillment(order: AdminFulfillmentOrderRecord) {
-  return (
-    order.paymentStatus === 'paid' &&
-    (order.status === 'paid' || order.status === 'processing') &&
-    (order.supplierStatus == null || order.supplierStatus !== 'successful') &&
-    !normalizeText(order.supplierReference)
-  );
-}
-
-function canReconcileSupplierStatus(order: AdminFulfillmentOrderRecord) {
-  return (
-    order.paymentStatus === 'paid' &&
-    Boolean(normalizeText(order.supplierReference)) &&
-    order.status !== 'completed' &&
-    order.supplierStatus !== 'successful' &&
-    (order.supplierStatus === 'pending' || order.supplierStatus === 'processing' || order.supplierStatus === 'failed')
-  );
-}
-
-function canRequestSupplierRecovery(order: AdminFulfillmentOrderRecord) {
-  return (
-    order.paymentStatus === 'paid' &&
-    Boolean(normalizeText(order.supplierReference)) &&
-    order.status !== 'completed' &&
-    (order.supplierStatus === 'failed' || order.supplierStatus === 'pending')
-  );
+  return canRunAdminCheckStatus(order);
 }
 
 function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrderRecord) {
+  const refundBlock = getUnsafeFulfillmentBlockReason(order);
+  if ((action === 'dry_run' || action === 'live_manual') && refundBlock) {
+    return refundBlock;
+  }
+
   if (action === 'dry_run') {
+    if (!isRefundInformationAvailable(order)) {
+      return 'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+    }
     return 'Dry Run is only available for paid orders in paid or processing status.';
   }
 
   if (action === 'live_manual') {
+    if (!isRefundInformationAvailable(order)) {
+      return 'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+    }
+
     if (order.paymentStatus !== 'paid') {
       return 'Live Manual Fulfill requires a paid order.';
     }
@@ -497,8 +666,8 @@ function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrder
     return 'Live Manual Fulfill sends only when this order has not been sent, or when a fresh supplier lookup allows recovery.';
   }
 
-  if (order.paymentStatus !== 'paid') {
-    return 'Check Status requires a paid order.';
+  if (order.paymentStatus !== 'paid' && order.paymentStatus !== 'refunded') {
+    return 'Check Status requires a paid or refunded order.';
   }
 
   if (!normalizeText(order.supplierReference)) {
@@ -508,11 +677,11 @@ function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrder
   return 'Check Status reconciles an existing supplier reference and does not send a new transaction.';
 }
 
-function isSuccessResponse(response: AdminFulfillmentActionResult) {
+function isSuccessResponse(response: AdminFulfillmentActionResult | AdminRefundReconcileResult) {
   return typeof response === 'object' && response !== null && 'ok' in response && (response as { ok?: unknown }).ok === true;
 }
 
-function getResponseMessage(response: AdminFulfillmentActionResult) {
+function getResponseMessage(response: AdminFulfillmentActionResult | AdminRefundReconcileResult) {
   if (typeof response !== 'object' || response === null || !('message' in response)) {
     return null;
   }
@@ -557,6 +726,14 @@ function getSupplierBadge(order: AdminFulfillmentOrderRecord): { label: string; 
 }
 
 function getSupplierHelperLine(order: AdminFulfillmentOrderRecord) {
+  if (!isRefundInformationAvailable(order)) {
+    return 'Refund information is unavailable. Refresh to reload this order before fulfilling.';
+  }
+
+  if (hasRecordedRefund(order)) {
+    return 'Refund recorded. New fulfillment and live retry stay disabled. Check Status remains available when a supplier reference exists.';
+  }
+
   if (order.status === 'completed' || order.supplierStatus === 'successful') {
     return 'Fulfillment completed.';
   }
@@ -633,7 +810,7 @@ function formatCreatedAt(value: string) {
 }
 
 function formatMoney(value: number) {
-  return `$${value.toFixed(2)}`;
+  return `$${Number(value ?? 0).toFixed(2)}`;
 }
 
 function statusTone(value: string) {
@@ -1120,6 +1297,19 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: Colors.light.textSecondary,
   },
+  reconcileNotice: {
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    backgroundColor: '#FFFBEB',
+    padding: Spacing.md,
+  },
+  reconcileNoticeText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#92400E',
+    fontWeight: '700',
+  },
   confirmSummary: {
     gap: Spacing.sm,
     padding: Spacing.md,
@@ -1144,6 +1334,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 20,
     color: Colors.light.text,
+  },
+  fieldErrorText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#B91C1C',
+    fontWeight: '600',
   },
   modalActions: {
     flexDirection: 'row',

@@ -58,6 +58,8 @@ type TopUpOrderRow = {
   supplier_status: string | null;
   supplier_reference: string | null;
   product_id: string | null;
+  refunded_amount_usd?: number | string | null;
+  refund_conflict?: string | null;
 };
 
 type FulfillmentActionLogRow = {
@@ -569,9 +571,12 @@ function isAdminAllowed(adminUser: SupabaseUser, allowedEmails: string[], allowe
   return false;
 }
 
+const TOPUP_ORDER_ADMIN_SELECT =
+  'id,created_at,carrier,product_name,recipient_phone,total_usd,payment_status,status,supplier_status,supplier_reference,product_id,refunded_amount_usd,refund_conflict';
+
 async function fetchRecentTopUpOrders(baseUrl: string, serviceRoleKey: string) {
   const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?select=id,created_at,carrier,product_name,recipient_phone,total_usd,payment_status,status,supplier_status,supplier_reference,product_id&order=created_at.desc&limit=50`,
+    `${baseUrl}/rest/v1/topup_orders?select=${TOPUP_ORDER_ADMIN_SELECT}&order=created_at.desc&limit=50`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     },
@@ -587,7 +592,7 @@ async function fetchRecentTopUpOrders(baseUrl: string, serviceRoleKey: string) {
 
 async function fetchTopUpOrderById(baseUrl: string, serviceRoleKey: string, orderId: string) {
   const response = await fetch(
-    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,created_at,carrier,product_name,recipient_phone,total_usd,payment_status,status,supplier_status,supplier_reference,product_id&limit=1`,
+    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=${TOPUP_ORDER_ADMIN_SELECT}&limit=1`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     },
@@ -630,6 +635,8 @@ function mapTopUpOrderRow(row: TopUpOrderRow) {
     supplierStatus: row.supplier_status,
     supplierReference: row.supplier_reference,
     productId: row.product_id,
+    refundedAmountUsd: Number(row.refunded_amount_usd ?? 0),
+    refundConflict: row.refund_conflict ?? null,
   };
 }
 
