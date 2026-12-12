@@ -20,13 +20,25 @@
 // The browser never receives DT One credentials or the fulfillment secret.
 
 import { isAutoFulfillmentEnabled } from '../_shared/autoFulfillment.ts';
+import {
+  fetchStripeRefundById,
+  verifyExistingStripeRefundForReconcile,
+} from '../_shared/manualRefundReconciliation.ts';
 
-type AdminAction = 'list' | 'list_logs' | 'dry_run' | 'live_manual' | 'check_status' | 'automatic';
+type AdminAction =
+  | 'list'
+  | 'list_logs'
+  | 'dry_run'
+  | 'live_manual'
+  | 'check_status'
+  | 'automatic'
+  | 'reconcile_refund';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
   target_type?: 'topup_order';
   target_id?: string;
+  stripe_refund_id?: string;
 };
 
 type SupabaseUser = {
@@ -172,13 +184,23 @@ Deno.serve(async (req) => {
       );
     }
 
+    if (action === 'reconcile_refund') {
+      return await handleReconcileRefundAction({
+        baseUrl,
+        serviceRoleKey,
+        adminUser,
+        body,
+        corsHeaders,
+      });
+    }
+
     if (!isManualFulfillmentAction(action)) {
       return jsonResponse(
         400,
         {
           ok: false,
           code: 'INVALID_REQUEST',
-          message: 'Action must be dry_run, live_manual, check_status, or automatic.',
+          message: 'Action must be dry_run, live_manual, check_status, automatic, or reconcile_refund.',
         },
         corsHeaders,
       );
@@ -309,6 +331,199 @@ Deno.serve(async (req) => {
     );
   }
 });
+
+async function handleReconcileRefundAction(input: {
+  baseUrl: string;
+  serviceRoleKey: string;
+  adminUser: SupabaseUser;
+  body: AdminFulfillmentRequest | null;
+  corsHeaders: Record<string, string>;
+}) {
+  const orderId = input.body?.target_id?.trim() ?? '';
+  const stripeRefundId = input.body?.stripe_refund_id?.trim() ?? '';
+  if (input.body?.target_type !== 'topup_order' || !orderId || !stripeRefundId) {
+    return jsonResponse(
+      400,
+      {
+        ok: false,
+        code: 'INVALID_REQUEST',
+        message: 'reconcile_refund requires target_type=topup_order, target_id, and stripe_refund_id.',
+      },
+      input.corsHeaders,
+    );
+  }
+
+  const stripeSecretKey = Deno.env.get('STRIPE_SECRET_KEY')?.trim();
+  if (!stripeSecretKey) {
+    return jsonResponse(
+      500,
+      {
+        ok: false,
+        code: 'STRIPE_NOT_CONFIGURED',
+        message: 'Stripe secret key is required for read-only refund verification.',
+      },
+      input.corsHeaders,
+    );
+  }
+
+  const order = await fetchTopUpOrderForRefundReconcile(input.baseUrl, input.serviceRoleKey, orderId);
+  if (!order) {
+    return jsonResponse(
+      404,
+      { ok: false, code: 'ORDER_NOT_FOUND', message: 'Top-up order not found.' },
+      input.corsHeaders,
+    );
+  }
+
+  const fetched = await fetchStripeRefundById({
+    stripeSecretKey,
+    refundId: stripeRefundId,
+  });
+  if (!fetched.ok) {
+    return jsonResponse(
+      fetched.code === 'STRIPE_REFUND_NOT_FOUND' ? 404 : 502,
+      {
+        ok: false,
+        code: fetched.code,
+        message: 'Unable to verify the existing Stripe refund (read-only). No refund was created.',
+      },
+      input.corsHeaders,
+    );
+  }
+
+  const actor = input.adminUser.email?.trim() || input.adminUser.id;
+  const verified = verifyExistingStripeRefundForReconcile({
+    orderId: order.id,
+    expectedOrderId: orderId,
+    orderPaymentIntentId: order.stripe_payment_intent_id,
+    orderTotalUsd: Number(order.total_usd),
+    stripeRefund: fetched.refund,
+    actorAuthorized: true,
+    actor,
+  });
+  if (!verified.ok) {
+    return jsonResponse(
+      409,
+      { ok: false, code: verified.code, message: verified.message },
+      input.corsHeaders,
+    );
+  }
+
+  const rpcResponse = await fetch(`${input.baseUrl}/rest/v1/rpc/reconcile_existing_topup_refund`, {
+    method: 'POST',
+    headers: buildServiceHeaders(input.serviceRoleKey),
+    body: JSON.stringify({
+      p_order_id: order.id,
+      p_stripe_payment_intent_id: verified.paymentIntentId,
+      p_stripe_refund_id: verified.stripeRefundId,
+      p_amount_usd: verified.amountUsd,
+      p_currency: verified.currency,
+      p_actor: verified.actor,
+    }),
+  });
+
+  if (!rpcResponse.ok) {
+    return jsonResponse(
+      503,
+      {
+        ok: false,
+        code: 'RECONCILE_RPC_UNAVAILABLE',
+        message: 'Refund ledger persistence failed. No Stripe refund was created.',
+      },
+      input.corsHeaders,
+    );
+  }
+
+  const rpcBody = (await rpcResponse.json().catch(() => null)) as {
+    result?: string;
+    refunded_amount_usd?: number;
+    payment_status?: string;
+    refund_conflict?: string | null;
+  } | null;
+
+  if (!rpcBody?.result) {
+    return jsonResponse(
+      503,
+      {
+        ok: false,
+        code: 'RECONCILE_RPC_MALFORMED',
+        message: 'Refund ledger returned a malformed response. No Stripe refund was created.',
+      },
+      input.corsHeaders,
+    );
+  }
+
+  await insertFulfillmentActionLog(input.baseUrl, input.serviceRoleKey, {
+    adminUserId: input.adminUser.id,
+    adminEmail: input.adminUser.email,
+    action: 'reconcile_refund',
+    targetType: 'topup_order',
+    targetId: order.id,
+    orderBefore: order,
+    orderAfter: await fetchTopUpOrderById(input.baseUrl, input.serviceRoleKey, order.id),
+    response: {
+      ok: rpcBody.result === 'applied' || rpcBody.result === 'idempotent_replay',
+      code: rpcBody.result.toUpperCase(),
+      message: 'Existing Stripe refund recorded after read-only verification.',
+      refunded_amount_usd: rpcBody.refunded_amount_usd ?? null,
+      payment_status: rpcBody.payment_status ?? null,
+      stripe_refund_id: verified.stripeRefundId,
+      actor: verified.actor,
+    },
+  });
+
+  if (rpcBody.result !== 'applied' && rpcBody.result !== 'idempotent_replay') {
+    return jsonResponse(
+      409,
+      {
+        ok: false,
+        code: rpcBody.result.toUpperCase(),
+        message: 'Verified Stripe refund was not applied to the ledger.',
+        refunded_amount_usd: rpcBody.refunded_amount_usd ?? null,
+        payment_status: rpcBody.payment_status ?? null,
+      },
+      input.corsHeaders,
+    );
+  }
+
+  return jsonResponse(
+    200,
+    {
+      ok: true,
+      action: 'reconcile_refund',
+      code: rpcBody.result === 'idempotent_replay' ? 'IDEMPOTENT_REPLAY' : 'APPLIED',
+      message: 'Existing Stripe refund reconciled after server-side verification. No Stripe refund was created.',
+      order_id: order.id,
+      stripe_refund_id: verified.stripeRefundId,
+      refunded_amount_usd: rpcBody.refunded_amount_usd ?? null,
+      payment_status: rpcBody.payment_status ?? null,
+      refund_conflict: rpcBody.refund_conflict ?? null,
+      actor: verified.actor,
+    },
+    input.corsHeaders,
+  );
+}
+
+async function fetchTopUpOrderForRefundReconcile(baseUrl: string, serviceRoleKey: string, orderId: string) {
+  const response = await fetch(
+    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,created_at,carrier,product_name,recipient_phone,total_usd,payment_status,status,supplier_status,supplier_reference,product_id,stripe_payment_intent_id,refunded_amount_usd&limit=1`,
+    {
+      headers: buildServiceHeaders(serviceRoleKey),
+    },
+  );
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const rows = (await response.json().catch(() => [])) as Array<
+    TopUpOrderRow & {
+      stripe_payment_intent_id: string | null;
+      refunded_amount_usd?: number | string | null;
+    }
+  >;
+  return rows[0] ?? null;
+}
 
 // Verifies the bearer token server-side against Supabase Auth (does not
 // trust any client- or self-decoded JWT payload). Returns the verified user

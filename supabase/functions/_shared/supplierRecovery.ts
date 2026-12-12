@@ -172,26 +172,17 @@ export function fulfillmentPreparationDecision(
     supplier_status: string;
     supplier_reference: string | null;
     recipient_phone: string;
+    refunded_amount_usd?: number | string | null;
   },
   mode: "dry_run" | "live_manual" | "check_status" | "automatic",
 ): { ready: true } | { ready: false; message: string } {
-  if (order.payment_status !== "paid") {
-    return { ready: false, message: "Paid top-up order required before fulfillment." };
-  }
-
-  if (order.status === "completed" || order.supplier_status === "successful") {
-    return { ready: false, message: "Order is already completed." };
-  }
-
-  if (!order.recipient_phone.trim()) {
-    return { ready: false, message: "Recipient phone is required before fulfillment." };
-  }
-
   const reference = order.supplier_reference?.trim() ?? "";
   const recoverable =
     reference.length > 0 &&
     (order.supplier_status === "failed" || order.supplier_status === "pending");
 
+  // Read-only supplier status reconciliation may run after a refund so an
+  // already-submitted transaction can still be resolved. New sends stay blocked.
   if (mode === "check_status") {
     if (!reference) {
       return { ready: false, message: "Status check requires an existing supplier reference." };
@@ -204,6 +195,22 @@ export function fulfillmentPreparationDecision(
       return { ready: true };
     }
     return { ready: false, message: "Status check requires a claimed supplier reference." };
+  }
+
+  if (order.payment_status === "refunded" || Number(order.refunded_amount_usd ?? 0) > 0) {
+    return { ready: false, message: "Refunded top-up orders cannot be fulfilled." };
+  }
+
+  if (order.payment_status !== "paid") {
+    return { ready: false, message: "Paid top-up order required before fulfillment." };
+  }
+
+  if (order.status === "completed" || order.supplier_status === "successful") {
+    return { ready: false, message: "Order is already completed." };
+  }
+
+  if (!order.recipient_phone.trim()) {
+    return { ready: false, message: "Recipient phone is required before fulfillment." };
   }
 
   if (mode === "dry_run") {
