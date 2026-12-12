@@ -235,8 +235,12 @@ def _append_unique(
     source: str,
     by_key: dict[tuple[str, str, str], FloridaDrawResult],
     conflicts: list[ParseConflict],
+    conflicted_keys: set[tuple[str, str, str]],
 ) -> None:
     key = (result_date.isoformat(), draw, game)
+    if key in conflicted_keys:
+        # Already excluded from publishable output; never reintroduce either value.
+        return
     incoming = FloridaDrawResult(
         state="Florida",
         game=game,
@@ -261,6 +265,9 @@ def _append_unique(
             second=incoming.numbers,
         )
     )
+    # Exclude the whole drawing identity — never publish either conflicting value.
+    conflicted_keys.add(key)
+    by_key.pop(key, None)
 
 
 def parse_history_text(game: str, text: str) -> list[FloridaDrawResult]:
@@ -289,6 +296,7 @@ def parse_history_text_outcome(game: str, text: str) -> ParseOutcome:
     source = official_source_for_game(game)
     by_key: dict[tuple[str, str, str], FloridaDrawResult] = {}
     conflicts: list[ParseConflict] = []
+    conflicted_keys: set[tuple[str, str, str]] = set()
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -323,6 +331,7 @@ def parse_history_text_outcome(game: str, text: str) -> ParseOutcome:
             source=source,
             by_key=by_key,
             conflicts=conflicts,
+            conflicted_keys=conflicted_keys,
         )
         if complete:
             evening_nums = validate_numbers(
@@ -338,6 +347,7 @@ def parse_history_text_outcome(game: str, text: str) -> ParseOutcome:
                 source=source,
                 by_key=by_key,
                 conflicts=conflicts,
+                conflicted_keys=conflicted_keys,
             )
 
     results = sorted(
@@ -398,6 +408,7 @@ def parse_session_labeled_pdf(game: str, data: bytes) -> ParseOutcome:
 
     by_key: dict[tuple[str, str, str], FloridaDrawResult] = {}
     conflicts: list[ParseConflict] = []
+    conflicted_keys: set[tuple[str, str, str]] = set()
     today = datetime.now(FLORIDA_TZ).date()
 
     for items in by_page_column.values():
@@ -442,6 +453,7 @@ def parse_session_labeled_pdf(game: str, data: bytes) -> ParseOutcome:
                 source=source,
                 by_key=by_key,
                 conflicts=conflicts,
+                conflicted_keys=conflicted_keys,
             )
 
     results = sorted(
@@ -586,17 +598,45 @@ def decide_upsert_action(
     return "conflict"
 
 
+def conflict_slots(conflicts: list[ParseConflict]) -> list[tuple[date, str, str]]:
+    return [(item.result_date, item.draw, item.game) for item in conflicts]
+
+
 def coverage_report(
     *,
     expected: list[tuple[date, str, str]],
     available: list[FloridaDrawResult],
-    persist_stats: dict[str, int] | None = None,
+    persist_stats: dict[str, object] | None = None,
+    conflicted: list[tuple[date, str, str]] | None = None,
+    failed_writes: list[tuple[date, str, str]] | None = None,
 ) -> dict[str, object]:
+    """Report coverage. Conflicted and failed-write slots never count as verified."""
     available_map = {
         (row.result_date, row.draw, row.game): row for row in available
     }
-    verified = [slot for slot in expected if slot in available_map]
-    missing = [slot for slot in expected if slot not in available_map]
+    stats = persist_stats or {}
+    conflicted_set = set(conflicted or [])
+    conflicted_set.update(stats.get("conflict_slots") or [])
+    failed_set = set(failed_writes or [])
+    failed_set.update(stats.get("failed_slots") or [])
+
+    verified = [
+        slot
+        for slot in expected
+        if slot in available_map and slot not in conflicted_set and slot not in failed_set
+    ]
+    missing = [
+        slot
+        for slot in expected
+        if slot not in available_map and slot not in conflicted_set and slot not in failed_set
+    ]
+    conflict_count = len({slot for slot in expected if slot in conflicted_set})
+    if not conflicted_set:
+        conflict_count = int(stats.get("conflicts") or 0)
+    failed_count = len({slot for slot in expected if slot in failed_set})
+    if not failed_set:
+        failed_count = int(stats.get("failed") or 0)
+
     return {
         "expected_slots": len(expected),
         "verified_slots": len(verified),
@@ -608,8 +648,12 @@ def coverage_report(
             }
             for day, draw, game in missing
         ],
-        "conflicting_slots": (persist_stats or {}).get("conflicts", 0),
-        "failed_writes": (persist_stats or {}).get("failed", 0),
-        "complete": len(verified) == len(expected) and not (persist_stats or {}).get("conflicts", 0)
-        and not (persist_stats or {}).get("failed", 0),
+        "conflicting_slots": conflict_count,
+        "failed_writes": failed_count,
+        "complete": (
+            len(verified) == len(expected)
+            and conflict_count == 0
+            and failed_count == 0
+            and not missing
+        ),
     }

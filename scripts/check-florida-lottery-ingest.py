@@ -15,9 +15,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy" / "self-hosted" / "scripts"))
 
+import argparse  # noqa: E402
+
 from florida_lottery_ingest import (  # noqa: E402
     replace_sample_row,
     resolve_config,
+    run_once,
     select_backfill_rows,
     select_live_and_recovery_rows,
 )
@@ -26,6 +29,7 @@ from florida_lottery_parse import (  # noqa: E402
     FLORIDA_MIDDAY_LOCAL,
     FLORIDA_TZ,
     FloridaDrawResult,
+    conflict_slots,
     coverage_report,
     decide_upsert_action,
     expected_florida_slots,
@@ -154,12 +158,9 @@ check(
     ),
 )
 
-# Temporary source failure path (bounded retry signal).
+# Temporary source failure path (bounded retry signal) when both games fail.
 with mock.patch("florida_lottery_ingest.load_official_game", side_effect=RuntimeError("official source HTTP 503")):
     with mock.patch.dict(os.environ, {"GATEWAY_PORT": "8000", "SERVICE_ROLE_KEY": "x", "BOULIO_ALLOW_NON_SERVICE_ROLE": "1"}):
-        from florida_lottery_ingest import run_once
-        import argparse
-
         code = run_once(
             argparse.Namespace(
                 backfill_days=0,
@@ -169,6 +170,137 @@ with mock.patch("florida_lottery_ingest.load_official_game", side_effect=Runtime
             )
         )
 check("temporary source failure returns retry signal under wait mode", code == 2)
+
+# Independent game recovery: one source fails, the other still persists.
+persisted_games: list[str] = []
+
+
+def fake_load(game: str):
+    if game == "Pick 4":
+        raise RuntimeError("official source HTTP 503")
+    return pick3, []
+
+
+def fake_persist(_base, _key, rows):
+    persisted_games.extend(sorted({row.game for row in rows}))
+    return {
+        "retrieved": len(rows),
+        "inserted": len(rows),
+        "unchanged": 0,
+        "replaced_sample": 0,
+        "conflicts": 0,
+        "failed": 0,
+        "conflict_slots": [],
+        "failed_slots": [],
+        "ok_slots": [(row.result_date, row.draw, row.game) for row in rows],
+    }
+
+
+with mock.patch("florida_lottery_ingest.load_official_game", side_effect=fake_load):
+    with mock.patch("florida_lottery_ingest.persist_results", side_effect=fake_persist):
+        with mock.patch(
+            "florida_lottery_ingest.previous_completed_calendar_days",
+            return_value=[
+                date(2026, 12, 11),
+                date(2026, 12, 10),
+                date(2026, 12, 9),
+                date(2026, 12, 8),
+                date(2026, 12, 7),
+                date(2026, 12, 6),
+                date(2026, 12, 5),
+            ],
+        ):
+            with mock.patch.dict(
+                os.environ,
+                {"GATEWAY_PORT": "8000", "SERVICE_ROLE_KEY": "x", "BOULIO_ALLOW_NON_SERVICE_ROLE": "1"},
+            ):
+                code_partial = run_once(
+                    argparse.Namespace(
+                        backfill_days=7,
+                        session=None,
+                        wait_for_publication=False,
+                        recovery_lookback_days=0,
+                    )
+                )
+check("independent game recovery persists Pick 3 when Pick 4 source fails", "Pick 3" in persisted_games)
+check("independent game recovery does not fabricate Pick 4 rows", "Pick 4" not in persisted_games)
+check("missing game after source failure requests bounded retry", code_partial == 2)
+
+# Transient DB write failures retry; integrity conflicts do not.
+db_fail_stats = {
+    "retrieved": 1,
+    "inserted": 0,
+    "unchanged": 0,
+    "replaced_sample": 0,
+    "conflicts": 0,
+    "failed": 1,
+    "conflict_slots": [],
+    "failed_slots": [(date(2026, 12, 11), "Midday", "Pick 3")],
+    "ok_slots": [],
+}
+with mock.patch(
+    "florida_lottery_ingest.load_official_game",
+    side_effect=lambda game: (pick3 if game == "Pick 3" else pick4, []),
+):
+    with mock.patch("florida_lottery_ingest.persist_results", return_value=db_fail_stats):
+        with mock.patch(
+            "florida_lottery_ingest.previous_completed_calendar_days",
+            return_value=[date(2026, 12, 11)],
+        ):
+            with mock.patch.dict(
+                os.environ,
+                {"GATEWAY_PORT": "8000", "SERVICE_ROLE_KEY": "x", "BOULIO_ALLOW_NON_SERVICE_ROLE": "1"},
+            ):
+                code_db = run_once(
+                    argparse.Namespace(
+                        backfill_days=1,
+                        session=None,
+                        wait_for_publication=False,
+                        recovery_lookback_days=0,
+                    )
+                )
+check("transient database write failures return bounded retry signal", code_db == 2)
+
+integrity_stats = {
+    "retrieved": 4,
+    "inserted": 0,
+    "unchanged": 0,
+    "replaced_sample": 0,
+    "conflicts": 1,
+    "failed": 0,
+    "conflict_slots": [(date(2026, 12, 11), "Midday", "Pick 3")],
+    "failed_slots": [],
+    "ok_slots": [
+        (date(2026, 12, 11), "Evening", "Pick 3"),
+        (date(2026, 12, 11), "Midday", "Pick 4"),
+        (date(2026, 12, 11), "Evening", "Pick 4"),
+    ],
+}
+with mock.patch(
+    "florida_lottery_ingest.load_official_game",
+    side_effect=lambda game: (
+        [row for row in (pick3 if game == "Pick 3" else pick4) if row.result_date == date(2026, 12, 11)],
+        [],
+    ),
+):
+    with mock.patch("florida_lottery_ingest.persist_results", return_value=integrity_stats):
+        with mock.patch(
+            "florida_lottery_ingest.previous_completed_calendar_days",
+            return_value=[date(2026, 12, 11)],
+        ):
+            with mock.patch.dict(
+                os.environ,
+                {"GATEWAY_PORT": "8000", "SERVICE_ROLE_KEY": "x", "BOULIO_ALLOW_NON_SERVICE_ROLE": "1"},
+            ):
+                code_integrity = run_once(
+                    argparse.Namespace(
+                        backfill_days=1,
+                        session=None,
+                        wait_for_publication=False,
+                        recovery_lookback_days=0,
+                    )
+                )
+check("permanent integrity conflicts are not retried as transient failures", code_integrity == 1)
 
 # Calendar-accurate seven-day window (not arbitrary complete-looking dates).
 now_morning = datetime(2026, 12, 12, 10, 0, tzinfo=FLORIDA_TZ)
@@ -258,36 +390,115 @@ check(
 )
 check("missing rows insert", decide_upsert_action(existing=None, incoming=incoming) == "insert")
 
-# Conflicting duplicate source records are flagged, not silently accepted.
+# Conflicting duplicate source records are flagged and excluded from publishable output.
 conflict_outcome = parse_history_text_outcome("Pick 3", pick3_conflict)
 check("conflicting duplicate source records are detected", len(conflict_outcome.conflicts) == 1)
 check(
-    "conflicting source keeps the first distinct payload and reports conflict",
-    conflict_outcome.conflicts[0].first == ("0", "9", "7")
-    and conflict_outcome.conflicts[0].second == ("1", "1", "1"),
+    "conflicted drawing identity is excluded from parser results",
+    not any(
+        row.result_date == date(2026, 12, 11) and row.draw == "Midday" for row in conflict_outcome.results
+    ),
+)
+check(
+    "unaffected Evening drawing remains publishable when Midday conflicts",
+    any(
+        row.result_date == date(2026, 12, 11)
+        and row.draw == "Evening"
+        and row.numbers == ("9", "2", "4")
+        for row in conflict_outcome.results
+    ),
 )
 check(
     "parse_history_text fails closed on conflicting duplicates",
     raises(lambda: parse_history_text("Pick 3", pick3_conflict)),
 )
+conflicted_midday = conflict_slots(conflict_outcome.conflicts)
+coverage_conflict = coverage_report(
+    expected=[
+        (date(2026, 12, 11), "Midday", "Pick 3"),
+        (date(2026, 12, 11), "Evening", "Pick 3"),
+    ],
+    available=conflict_outcome.results,
+    conflicted=conflicted_midday,
+)
+check(
+    "coverage excludes conflicted slots from verified counts",
+    coverage_conflict["verified_slots"] == 1
+    and coverage_conflict["conflicting_slots"] == 1
+    and coverage_conflict["complete"] is False,
+)
+coverage_failed = coverage_report(
+    expected=[(date(2026, 12, 11), "Midday", "Pick 3")],
+    available=[first3],
+    failed_writes=[(date(2026, 12, 11), "Midday", "Pick 3")],
+)
+check(
+    "coverage excludes failed-write slots from verified counts",
+    coverage_failed["verified_slots"] == 0 and coverage_failed["failed_writes"] == 1,
+)
 
-# Sample replace concurrency guard.
-calls = {"fetch": 0}
+# Atomic sample replace: conditional PATCH on id + observed sample source.
+patch_urls: list[str] = []
 
 
-def fake_fetch(*_args, **_kwargs):
-    calls["fetch"] += 1
-    return {"id": "abc", "source": first3.source, "numbers": ["0", "9", "7"]}
+class FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
 
 
-with mock.patch("florida_lottery_ingest.fetch_existing", side_effect=fake_fetch):
-    outcome = replace_sample_row(
-        "http://127.0.0.1:8000",
-        "service-key",
-        {"id": "abc", "source": "Mock state lottery feed", "numbers": ["0", "9", "7"]},
-        incoming,
-    )
-check("sample replace aborts when row was concurrently verified", outcome == "conflict")
+def fake_urlopen(request, timeout=30):  # noqa: ARG001
+    patch_urls.append(request.full_url)
+    # Conditional PATCH matches nothing once the row is no longer sample.
+    return FakeResponse(b"[]")
+
+
+with mock.patch("florida_lottery_ingest.urllib.request.urlopen", side_effect=fake_urlopen):
+    with mock.patch(
+        "florida_lottery_ingest.fetch_existing",
+        return_value={"id": "abc", "source": first3.source, "numbers": ["0", "9", "7"]},
+    ):
+        outcome = replace_sample_row(
+            "http://127.0.0.1:8000",
+            "service-key",
+            {"id": "abc", "source": "Mock state lottery feed", "numbers": ["0", "9", "7"]},
+            incoming,
+        )
+check(
+    "sample replace PATCH is conditioned on id and observed sample source",
+    any(
+        "id=eq.abc" in url and "source=eq.Mock%20state%20lottery%20feed" in url for url in patch_urls
+    ),
+)
+check(
+    "conditional sample replace classifies concurrently verified row as unchanged",
+    outcome == "unchanged",
+)
+
+# Concurrent verified conflict (different official digits) after conditional miss.
+with mock.patch("florida_lottery_ingest.urllib.request.urlopen", side_effect=fake_urlopen):
+    with mock.patch(
+        "florida_lottery_ingest.fetch_existing",
+        return_value={"id": "abc", "source": first3.source, "numbers": ["1", "2", "3"]},
+    ):
+        outcome_conflict = replace_sample_row(
+            "http://127.0.0.1:8000",
+            "service-key",
+            {"id": "abc", "source": "Mock state lottery feed", "numbers": ["0", "9", "7"]},
+            incoming,
+        )
+check(
+    "conditional sample replace never overwrites a conflicting verified row",
+    outcome_conflict == "conflict",
+)
 
 # Repeated idempotent writes.
 check(

@@ -30,6 +30,8 @@ from florida_lottery_parse import (
     FloridaDrawResult,
     OFFICIAL_PICK3_URL,
     OFFICIAL_PICK4_URL,
+    ParseConflict,
+    conflict_slots,
     coverage_report,
     decide_upsert_action,
     expected_florida_slots,
@@ -189,19 +191,12 @@ def insert_row(base_url: str, service_role_key: str, row: FloridaDrawResult) -> 
         response.read()
 
 
-def replace_sample_row(
+def _classify_after_failed_sample_patch(
     base_url: str,
     service_role_key: str,
-    existing: dict[str, object],
     row: FloridaDrawResult,
 ) -> str:
-    """Replace a sample row with official data.
-
-    Re-reads before PATCH so a concurrently verified official row cannot be
-    overwritten. Updates created_at so the existing timestamp field reflects
-    official ingestion time (no schema migration).
-    """
-    existing_id = str(existing["id"])
+    """Reread after a conditional sample PATCH miss; never overwrite blindly."""
     refreshed = fetch_existing(
         base_url,
         service_role_key,
@@ -212,10 +207,28 @@ def replace_sample_row(
     if refreshed is None:
         insert_row(base_url, service_role_key, row)
         return "inserted"
-    if not is_sample_source(str(refreshed.get("source") or "")):
-        return "conflict"
-    if str(refreshed.get("id")) != existing_id:
-        return "conflict"
+    action = decide_upsert_action(existing=refreshed, incoming=row)
+    if action == "unchanged":
+        return "unchanged"
+    return "conflict"
+
+
+def replace_sample_row(
+    base_url: str,
+    service_role_key: str,
+    existing: dict[str, object],
+    row: FloridaDrawResult,
+) -> str:
+    """Replace a sample row with official data using a conditional PATCH.
+
+    PATCH matches both the row id and the previously observed sample source so a
+    concurrently verified official row cannot be overwritten. Updates created_at
+    so the existing timestamp field reflects official ingestion time.
+    """
+    existing_id = str(existing["id"])
+    observed_source = str(existing.get("source") or "")
+    if not is_sample_source(observed_source):
+        return _classify_after_failed_sample_patch(base_url, service_role_key, row)
 
     payload = {
         "numbers": list(row.numbers),
@@ -223,8 +236,13 @@ def replace_sample_row(
         # Reuse created_at as the only available ingestion timestamp field.
         "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+    query = (
+        f"{base_url}/rest/v1/lottery_results"
+        f"?id=eq.{urllib.parse.quote(existing_id)}"
+        f"&source=eq.{urllib.parse.quote(observed_source)}"
+    )
     request = urllib.request.Request(
-        f"{base_url}/rest/v1/lottery_results?id=eq.{urllib.parse.quote(existing_id)}",
+        query,
         data=json.dumps(payload).encode("utf-8"),
         headers={**service_headers(service_role_key), "Prefer": "return=representation"},
         method="PATCH",
@@ -233,8 +251,7 @@ def replace_sample_row(
         body = response.read().decode("utf-8")
     updated = json.loads(body) if body else []
     if not updated:
-        # Row disappeared or filter matched nothing — fail closed for this write.
-        raise RuntimeError("sample replace matched no row")
+        return _classify_after_failed_sample_patch(base_url, service_role_key, row)
     updated_source = str((updated[0] or {}).get("source") or "")
     if is_sample_source(updated_source):
         raise RuntimeError("sample replace did not persist official source")
@@ -245,16 +262,24 @@ def persist_results(
     base_url: str,
     service_role_key: str,
     rows: list[FloridaDrawResult],
-) -> dict[str, int]:
-    stats = {
+) -> dict[str, object]:
+    stats: dict[str, object] = {
         "retrieved": len(rows),
         "inserted": 0,
         "unchanged": 0,
         "replaced_sample": 0,
         "conflicts": 0,
         "failed": 0,
+        "conflict_slots": [],
+        "failed_slots": [],
+        "ok_slots": [],
     }
+    conflict_slots_list: list[tuple[date, str, str]] = []
+    failed_slots_list: list[tuple[date, str, str]] = []
+    ok_slots_list: list[tuple[date, str, str]] = []
+
     for row in rows:
+        slot = (row.result_date, row.draw, row.game)
         try:
             existing = fetch_existing(
                 base_url,
@@ -266,48 +291,62 @@ def persist_results(
             action = decide_upsert_action(existing=existing, incoming=row)
             if action == "insert":
                 insert_row(base_url, service_role_key, row)
-                stats["inserted"] += 1
+                stats["inserted"] = int(stats["inserted"]) + 1
+                ok_slots_list.append(slot)
                 log(
                     f"inserted Florida {row.game} {row.draw} {row.result_date.isoformat()} "
                     f"numbers={''.join(row.numbers)} fireball={row.fireball}"
                 )
             elif action == "unchanged":
-                stats["unchanged"] += 1
+                stats["unchanged"] = int(stats["unchanged"]) + 1
+                ok_slots_list.append(slot)
             elif action == "replace_sample":
                 assert existing is not None
                 outcome = replace_sample_row(base_url, service_role_key, existing, row)
                 if outcome == "replaced_sample":
-                    stats["replaced_sample"] += 1
+                    stats["replaced_sample"] = int(stats["replaced_sample"]) + 1
+                    ok_slots_list.append(slot)
                     log(
                         f"replaced_sample Florida {row.game} {row.draw} "
                         f"{row.result_date.isoformat()} numbers={''.join(row.numbers)}"
                     )
                 elif outcome == "inserted":
-                    stats["inserted"] += 1
+                    stats["inserted"] = int(stats["inserted"]) + 1
+                    ok_slots_list.append(slot)
                     log(
                         f"inserted Florida {row.game} {row.draw} {row.result_date.isoformat()} "
                         f"numbers={''.join(row.numbers)} fireball={row.fireball}"
                     )
+                elif outcome == "unchanged":
+                    stats["unchanged"] = int(stats["unchanged"]) + 1
+                    ok_slots_list.append(slot)
                 else:
-                    stats["conflicts"] += 1
+                    stats["conflicts"] = int(stats["conflicts"]) + 1
+                    conflict_slots_list.append(slot)
                     log(
                         f"conflict Florida {row.game} {row.draw} {row.result_date.isoformat()} "
                         f"(sample replace aborted; row is no longer sample)"
                     )
             else:
-                stats["conflicts"] += 1
+                stats["conflicts"] = int(stats["conflicts"]) + 1
+                conflict_slots_list.append(slot)
                 log(
                     f"conflict Florida {row.game} {row.draw} {row.result_date.isoformat()} "
                     f"existing={''.join(str(v) for v in (existing or {}).get('numbers') or [])} "
                     f"incoming={''.join(row.numbers)} (left unchanged)"
                 )
-        except Exception as exc:  # noqa: BLE001 — per-row isolation
-            stats["failed"] += 1
+        except Exception as exc:  # noqa: BLE001 — per-row isolation / transient DB failures
+            stats["failed"] = int(stats["failed"]) + 1
+            failed_slots_list.append(slot)
             log(f"failed Florida {row.game} {row.draw} {row.result_date.isoformat()}: {exc}")
+
+    stats["conflict_slots"] = conflict_slots_list
+    stats["failed_slots"] = failed_slots_list
+    stats["ok_slots"] = ok_slots_list
     return stats
 
 
-def load_official_game(game: str) -> tuple[list[FloridaDrawResult], list]:
+def load_official_game(game: str) -> tuple[list[FloridaDrawResult], list[ParseConflict]]:
     url = OFFICIAL_PICK3_URL if game == "Pick 3" else OFFICIAL_PICK4_URL
     log(f"fetching {game} from official session-labeled PDF")
     outcome = parse_session_labeled_pdf(game, fetch_pdf_bytes(url))
@@ -316,9 +355,22 @@ def load_official_game(game: str) -> tuple[list[FloridaDrawResult], list]:
             log(
                 f"source_conflict {conflict.game} {conflict.draw} "
                 f"{conflict.result_date.isoformat()} "
-                f"{''.join(conflict.first)}!={''.join(conflict.second)}"
+                f"{''.join(conflict.first)}!={''.join(conflict.second)} "
+                f"(excluded from persistence)"
             )
     return outcome.results, outcome.conflicts
+
+
+def load_official_game_safe(
+    game: str,
+) -> tuple[list[FloridaDrawResult], list[ParseConflict], Exception | None]:
+    """Load one game independently so the other game can still persist."""
+    try:
+        results, conflicts = load_official_game(game)
+        return results, conflicts, None
+    except Exception as exc:  # noqa: BLE001
+        log(f"source_failure {game}: {exc}")
+        return [], [], exc
 
 
 def index_results(rows: list[FloridaDrawResult]) -> dict[tuple[date, str, str], FloridaDrawResult]:
@@ -407,18 +459,24 @@ def select_backfill_rows(
     *,
     days: int,
     now: datetime,
+    conflicted: list[tuple[date, str, str]] | None = None,
 ) -> tuple[list[FloridaDrawResult], dict[str, object]]:
     target_days = previous_completed_calendar_days(days=days, now=now)
     expected = expected_florida_slots(target_days)
     available = index_results(pick3 + pick4)
     selected, missing = select_rows_for_slots(available, expected)
-    report = coverage_report(expected=expected, available=selected)
+    report = coverage_report(
+        expected=expected,
+        available=selected,
+        conflicted=conflicted,
+    )
     log(
         "backfill_target "
         f"days={[d.isoformat() for d in target_days]} "
         f"expected={report['expected_slots']} "
         f"verified={report['verified_slots']} "
-        f"missing={len(report['missing_slots'])}"
+        f"missing={len(report['missing_slots'])} "
+        f"conflicting={report['conflicting_slots']}"
     )
     if report["missing_slots"]:
         log(
@@ -432,23 +490,40 @@ def select_backfill_rows(
 
 
 def run_once(args: argparse.Namespace) -> int:
+    """Run one ingest pass.
+
+    Return codes:
+      0 = all expected slots resolved with no integrity issues
+      1 = permanent integrity failure and/or unresolved expected slots
+      2 = transient failure worth bounded retry (missing game source / DB write)
+    """
     base_url, service_key = resolve_config()
     now = datetime.now(FLORIDA_TZ)
 
-    source_conflicts = 0
-    try:
-        pick3, conflicts3 = load_official_game("Pick 3")
-        pick4, conflicts4 = load_official_game("Pick 4")
-        source_conflicts = len(conflicts3) + len(conflicts4)
-    except Exception as exc:  # noqa: BLE001
-        log(f"source_failure: {exc}")
-        if args.wait_for_publication and not args.backfill_days:
-            return 2
-        return 1
+    pick3, conflicts3, error3 = load_official_game_safe("Pick 3")
+    pick4, conflicts4, error4 = load_official_game_safe("Pick 4")
+    source_conflicts = conflicts3 + conflicts4
+    conflicted = conflict_slots(source_conflicts)
+    source_errors = {
+        game: err
+        for game, err in (("Pick 3", error3), ("Pick 4", error4))
+        if err is not None
+    }
+
+    if error3 and error4 and not pick3 and not pick4:
+        log("source_failure: both Pick 3 and Pick 4 unavailable")
+        return 2
 
     if args.backfill_days:
         rows, report = select_backfill_rows(
-            pick3, pick4, days=args.backfill_days, now=now
+            pick3,
+            pick4,
+            days=args.backfill_days,
+            now=now,
+            conflicted=conflicted,
+        )
+        expected = expected_florida_slots(
+            previous_completed_calendar_days(days=args.backfill_days, now=now)
         )
     else:
         rows, meta = select_live_and_recovery_rows(
@@ -459,23 +534,41 @@ def run_once(args: argparse.Namespace) -> int:
             lookback_days=args.recovery_lookback_days,
         )
         report = meta
+        expected = [
+            (date.fromisoformat(item["result_date"]), item["draw"], item["game"])
+            for item in (meta.get("missing") or [])
+        ]
+        # Reconstruct full requested slot list from selected + missing.
+        expected = [(row.result_date, row.draw, row.game) for row in rows] + [
+            (date.fromisoformat(item["result_date"]), item["draw"], item["game"])
+            for item in (meta.get("missing") or [])
+        ]
+
+    # Never persist conflicted identities (parser already excluded them from results).
+    rows = [
+        row
+        for row in rows
+        if (row.result_date, row.draw, row.game) not in set(conflicted)
+    ]
 
     try:
         stats = persist_results(base_url, service_key, rows)
     except Exception as exc:  # noqa: BLE001
         log(f"database_failure: {exc}")
-        if args.wait_for_publication and not args.backfill_days:
-            return 2
-        return 1
+        return 2
 
+    final_report = coverage_report(
+        expected=expected,
+        available=[
+            row
+            for row in rows
+            if (row.result_date, row.draw, row.game) in set(stats.get("ok_slots") or [])
+        ],
+        persist_stats=stats,
+        conflicted=conflicted + list(stats.get("conflict_slots") or []),
+        failed_writes=list(stats.get("failed_slots") or []),
+    )
     if args.backfill_days:
-        final_report = coverage_report(
-            expected=expected_florida_slots(
-                previous_completed_calendar_days(days=args.backfill_days, now=now)
-            ),
-            available=rows,
-            persist_stats=stats,
-        )
         log(
             "backfill_coverage "
             + " ".join(
@@ -493,29 +586,49 @@ def run_once(args: argparse.Namespace) -> int:
 
     log(
         "run_complete "
-        + " ".join(f"{key}={value}" for key, value in stats.items())
-        + f" source_conflicts={source_conflicts}"
+        f"retrieved={stats['retrieved']} inserted={stats['inserted']} "
+        f"unchanged={stats['unchanged']} replaced_sample={stats['replaced_sample']} "
+        f"conflicts={stats['conflicts']} failed={stats['failed']} "
+        f"source_conflicts={len(source_conflicts)} "
+        f"source_errors={sorted(source_errors)}"
     )
 
-    if source_conflicts or stats["conflicts"] or stats["failed"]:
-        return 1
-    if args.backfill_days:
-        if not report.get("complete"):
-            return 1
-        return 0
+    integrity_issues = bool(source_conflicts) or int(stats["conflicts"]) > 0
+    transient_db = int(stats["failed"]) > 0
+    missing = final_report.get("missing_slots") or report.get("missing") or []
+    missing_from_source_error = any(
+        (isinstance(item, dict) and item.get("game") in source_errors)
+        or (isinstance(item, tuple) and item[2] in source_errors)
+        for item in missing
+    )
 
-    # Live/recovery: retry while publish-window targets remain missing.
-    missing = report.get("missing") or []
-    publish_session = report.get("publish_window_session")
-    if args.wait_for_publication and publish_session:
-        today = now.astimezone(FLORIDA_TZ).date()
-        waiting = [
-            item
+    publish_session = report.get("publish_window_session") if not args.backfill_days else None
+    waiting_publication = False
+    if args.wait_for_publication and publish_session and not args.backfill_days:
+        today = now.astimezone(FLORIDA_TZ).date().isoformat()
+        waiting_publication = any(
+            (
+                isinstance(item, dict)
+                and item.get("result_date") == today
+                and item.get("draw") == publish_session
+            )
             for item in missing
-            if item["result_date"] == today.isoformat() and item["draw"] == publish_session
-        ]
-        if waiting:
-            return 2
+        )
+
+    unresolved = bool(missing) or not final_report.get("complete", len(missing) == 0)
+
+    # Transient retries: missing game after source failure, publication wait, DB writes.
+    if transient_db or missing_from_source_error or waiting_publication:
+        return 2
+
+    # Permanent integrity conflicts are not retried as transient failures.
+    if integrity_issues:
+        return 1
+
+    # Do not report full success while expected slots remain unresolved.
+    if unresolved:
+        return 1
+
     return 0
 
 
@@ -539,16 +652,18 @@ def main(argv: list[str] | None = None) -> int:
     lock = acquire_lock(args.lock_file)
     try:
         if args.dry_parse_only:
-            pick3, c3 = load_official_game("Pick 3")
-            pick4, c4 = load_official_game("Pick 4")
+            pick3, c3, e3 = load_official_game_safe("Pick 3")
+            pick4, c4, e4 = load_official_game_safe("Pick 4")
             log(
                 f"parsed pick3={len(pick3)} pick4={len(pick4)} "
                 f"source_conflicts={len(c3)+len(c4)} "
-                f"newest={pick3[0].result_date if pick3 else None}"
+                f"source_errors={[g for g,e in (('Pick 3',e3),('Pick 4',e4)) if e]} "
+                f"newest={(pick3 or pick4)[0].result_date if (pick3 or pick4) else None}"
             )
-            return 1 if (c3 or c4) else 0
+            return 1 if (c3 or c4 or e3 or e4) else 0
 
-        attempts = max(1, args.retries if args.wait_for_publication and not args.backfill_days else 1)
+        # Bounded retries cover missing games, publication waits, and transient DB failures.
+        attempts = max(1, args.retries)
         last_code = 1
         for attempt in range(1, attempts + 1):
             log(f"attempt {attempt}/{attempts}")
@@ -557,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
                 return last_code
             if attempt < attempts:
                 time.sleep(max(1, args.retry_sleep_seconds))
-        log("exhausted publication wait retries")
+        log("exhausted bounded retries")
         return 1
     finally:
         try:

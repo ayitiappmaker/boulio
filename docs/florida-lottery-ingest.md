@@ -39,8 +39,9 @@ After Midday on 2026-12-12, both the session-labeled PDFs and the combined histo
 - Partial publication: persist available games immediately; do not mark a session complete until both games exist
 - FIREBALL parsed but **not** stored in `numbers[]`
 - Idempotent writes through existing unique `(state, game, draw, result_date)`
-- Sample/mock rows are replaced (including when digits already match) and `created_at` is refreshed on replace
-- Verified conflicts and conflicting duplicate source rows are logged and left unresolved for investigation
+- Sample/mock rows are replaced (including when digits already match) via conditional PATCH on `id` + observed sample `source`; `created_at` is refreshed on replace
+- Conflicting duplicate official identities are excluded from persistence (neither value is published); unaffected drawings still ingest
+- Pick 3 and Pick 4 load independently; one source failure still persists the other game, with bounded retries for missing games and transient DB writes (integrity conflicts are not retried as transient)
 
 ## Migration
 
