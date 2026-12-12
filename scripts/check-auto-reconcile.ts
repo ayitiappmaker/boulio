@@ -3,7 +3,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { AUTO_FULFILLMENT_STALE_SECONDS } from '../supabase/functions/_shared/autoFulfillment.ts';
 import {
+  AUTO_RECONCILE_STALE_CLAIM_SECONDS,
   AUTO_RECONCILE_TICK_MS,
   AUTO_RECONCILE_WINDOW_MS,
   accumulateReconcilePage,
@@ -84,7 +86,29 @@ check(
 check('a paid processing pending order with a reference is eligible', reconcileEligibility(eligible).eligible);
 check('an unpaid order is ineligible', !reconcileEligibility({ ...eligible, payment_status: 'unpaid' }).eligible);
 check('a paid unsent order is ineligible', !reconcileEligibility({ ...eligible, status: 'paid', supplier_status: 'not_sent', supplier_reference: null }).eligible);
-check('an in-flight processing claim is ineligible', !reconcileEligibility({ ...eligible, supplier_status: 'processing' }).eligible);
+check(
+  'an in-flight processing claim is ineligible before the stale threshold',
+  !reconcileEligibility(
+    { ...eligible, supplier_status: 'processing', updated_at: iso(-60_000) },
+    { now },
+  ).eligible,
+);
+check(
+  'a stale processing claim with a supplier reference becomes read-only eligible',
+  reconcileEligibility(
+    {
+      ...eligible,
+      supplier_status: 'processing',
+      updated_at: iso(-(AUTO_RECONCILE_STALE_CLAIM_SECONDS * 1000 + 1)),
+    },
+    { now },
+  ).eligible,
+);
+check(
+  'stale processing eligibility reuses the fulfillment claim threshold',
+  AUTO_RECONCILE_STALE_CLAIM_SECONDS === AUTO_FULFILLMENT_STALE_SECONDS &&
+    AUTO_RECONCILE_STALE_CLAIM_SECONDS === 300,
+);
 check('a failed supplier order is ineligible', !reconcileEligibility({ ...eligible, status: 'failed', supplier_status: 'failed' }).eligible);
 check('a completed order is ineligible', !reconcileEligibility({ ...eligible, status: 'completed', supplier_status: 'successful' }).eligible);
 check('an empty supplier reference is ineligible', !reconcileEligibility({ ...eligible, supplier_reference: '   ' }).eligible);
@@ -111,16 +135,38 @@ check(
     isAutoReconcileBetaOrderAuthorized(orderId, `${orderId},${otherId}`),
 );
 
-const betaQuery = buildDueBetaReconcileOrderQuery({ betaAllowlist: orderId, limit: 50 });
+const betaQuery = buildDueBetaReconcileOrderQuery({ betaAllowlist: orderId, limit: 50, now });
+const staleCutoff = new Date(now - AUTO_RECONCILE_STALE_CLAIM_SECONDS * 1000).toISOString();
 check(
-  'beta reconcile query filters by allowlist before limit and includes refunded payment status',
+  'beta reconcile query filters by allowlist before limit and includes stale processing claims',
   betaQuery.ok &&
     betaQuery.path.includes(`id=in.(${orderId})`) &&
     betaQuery.path.includes('or=(payment_status.eq.paid,payment_status.eq.refunded)') &&
-    betaQuery.path.includes('supplier_status=eq.pending') &&
+    betaQuery.path.includes('supplier_status.eq.pending') &&
+    betaQuery.path.includes('supplier_status.eq.processing') &&
+    betaQuery.path.includes(`updated_at.lt.${encodeURIComponent(staleCutoff)}`) &&
+    betaQuery.path.includes('updated_at') &&
     betaQuery.path.includes('limit=50'),
 );
 check('empty reconcile beta allowlist yields no due-order query', buildDueBetaReconcileOrderQuery({ betaAllowlist: '' }).ok === false);
+
+const staleProcessingOrder = {
+  ...eligible,
+  supplier_status: 'processing' as const,
+  updated_at: iso(-(AUTO_RECONCILE_STALE_CLAIM_SECONDS * 1000 + 1)),
+};
+check(
+  'a stale processing claim is due for automatic status reconciliation',
+  reconcileDueDecision({ now, order: staleProcessingOrder, audits: [] }).due,
+);
+check(
+  'an active processing claim is not due for automatic status reconciliation',
+  !reconcileDueDecision({
+    now,
+    order: { ...eligible, supplier_status: 'processing', updated_at: iso(-1_000) },
+    audits: [],
+  }).due,
+);
 
 const refundedPending = await attempt({
   order: { ...eligible, payment_status: 'refunded', refunded_amount_usd: 5.99 },
@@ -230,6 +276,27 @@ check(
     delivered.result.code === 'SUPPLIER_DELIVERED' &&
     delivered.result.paymentStatus === 'paid' &&
     delivered.result.supplierReference === reference,
+);
+
+const staleProcessing = await attempt({
+  order: staleProcessingOrder,
+  checkStatus: async () => checked('pending', { orderStatus: 'processing', supplierStatus: 'pending' }),
+});
+check(
+  'a stale processing claim is reconciled without creating a new supplier reference',
+  staleProcessing.result.lookupCalled &&
+    staleProcessing.result.code === 'SUPPLIER_PENDING' &&
+    staleProcessing.result.supplierReference === reference &&
+    staleProcessing.result.paymentStatus === 'paid',
+);
+const activeProcessing = await attempt({
+  order: { ...eligible, supplier_status: 'processing', updated_at: iso(-1_000) },
+});
+check(
+  'an active processing claim does not call the supplier',
+  !activeProcessing.result.lookupCalled &&
+    activeProcessing.lookups === 0 &&
+    activeProcessing.result.code === 'ineligible',
 );
 
 const rejected = await attempt({ checkStatus: async () => checked('rejected') });
@@ -565,8 +632,10 @@ check(
     routerSource.includes('startAutoFulfillmentLoop'),
 );
 check(
-  'the selector reads beta-authorized paid or refunded processing pending references',
+  'the selector reads beta-authorized paid or refunded pending and stale processing references',
   reconcileSource.includes('buildDueBetaReconcileOrderQuery') &&
+    reconcileSource.includes('supplier_status.eq.processing') &&
+    reconcileSource.includes('AUTO_RECONCILE_STALE_CLAIM_SECONDS') &&
     loopSource.includes('buildDueBetaReconcileOrderQuery') &&
     loopSource.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS') &&
     loopSource.includes('mode: \'reconcile\'') &&

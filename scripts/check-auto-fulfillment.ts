@@ -338,6 +338,17 @@ check(
     !webhookSource.includes('fulfill-topup')
 );
 check('automatic submission reuses the first-send claim and does not recover', fulfillmentSource.includes('executeAutomaticFirstSend') && fulfillmentSource.includes('claim_topup_fulfillment') && !automaticSource.includes('recover_topup_fulfillment'));
+check(
+  'fulfill-topup automatic mode independently enforces the beta allowlist and fails closed',
+  fulfillmentSource.includes('isAutoFulfillmentBetaOrderAuthorized') &&
+    fulfillmentSource.includes('BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS') &&
+    fulfillmentSource.includes('BETA_ORDER_UNAUTHORIZED') &&
+    fulfillmentSource.includes('mode === "automatic"') &&
+    routerSource.includes("'BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS'") &&
+    routerSource.slice(routerSource.indexOf("'fulfill-topup'"), routerSource.indexOf("'admin-fulfillment-action'")).includes(
+      'BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS',
+    ),
+);
 check('manual recovery remains available', fulfillmentSource.includes('claimSupplierRecovery') && fulfillmentSource.includes('recover_topup_fulfillment') && recoverySource.includes('if (recoverable)'));
 check('the admin automatic action remains explicit and secret-gated', adminSource.includes("action === 'automatic'") && adminSource.includes('body.target_id.trim()'));
 check(
