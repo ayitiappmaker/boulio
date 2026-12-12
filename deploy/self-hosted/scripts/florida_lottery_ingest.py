@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Official Florida Lottery Pick 3 / Pick 4 ingest for Contabo.
 
-Fetches official history PDFs from files.floridalottery.com, normalizes Midday
-and Evening results into public.lottery_results, and upserts idempotently with
-the existing unique (state, game, draw, result_date) key.
+Fetches official session-labeled history PDFs from files.floridalottery.com,
+normalizes Midday and Evening results independently into public.lottery_results,
+and upserts idempotently with the existing unique (state, game, draw, result_date)
+key.
 
-Writes require the service-role key on the server. Public clients stay read-only.
+Privileged writes go to the private Contabo loopback gateway
+(http://127.0.0.1:$GATEWAY_PORT) using SERVICE_ROLE_KEY. Public clients stay
+read-only through the public API.
 """
 
 from __future__ import annotations
@@ -14,29 +17,34 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from florida_lottery_parse import (
+    FLORIDA_GAMES,
     FLORIDA_TZ,
     FloridaDrawResult,
     OFFICIAL_PICK3_URL,
     OFFICIAL_PICK4_URL,
+    coverage_report,
     decide_upsert_action,
+    expected_florida_slots,
     expected_session_for_now,
-    filter_completed_days,
-    parse_history_text,
+    is_sample_source,
+    parse_session_labeled_pdf,
+    previous_completed_calendar_days,
+    recent_recovery_slots,
 )
 
 USER_AGENT = "BoulioLotteryIngest/0.1 (+https://boulio.app; official-florida-results)"
 DEFAULT_LOCK = "/run/boulio-florida-lottery-ingest.lock"
 MAX_RETRIES = 6
 RETRY_SLEEP_SECONDS = 30
+DEFAULT_RECOVERY_LOOKBACK_DAYS = 3
 
 
 def log(message: str) -> None:
@@ -57,20 +65,6 @@ def load_env_file(path: Path) -> None:
         os.environ.setdefault(key, value)
 
 
-def resolve_config() -> tuple[str, str]:
-    deploy_root = Path(os.environ.get("BOULIO_DEPLOY_ROOT", "")).expanduser()
-    if deploy_root.is_dir():
-        load_env_file(deploy_root / ".env")
-    base = (os.environ.get("SUPABASE_PUBLIC_URL") or os.environ.get("SUPABASE_URL") or "").rstrip("/")
-    key = (os.environ.get("SERVICE_ROLE_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
-    if not base or not key:
-        raise SystemExit("SERVICE_ROLE_KEY and SUPABASE_PUBLIC_URL (or SUPABASE_URL) are required server-side.")
-    if "service_role" not in _jwt_role_hint(key) and os.environ.get("BOULIO_ALLOW_NON_SERVICE_ROLE") != "1":
-        # Soft check only: do not print the key.
-        log("warning: SERVICE_ROLE_KEY does not look like a service_role JWT; continuing")
-    return base, key
-
-
 def _jwt_role_hint(token: str) -> str:
     try:
         import base64
@@ -83,6 +77,40 @@ def _jwt_role_hint(token: str) -> str:
         return str(payload.get("role") or "")
     except Exception:
         return ""
+
+
+def resolve_config() -> tuple[str, str]:
+    """Resolve loopback gateway URL + service-role key. Fail closed."""
+    deploy_root = Path(os.environ.get("BOULIO_DEPLOY_ROOT", "")).expanduser()
+    if deploy_root.is_dir():
+        load_env_file(deploy_root / ".env")
+
+    gateway_port = (os.environ.get("GATEWAY_PORT") or "").strip()
+    service_key = (os.environ.get("SERVICE_ROLE_KEY") or "").strip()
+
+    if not gateway_port.isdigit():
+        raise SystemExit(
+            "GATEWAY_PORT is required and must be numeric for private loopback writes "
+            "(Contabo gateway publishes 127.0.0.1:${GATEWAY_PORT})."
+        )
+    if not service_key:
+        raise SystemExit("SERVICE_ROLE_KEY is required server-side for lottery ingest writes.")
+
+    role = _jwt_role_hint(service_key)
+    allow_non_service = os.environ.get("BOULIO_ALLOW_NON_SERVICE_ROLE") == "1"
+    if role != "service_role" and not allow_non_service:
+        raise SystemExit("SERVICE_ROLE_KEY must be a service_role JWT; refusing privileged writes.")
+
+    # Never send the service-role credential through the public Cloudflare URL.
+    public_url = (os.environ.get("SUPABASE_PUBLIC_URL") or "").rstrip("/")
+    if public_url and not public_url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]")):
+        log(
+            "using private loopback gateway for privileged writes; "
+            "ignoring non-loopback SUPABASE_PUBLIC_URL"
+        )
+
+    base = f"http://127.0.0.1:{gateway_port}"
+    return base, service_key
 
 
 def acquire_lock(path: str):
@@ -119,18 +147,6 @@ def fetch_pdf_bytes(url: str) -> bytes:
     return data
 
 
-def pdf_to_text(data: bytes) -> str:
-    try:
-        from pypdf import PdfReader
-    except ImportError as exc:
-        raise SystemExit("pypdf is required on the ingest host (pip install pypdf)") from exc
-    with tempfile.NamedTemporaryFile(suffix=".pdf") as handle:
-        handle.write(data)
-        handle.flush()
-        reader = PdfReader(handle.name)
-        return "\n".join((page.extract_text() or "") for page in reader.pages)
-
-
 def service_headers(service_role_key: str) -> dict[str, str]:
     return {
         "apikey": service_role_key,
@@ -152,7 +168,7 @@ def fetch_existing(
         f"{base_url}/rest/v1/lottery_results"
         f"?state=eq.Florida&game=eq.{urllib.parse.quote(game)}"
         f"&draw=eq.{draw}&result_date=eq.{result_date.isoformat()}"
-        f"&select=id,state,game,draw,result_date,numbers,source&limit=1"
+        f"&select=id,state,game,draw,result_date,numbers,source,created_at&limit=1"
     )
     request = urllib.request.Request(query, headers=service_headers(service_role_key))
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -173,19 +189,56 @@ def insert_row(base_url: str, service_role_key: str, row: FloridaDrawResult) -> 
         response.read()
 
 
-def replace_row(base_url: str, service_role_key: str, existing_id: str, row: FloridaDrawResult) -> None:
+def replace_sample_row(
+    base_url: str,
+    service_role_key: str,
+    existing: dict[str, object],
+    row: FloridaDrawResult,
+) -> str:
+    """Replace a sample row with official data.
+
+    Re-reads before PATCH so a concurrently verified official row cannot be
+    overwritten. Updates created_at so the existing timestamp field reflects
+    official ingestion time (no schema migration).
+    """
+    existing_id = str(existing["id"])
+    refreshed = fetch_existing(
+        base_url,
+        service_role_key,
+        game=row.game,
+        draw=row.draw,
+        result_date=row.result_date,
+    )
+    if refreshed is None:
+        insert_row(base_url, service_role_key, row)
+        return "inserted"
+    if not is_sample_source(str(refreshed.get("source") or "")):
+        return "conflict"
+    if str(refreshed.get("id")) != existing_id:
+        return "conflict"
+
     payload = {
         "numbers": list(row.numbers),
         "source": row.source,
+        # Reuse created_at as the only available ingestion timestamp field.
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     request = urllib.request.Request(
         f"{base_url}/rest/v1/lottery_results?id=eq.{urllib.parse.quote(existing_id)}",
         data=json.dumps(payload).encode("utf-8"),
-        headers={**service_headers(service_role_key), "Prefer": "return=minimal"},
+        headers={**service_headers(service_role_key), "Prefer": "return=representation"},
         method="PATCH",
     )
     with urllib.request.urlopen(request, timeout=30) as response:
-        response.read()
+        body = response.read().decode("utf-8")
+    updated = json.loads(body) if body else []
+    if not updated:
+        # Row disappeared or filter matched nothing — fail closed for this write.
+        raise RuntimeError("sample replace matched no row")
+    updated_source = str((updated[0] or {}).get("source") or "")
+    if is_sample_source(updated_source):
+        raise RuntimeError("sample replace did not persist official source")
+    return "replaced_sample"
 
 
 def persist_results(
@@ -221,12 +274,26 @@ def persist_results(
             elif action == "unchanged":
                 stats["unchanged"] += 1
             elif action == "replace_sample":
-                replace_row(base_url, service_role_key, str(existing["id"]), row)
-                stats["replaced_sample"] += 1
-                log(
-                    f"replaced_sample Florida {row.game} {row.draw} {row.result_date.isoformat()} "
-                    f"numbers={''.join(row.numbers)}"
-                )
+                assert existing is not None
+                outcome = replace_sample_row(base_url, service_role_key, existing, row)
+                if outcome == "replaced_sample":
+                    stats["replaced_sample"] += 1
+                    log(
+                        f"replaced_sample Florida {row.game} {row.draw} "
+                        f"{row.result_date.isoformat()} numbers={''.join(row.numbers)}"
+                    )
+                elif outcome == "inserted":
+                    stats["inserted"] += 1
+                    log(
+                        f"inserted Florida {row.game} {row.draw} {row.result_date.isoformat()} "
+                        f"numbers={''.join(row.numbers)} fireball={row.fireball}"
+                    )
+                else:
+                    stats["conflicts"] += 1
+                    log(
+                        f"conflict Florida {row.game} {row.draw} {row.result_date.isoformat()} "
+                        f"(sample replace aborted; row is no longer sample)"
+                    )
             else:
                 stats["conflicts"] += 1
                 log(
@@ -240,32 +307,98 @@ def persist_results(
     return stats
 
 
-def load_official_game(game: str) -> list[FloridaDrawResult]:
+def load_official_game(game: str) -> tuple[list[FloridaDrawResult], list]:
     url = OFFICIAL_PICK3_URL if game == "Pick 3" else OFFICIAL_PICK4_URL
-    log(f"fetching {game} from official PDF")
-    text = pdf_to_text(fetch_pdf_bytes(url))
-    return parse_history_text(game, text)
+    log(f"fetching {game} from official session-labeled PDF")
+    outcome = parse_session_labeled_pdf(game, fetch_pdf_bytes(url))
+    if outcome.conflicts:
+        for conflict in outcome.conflicts:
+            log(
+                f"source_conflict {conflict.game} {conflict.draw} "
+                f"{conflict.result_date.isoformat()} "
+                f"{''.join(conflict.first)}!={''.join(conflict.second)}"
+            )
+    return outcome.results, outcome.conflicts
 
 
-def select_live_rows(
+def index_results(rows: list[FloridaDrawResult]) -> dict[tuple[date, str, str], FloridaDrawResult]:
+    return {(row.result_date, row.draw, row.game): row for row in rows}
+
+
+def select_rows_for_slots(
+    available: dict[tuple[date, str, str], FloridaDrawResult],
+    slots: list[tuple[date, str, str]],
+) -> tuple[list[FloridaDrawResult], list[tuple[date, str, str]]]:
+    selected: list[FloridaDrawResult] = []
+    missing: list[tuple[date, str, str]] = []
+    for slot in slots:
+        row = available.get(slot)
+        if row is None:
+            missing.append(slot)
+        else:
+            selected.append(row)
+    return selected, missing
+
+
+def session_completeness(
+    available: dict[tuple[date, str, str], FloridaDrawResult],
+    *,
+    day: date,
+    draw: str,
+) -> dict[str, object]:
+    present = [game for game in FLORIDA_GAMES if (day, draw, game) in available]
+    return {
+        "result_date": day.isoformat(),
+        "draw": draw,
+        "games_present": present,
+        "complete": present == list(FLORIDA_GAMES),
+    }
+
+
+def select_live_and_recovery_rows(
     pick3: list[FloridaDrawResult],
     pick4: list[FloridaDrawResult],
     *,
     session: str | None,
     now: datetime,
-) -> list[FloridaDrawResult]:
-    target_session = session or expected_session_for_now(now)
-    if target_session is None:
-        log("outside Florida Midday/Evening publish windows; nothing to live-ingest")
-        return []
-    today = now.astimezone(FLORIDA_TZ).date()
-    selected: list[FloridaDrawResult] = []
-    for row in pick3 + pick4:
-        if row.result_date == today and row.draw == target_session:
-            selected.append(row)
-    if not selected:
-        log(f"awaiting official publication for Florida {today.isoformat()} {target_session}")
-    return selected
+    lookback_days: int,
+) -> tuple[list[FloridaDrawResult], dict[str, object]]:
+    available = index_results(pick3 + pick4)
+    slots = recent_recovery_slots(lookback_days=lookback_days, now=now)
+    if session:
+        today = now.astimezone(FLORIDA_TZ).date()
+        forced = [(today, session, game) for game in FLORIDA_GAMES]
+        for slot in forced:
+            if slot not in slots:
+                slots.append(slot)
+
+    selected, missing = select_rows_for_slots(available, slots)
+    sessions = sorted({(day, draw) for day, draw, _game in slots})
+    completeness = [
+        session_completeness(available, day=day, draw=draw) for day, draw in sessions
+    ]
+    incomplete = [item for item in completeness if not item["complete"]]
+    meta = {
+        "slots_requested": len(slots),
+        "slots_available": len(selected),
+        "missing": [
+            {"result_date": day.isoformat(), "draw": draw, "game": game}
+            for day, draw, game in missing
+        ],
+        "incomplete_sessions": incomplete,
+        "publish_window_session": session or expected_session_for_now(now),
+    }
+    if missing:
+        log(
+            "awaiting_or_missing "
+            + ", ".join(f"{m['result_date']} {m['draw']} {m['game']}" for m in meta["missing"][:12])
+        )
+    for item in incomplete:
+        log(
+            f"session_incomplete {item['result_date']} {item['draw']} "
+            f"games_present={item['games_present']}"
+        )
+    return selected, meta
 
 
 def select_backfill_rows(
@@ -274,61 +407,131 @@ def select_backfill_rows(
     *,
     days: int,
     now: datetime,
-) -> list[FloridaDrawResult]:
-    # A completed day needs all four Florida slots.
-    p3 = filter_completed_days(pick3, completed_days=days * 2, now=now)  # temporary wide pool
-    p4 = filter_completed_days(pick4, completed_days=days * 2, now=now)
-    p3_dates = {row.result_date for row in p3 if row.draw == "Midday"} & {
-        row.result_date for row in p3 if row.draw == "Evening"
-    }
-    p4_dates = {row.result_date for row in p4 if row.draw == "Midday"} & {
-        row.result_date for row in p4 if row.draw == "Evening"
-    }
-    complete = sorted(p3_dates & p4_dates, reverse=True)[:days]
-    wanted = set(complete)
-    rows = [row for row in p3 + p4 if row.result_date in wanted]
+) -> tuple[list[FloridaDrawResult], dict[str, object]]:
+    target_days = previous_completed_calendar_days(days=days, now=now)
+    expected = expected_florida_slots(target_days)
+    available = index_results(pick3 + pick4)
+    selected, missing = select_rows_for_slots(available, expected)
+    report = coverage_report(expected=expected, available=selected)
     log(
-        f"backfill selected {len(complete)} completed days "
-        f"({len(rows)} slots); dates={[d.isoformat() for d in complete]}"
+        "backfill_target "
+        f"days={[d.isoformat() for d in target_days]} "
+        f"expected={report['expected_slots']} "
+        f"verified={report['verified_slots']} "
+        f"missing={len(report['missing_slots'])}"
     )
-    return rows
+    if report["missing_slots"]:
+        log(
+            "backfill_missing "
+            + ", ".join(
+                f"{m['result_date']} {m['draw']} {m['game']}"
+                for m in report["missing_slots"][:16]
+            )
+        )
+    return selected, report
 
 
 def run_once(args: argparse.Namespace) -> int:
     base_url, service_key = resolve_config()
     now = datetime.now(FLORIDA_TZ)
-    pick3 = load_official_game("Pick 3")
-    pick4 = load_official_game("Pick 4")
+
+    source_conflicts = 0
+    try:
+        pick3, conflicts3 = load_official_game("Pick 3")
+        pick4, conflicts4 = load_official_game("Pick 4")
+        source_conflicts = len(conflicts3) + len(conflicts4)
+    except Exception as exc:  # noqa: BLE001
+        log(f"source_failure: {exc}")
+        if args.wait_for_publication and not args.backfill_days:
+            return 2
+        return 1
+
     if args.backfill_days:
-        rows = select_backfill_rows(pick3, pick4, days=args.backfill_days, now=now)
+        rows, report = select_backfill_rows(
+            pick3, pick4, days=args.backfill_days, now=now
+        )
     else:
-        rows = select_live_rows(pick3, pick4, session=args.session, now=now)
-        if not rows and args.wait_for_publication:
-            return 2  # signal retry
-    stats = persist_results(base_url, service_key, rows)
+        rows, meta = select_live_and_recovery_rows(
+            pick3,
+            pick4,
+            session=args.session,
+            now=now,
+            lookback_days=args.recovery_lookback_days,
+        )
+        report = meta
+
+    try:
+        stats = persist_results(base_url, service_key, rows)
+    except Exception as exc:  # noqa: BLE001
+        log(f"database_failure: {exc}")
+        if args.wait_for_publication and not args.backfill_days:
+            return 2
+        return 1
+
+    if args.backfill_days:
+        final_report = coverage_report(
+            expected=expected_florida_slots(
+                previous_completed_calendar_days(days=args.backfill_days, now=now)
+            ),
+            available=rows,
+            persist_stats=stats,
+        )
+        log(
+            "backfill_coverage "
+            + " ".join(
+                f"{key}={final_report[key]}"
+                for key in (
+                    "expected_slots",
+                    "verified_slots",
+                    "conflicting_slots",
+                    "failed_writes",
+                    "complete",
+                )
+            )
+        )
+        report = final_report
+
     log(
         "run_complete "
         + " ".join(f"{key}={value}" for key, value in stats.items())
-        + f" conflicts={stats['conflicts']}"
+        + f" source_conflicts={source_conflicts}"
     )
-    if stats["conflicts"] or stats["failed"]:
+
+    if source_conflicts or stats["conflicts"] or stats["failed"]:
         return 1
-    if args.backfill_days and stats["retrieved"] < args.backfill_days * 4:
-        log(
-            f"backfill incomplete: retrieved {stats['retrieved']} slots, "
-            f"expected {args.backfill_days * 4}"
-        )
-        return 1
+    if args.backfill_days:
+        if not report.get("complete"):
+            return 1
+        return 0
+
+    # Live/recovery: retry while publish-window targets remain missing.
+    missing = report.get("missing") or []
+    publish_session = report.get("publish_window_session")
+    if args.wait_for_publication and publish_session:
+        today = now.astimezone(FLORIDA_TZ).date()
+        waiting = [
+            item
+            for item in missing
+            if item["result_date"] == today.isoformat() and item["draw"] == publish_session
+        ]
+        if waiting:
+            return 2
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backfill-days", type=int, default=0, help="Upsert N fully completed Florida days")
+    parser.add_argument("--backfill-days", type=int, default=0, help="Upsert previous N completed Florida calendar days")
     parser.add_argument("--session", choices=["Midday", "Evening"], default=None)
     parser.add_argument("--wait-for-publication", action="store_true")
     parser.add_argument("--retries", type=int, default=MAX_RETRIES)
     parser.add_argument("--retry-sleep-seconds", type=int, default=RETRY_SLEEP_SECONDS)
+    parser.add_argument(
+        "--recovery-lookback-days",
+        type=int,
+        default=DEFAULT_RECOVERY_LOOKBACK_DAYS,
+        help="Also recover missing due slots within this many past calendar days",
+    )
     parser.add_argument("--lock-file", default=os.environ.get("BOULIO_LOTTERY_INGEST_LOCK", DEFAULT_LOCK))
     parser.add_argument("--dry-parse-only", action="store_true", help="Fetch/parse only; no database writes")
     args = parser.parse_args(argv)
@@ -336,10 +539,14 @@ def main(argv: list[str] | None = None) -> int:
     lock = acquire_lock(args.lock_file)
     try:
         if args.dry_parse_only:
-            pick3 = load_official_game("Pick 3")
-            pick4 = load_official_game("Pick 4")
-            log(f"parsed pick3={len(pick3)} pick4={len(pick4)} newest={pick3[0].result_date if pick3 else None}")
-            return 0
+            pick3, c3 = load_official_game("Pick 3")
+            pick4, c4 = load_official_game("Pick 4")
+            log(
+                f"parsed pick3={len(pick3)} pick4={len(pick4)} "
+                f"source_conflicts={len(c3)+len(c4)} "
+                f"newest={pick3[0].result_date if pick3 else None}"
+            )
+            return 1 if (c3 or c4) else 0
 
         attempts = max(1, args.retries if args.wait_for_publication and not args.backfill_days else 1)
         last_code = 1

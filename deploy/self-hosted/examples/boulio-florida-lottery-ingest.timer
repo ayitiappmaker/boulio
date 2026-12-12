@@ -3,10 +3,19 @@ Description=Run Florida lottery ingest after Midday and Evening publication wind
 
 [Timer]
 # Official Florida times: Midday 1:30 PM ET, Evening 9:45 PM ET.
-# America/New_York tracks daylight saving automatically.
-Timezone=America/New_York
-OnCalendar=*-*-* 13:35:00
-OnCalendar=*-*-* 21:50:00
+# Timezone is embedded in each OnCalendar expression (standalone timer timezone keys are not portable).
+# Persistent=true recovers missed runs outside the immediate publication window; each run
+# also backfills a bounded recent due-slot window.
+OnCalendar=*-*-* 13:32:00 America/New_York
+OnCalendar=*-*-* 13:35:00 America/New_York
+OnCalendar=*-*-* 13:38:00 America/New_York
+OnCalendar=*-*-* 13:41:00 America/New_York
+OnCalendar=*-*-* 13:45:00 America/New_York
+OnCalendar=*-*-* 21:47:00 America/New_York
+OnCalendar=*-*-* 21:50:00 America/New_York
+OnCalendar=*-*-* 21:53:00 America/New_York
+OnCalendar=*-*-* 21:56:00 America/New_York
+OnCalendar=*-*-* 22:00:00 America/New_York
 Persistent=true
 Unit=boulio-florida-lottery-ingest.service
 

@@ -10,4 +10,4 @@ Group=root
 WorkingDirectory=/usr/local/lib/boulio-lottery
 Environment=BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted
 Environment=BOULIO_LOTTERY_INGEST_LOCK=/run/boulio-florida-lottery-ingest.lock
-ExecStart=/usr/local/lib/boulio-lottery/florida_lottery_ingest.py --backfill-days 7
+ExecStart=/usr/local/lib/boulio-lottery/venv/bin/python /usr/local/lib/boulio-lottery/florida_lottery_ingest.py --backfill-days 7

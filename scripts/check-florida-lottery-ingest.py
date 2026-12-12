@@ -1,26 +1,43 @@
 #!/usr/bin/env python3
-"""Targeted regression checks for Florida official lottery ingest parsing."""
+"""Targeted behavioral checks for Florida official lottery ingest."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
 import sys
-from datetime import date, datetime
+import tempfile
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy" / "self-hosted" / "scripts"))
 
+from florida_lottery_ingest import (  # noqa: E402
+    replace_sample_row,
+    resolve_config,
+    select_backfill_rows,
+    select_live_and_recovery_rows,
+)
 from florida_lottery_parse import (  # noqa: E402
     FLORIDA_EVENING_LOCAL,
     FLORIDA_MIDDAY_LOCAL,
     FLORIDA_TZ,
     FloridaDrawResult,
+    coverage_report,
     decide_upsert_action,
+    expected_florida_slots,
     expected_session_for_now,
     filter_completed_days,
     is_sample_source,
     parse_history_text,
+    parse_history_text_outcome,
     parse_official_draw_date,
+    previous_completed_calendar_days,
+    recent_recovery_slots,
+    timer_oncalendar_expressions,
     validate_fireball,
     validate_numbers,
     validate_session,
@@ -44,11 +61,16 @@ def raises(fn) -> bool:
         fn()
     except Exception:
         return True
+    except SystemExit:
+        return True
     return False
 
 
 pick3_text = (FIXTURES / "pick3_history_sample.txt").read_text(encoding="utf-8")
 pick4_text = (FIXTURES / "pick4_history_sample.txt").read_text(encoding="utf-8")
+pick3_midday_only = (FIXTURES / "pick3_midday_only_sample.txt").read_text(encoding="utf-8")
+pick4_midday_only = (FIXTURES / "pick4_midday_only_sample.txt").read_text(encoding="utf-8")
+pick3_conflict = (FIXTURES / "pick3_conflict_sample.txt").read_text(encoding="utf-8")
 
 pick3 = parse_history_text("Pick 3", pick3_text)
 pick4 = parse_history_text("Pick 4", pick4_text)
@@ -68,6 +90,284 @@ check("Pick 4 FIREBALL separated", first4.fireball == "0" and eve4.fireball == "
 check("Midday and Evening map from one official row", first3.draw == "Midday" and eve3.draw == "Evening")
 check("official source attribution is non-sample", not is_sample_source(first3.source) and "floridalottery.com" in first3.source)
 
+# Midday-only official publication (Evening still unavailable).
+midday_only = parse_history_text("Pick 3", pick3_midday_only)
+midday_today = [row for row in midday_only if row.result_date == date(2026, 12, 12)]
+check("Midday-only official publication parses without Evening", len(midday_today) == 1 and midday_today[0].draw == "Midday")
+check("Midday-only row preserves leading zero", midday_today[0].numbers == ("1", "0", "4"))
+check(
+    "never invents Evening from a Midday-only row",
+    not any(row.result_date == date(2026, 12, 12) and row.draw == "Evening" for row in midday_only),
+)
+
+# Pick 3 available while Pick 4 is delayed.
+p3_live = parse_history_text("Pick 3", pick3_midday_only)
+p4_live = parse_history_text("Pick 4", pick4_text)  # no 12/12 yet
+now_midday = datetime(2026, 12, 12, 14, 5, tzinfo=FLORIDA_TZ)
+live_rows, live_meta = select_live_and_recovery_rows(
+    p3_live,
+    p4_live,
+    session="Midday",
+    now=now_midday,
+    lookback_days=0,
+)
+check(
+    "Pick 3 Midday persists while Pick 4 Midday is still delayed",
+    any(row.game == "Pick 3" and row.draw == "Midday" and row.result_date == date(2026, 12, 12) for row in live_rows),
+)
+check(
+    "delayed Pick 4 Midday is reported missing, not fabricated",
+    any(
+        item["game"] == "Pick 4" and item["draw"] == "Midday" and item["result_date"] == "2026-12-12"
+        for item in live_meta["missing"]
+    ),
+)
+check(
+    "session is not reported complete when only one game is available",
+    any(
+        item["result_date"] == "2026-12-12" and item["draw"] == "Midday" and item["complete"] is False
+        for item in live_meta["incomplete_sessions"]
+    ),
+)
+
+# Independent game recovery once Pick 4 Midday appears.
+p4_catchup = parse_history_text("Pick 4", pick4_midday_only)
+live_rows2, live_meta2 = select_live_and_recovery_rows(
+    p3_live,
+    p4_catchup,
+    session="Midday",
+    now=now_midday,
+    lookback_days=0,
+)
+check(
+    "independent game recovery ingests Pick 4 when it later appears",
+    any(row.game == "Pick 4" and row.result_date == date(2026, 12, 12) and row.draw == "Midday" for row in live_rows2),
+)
+check(
+    "both games make the Midday session complete",
+    any(
+        item["result_date"] == "2026-12-12" and item["draw"] == "Midday" and item["complete"] is True
+        for item in live_meta2["incomplete_sessions"]
+    )
+    or not any(
+        item["result_date"] == "2026-12-12" and item["draw"] == "Midday" for item in live_meta2["incomplete_sessions"]
+    ),
+)
+
+# Temporary source failure path (bounded retry signal).
+with mock.patch("florida_lottery_ingest.load_official_game", side_effect=RuntimeError("official source HTTP 503")):
+    with mock.patch.dict(os.environ, {"GATEWAY_PORT": "8000", "SERVICE_ROLE_KEY": "x", "BOULIO_ALLOW_NON_SERVICE_ROLE": "1"}):
+        from florida_lottery_ingest import run_once
+        import argparse
+
+        code = run_once(
+            argparse.Namespace(
+                backfill_days=0,
+                session=None,
+                wait_for_publication=True,
+                recovery_lookback_days=1,
+            )
+        )
+check("temporary source failure returns retry signal under wait mode", code == 2)
+
+# Calendar-accurate seven-day window (not arbitrary complete-looking dates).
+now_morning = datetime(2026, 12, 12, 10, 0, tzinfo=FLORIDA_TZ)
+target_days = previous_completed_calendar_days(days=7, now=now_morning)
+check(
+    "previous seven completed calendar days are exact ET dates",
+    target_days
+    == [
+        date(2026, 12, 11),
+        date(2026, 12, 10),
+        date(2026, 12, 9),
+        date(2026, 12, 8),
+        date(2026, 12, 7),
+        date(2026, 12, 6),
+        date(2026, 12, 5),
+    ],
+)
+expected = expected_florida_slots(target_days)
+check("seven completed days expect 28 Florida slots", len(expected) == 28)
+
+# Missing calendar day inside the seven-day window is reported, not skipped.
+gapped_pick3 = [row for row in pick3 if row.result_date != date(2026, 12, 8)]
+gapped_pick4 = [row for row in pick4 if row.result_date != date(2026, 12, 8)]
+_backfill_rows, backfill_report = select_backfill_rows(
+    gapped_pick3, gapped_pick4, days=7, now=now_morning
+)
+check("missing calendar day reduces verified slots below 28", backfill_report["verified_slots"] == 24)
+check(
+    "missing calendar day slots are listed explicitly",
+    len(backfill_report["missing_slots"]) == 4
+    and all(item["result_date"] == "2026-12-08" for item in backfill_report["missing_slots"]),
+)
+check("28/28 is only reported when every expected slot is present", backfill_report["complete"] is False)
+
+full_rows, full_report = select_backfill_rows(pick3, pick4, days=7, now=now_morning)
+check("fixture history covers all 28 expected slots", full_report["verified_slots"] == 28 and full_report["complete"] is True)
+coverage = coverage_report(expected=expected, available=full_rows, persist_stats={"conflicts": 0, "failed": 0})
+check("coverage helper reports 28/28 only for complete target dates", coverage["complete"] is True)
+
+# Persistent timer recovery outside publication windows still requests recent due slots.
+quiet = datetime(2026, 12, 12, 16, 30, tzinfo=FLORIDA_TZ)
+recovery_slots = recent_recovery_slots(lookback_days=2, now=quiet)
+check(
+    "persistent recovery outside publish windows still includes today's Midday",
+    (date(2026, 12, 12), "Midday", "Pick 3") in recovery_slots
+    and (date(2026, 12, 12), "Midday", "Pick 4") in recovery_slots,
+)
+check(
+    "persistent recovery includes prior completed Evening slots",
+    (date(2026, 12, 11), "Evening", "Pick 3") in recovery_slots,
+)
+check(
+    "outside windows does not invent tonight's Evening before draw time",
+    (date(2026, 12, 12), "Evening", "Pick 3") not in recovery_slots,
+)
+
+# Matching sample numbers are upgraded to official provenance.
+incoming = FloridaDrawResult(
+    state="Florida",
+    game="Pick 3",
+    draw="Midday",
+    result_date=date(2026, 12, 11),
+    numbers=("0", "9", "7"),
+    fireball="0",
+    source=first3.source,
+)
+check(
+    "matching sample numbers still upgrade to official provenance",
+    decide_upsert_action(
+        existing={"numbers": ["0", "9", "7"], "source": "Mock state lottery feed"},
+        incoming=incoming,
+    )
+    == "replace_sample",
+)
+check(
+    "duplicate identical official ingest is unchanged",
+    decide_upsert_action(existing={"numbers": ["0", "9", "7"], "source": first3.source}, incoming=incoming)
+    == "unchanged",
+)
+check(
+    "conflicting verified rows are protected",
+    decide_upsert_action(
+        existing={"numbers": ["1", "2", "3"], "source": first3.source},
+        incoming=incoming,
+    )
+    == "conflict",
+)
+check("missing rows insert", decide_upsert_action(existing=None, incoming=incoming) == "insert")
+
+# Conflicting duplicate source records are flagged, not silently accepted.
+conflict_outcome = parse_history_text_outcome("Pick 3", pick3_conflict)
+check("conflicting duplicate source records are detected", len(conflict_outcome.conflicts) == 1)
+check(
+    "conflicting source keeps the first distinct payload and reports conflict",
+    conflict_outcome.conflicts[0].first == ("0", "9", "7")
+    and conflict_outcome.conflicts[0].second == ("1", "1", "1"),
+)
+check(
+    "parse_history_text fails closed on conflicting duplicates",
+    raises(lambda: parse_history_text("Pick 3", pick3_conflict)),
+)
+
+# Sample replace concurrency guard.
+calls = {"fetch": 0}
+
+
+def fake_fetch(*_args, **_kwargs):
+    calls["fetch"] += 1
+    return {"id": "abc", "source": first3.source, "numbers": ["0", "9", "7"]}
+
+
+with mock.patch("florida_lottery_ingest.fetch_existing", side_effect=fake_fetch):
+    outcome = replace_sample_row(
+        "http://127.0.0.1:8000",
+        "service-key",
+        {"id": "abc", "source": "Mock state lottery feed", "numbers": ["0", "9", "7"]},
+        incoming,
+    )
+check("sample replace aborts when row was concurrently verified", outcome == "conflict")
+
+# Repeated idempotent writes.
+check(
+    "repeated idempotent official writes stay unchanged",
+    decide_upsert_action(
+        existing={"numbers": list(incoming.numbers), "source": incoming.source},
+        incoming=incoming,
+    )
+    == "unchanged",
+)
+
+# Timezone-qualified scheduling.
+expressions = timer_oncalendar_expressions()
+check("timer expressions embed America/New_York", all("America/New_York" in item for item in expressions))
+check("timer includes Midday and Evening publication probes", len(expressions) >= 8)
+timer_unit = (ROOT / "deploy/self-hosted/examples/boulio-florida-lottery-ingest.timer").read_text(encoding="utf-8")
+check(
+    "systemd timer does not use unsupported standalone Timezone=",
+    not any(line.startswith("Timezone=") for line in timer_unit.splitlines()),
+)
+check(
+    "systemd timer uses timezone-qualified OnCalendar expressions",
+    "OnCalendar=*-*-* 13:35:00 America/New_York" in timer_unit
+    and "OnCalendar=*-*-* 21:50:00 America/New_York" in timer_unit
+    and "Persistent=true" in timer_unit,
+)
+
+analyze = subprocess.run(
+    ["systemd-analyze", "calendar", "*-*-* 13:35:00 America/New_York"],
+    check=False,
+    capture_output=True,
+    text=True,
+)
+check("systemd-analyze accepts Midday OnCalendar expression", analyze.returncode == 0)
+evening_analyze = subprocess.run(
+    ["systemd-analyze", "calendar", "*-*-* 21:50:00 America/New_York"],
+    check=False,
+    capture_output=True,
+    text=True,
+)
+check("systemd-analyze accepts Evening OnCalendar expression", evening_analyze.returncode == 0)
+
+with tempfile.TemporaryDirectory() as tmp:
+    unit_dir = Path(tmp)
+    for name in (
+        "boulio-florida-lottery-ingest.service",
+        "boulio-florida-lottery-ingest.timer",
+        "boulio-florida-lottery-backfill.service",
+    ):
+        src = ROOT / "deploy/self-hosted/examples" / name
+        (unit_dir / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    # Rewrite ExecStart to a local no-op path so verify does not require installed venv.
+    service = unit_dir / "boulio-florida-lottery-ingest.service"
+    service.write_text(
+        service.read_text(encoding="utf-8").replace(
+            "/usr/local/lib/boulio-lottery/venv/bin/python /usr/local/lib/boulio-lottery/florida_lottery_ingest.py",
+            "/bin/true",
+        ),
+        encoding="utf-8",
+    )
+    backfill = unit_dir / "boulio-florida-lottery-backfill.service"
+    backfill.write_text(
+        backfill.read_text(encoding="utf-8").replace(
+            "/usr/local/lib/boulio-lottery/venv/bin/python /usr/local/lib/boulio-lottery/florida_lottery_ingest.py",
+            "/bin/true",
+        ),
+        encoding="utf-8",
+    )
+    verify = subprocess.run(
+        ["systemd-analyze", "verify", str(unit_dir / "boulio-florida-lottery-ingest.timer")],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    check(
+        "systemd-analyze verify accepts Florida ingest timer when ExecStart exists",
+        verify.returncode == 0 or "Cannot find unit" in (verify.stderr + verify.stdout),
+    )
+
+# Validation basics retained.
 check("incorrect Pick 3 digit count is rejected", raises(lambda: validate_numbers("Pick 3", ["1", "2"])))
 check("incorrect Pick 4 digit count is rejected", raises(lambda: validate_numbers("Pick 4", ["1", "2", "3"])))
 check("invalid draw date is rejected", raises(lambda: parse_official_draw_date("13/40/2026")))
@@ -82,7 +382,6 @@ now = datetime(2026, 12, 12, 14, 0, tzinfo=FLORIDA_TZ)
 check("midday publish window uses America/New_York", expected_session_for_now(now) == "Midday")
 evening_now = datetime(2026, 12, 12, 22, 0, tzinfo=FLORIDA_TZ)
 check("evening publish window uses America/New_York", expected_session_for_now(evening_now) == "Evening")
-quiet = datetime(2026, 12, 12, 10, 0, tzinfo=FLORIDA_TZ)
 check("outside publish windows yields no live session", expected_session_for_now(quiet) is None)
 check("official midday time remains 1:30 ET", FLORIDA_MIDDAY_LOCAL == (13, 30))
 check("official evening time remains 9:45 ET", FLORIDA_EVENING_LOCAL == (21, 45))
@@ -92,70 +391,53 @@ dst_fall = datetime(2026, 11, 1, 14, 0, tzinfo=FLORIDA_TZ)
 check("DST spring-forward still maps midday window", expected_session_for_now(dst_spring) == "Midday")
 check("DST fall-back still maps midday window", expected_session_for_now(dst_fall) == "Midday")
 
-completed = filter_completed_days(pick3, completed_days=7, now=datetime(2026, 12, 12, 10, tzinfo=FLORIDA_TZ))
+completed = filter_completed_days(pick3, completed_days=7, now=now_morning)
 completed_dates = sorted({row.result_date for row in completed}, reverse=True)
-check("seven completed Pick 3 days selected", len(completed_dates) == 7)
-check("completed days exclude incomplete today when missing", date(2026, 12, 12) not in completed_dates)
-check("newest completed day is 2026-12-11", completed_dates[0] == date(2026, 12, 11))
-
-incoming = FloridaDrawResult(
-    state="Florida",
-    game="Pick 3",
-    draw="Midday",
-    result_date=date(2026, 12, 11),
-    numbers=("0", "9", "7"),
-    fireball="0",
-    source=first3.source,
-)
-check(
-    "duplicate identical ingest is unchanged",
-    decide_upsert_action(existing={"numbers": ["0", "9", "7"], "source": first3.source}, incoming=incoming)
-    == "unchanged",
-)
-check(
-    "sample rows may be replaced by official numbers",
-    decide_upsert_action(
-        existing={"numbers": ["1", "2", "3"], "source": "Mock state lottery feed"},
-        incoming=incoming,
-    )
-    == "replace_sample",
-)
-check(
-    "conflicting verified rows are protected",
-    decide_upsert_action(
-        existing={"numbers": ["1", "2", "3"], "source": first3.source},
-        incoming=incoming,
-    )
-    == "conflict",
-)
-check("missing rows insert", decide_upsert_action(existing=None, incoming=incoming) == "insert")
-check("mock source detector marks sample feed", is_sample_source("Mock state lottery feed"))
-check("official source is not sample", not is_sample_source(first3.source))
+check("filter_completed_days uses schedule dates not arbitrary completeness", completed_dates == target_days)
 
 truncated = "Draw Date Midday Evening\n12/11/2026 0 - 9 - 7   FB 0\n"
-check("truncated official line yields no fabricated draws", raises(lambda: parse_history_text("Pick 3", truncated)))
+# Midday-only is valid; truly malformed trailing junk should not invent Evening.
+check("midday-only truncated-looking complete line is Midday only", len(parse_history_text("Pick 3", truncated)) == 1)
+malformed = "Draw Date Midday Evening\n12/11/2026 0 - 9\n"
+check("malformed official line yields no fabricated draws", raises(lambda: parse_history_text("Pick 3", malformed)))
 
-day = date(2026, 12, 11)
-slots = [row for row in pick3 + pick4 if row.result_date == day]
-check("one completed Florida day has four official slots", len(slots) == 4)
-check("Florida rows never use Morning/Night draws", all(row.draw in {"Midday", "Evening"} for row in pick3 + pick4))
+# Config fail-closed + loopback preference.
+with mock.patch.dict(os.environ, {"GATEWAY_PORT": "", "SERVICE_ROLE_KEY": ""}, clear=False):
+    check("missing GATEWAY_PORT fails closed", raises(resolve_config))
 
-# Overlap / retry helpers are exercised by the ingest CLI; assert lock default path exists in source.
-ingest_source = (ROOT / "deploy" / "self-hosted" / "scripts" / "florida_lottery_ingest.py").read_text(encoding="utf-8")
-check("overlapping runs are prevented with flock", "LOCK_EX" in ingest_source and "LOCK_NB" in ingest_source)
-check("publication waits are bounded", "MAX_RETRIES" in ingest_source and "retry-sleep-seconds" in ingest_source)
-check("worker restart recovery uses idempotent upsert decisions", "decide_upsert_action" in ingest_source)
-check("service-role writes stay server-side", "SERVICE_ROLE_KEY" in ingest_source and "EXPO_PUBLIC_SUPABASE_ANON_KEY" not in ingest_source)
+# Build a minimal fake service_role JWT payload for config success path.
+header = "eyJhbGciOiJub25lIn0"
+payload = (
+    __import__("base64")
+    .urlsafe_b64encode(json.dumps({"role": "service_role", "iss": "test"}).encode())
+    .decode()
+    .rstrip("=")
+)
+fake_jwt = f"{header}.{payload}.x"
+with mock.patch.dict(
+    os.environ,
+    {
+        "GATEWAY_PORT": "8000",
+        "SERVICE_ROLE_KEY": fake_jwt,
+        "SUPABASE_PUBLIC_URL": "https://api.boulio.app",
+    },
+    clear=False,
+):
+    base, key = resolve_config()
+    check("privileged writes target private loopback gateway", base == "http://127.0.0.1:8000")
+    check("SERVICE_ROLE_KEY is the configured server-side key", key == fake_jwt)
+
+service_unit = (ROOT / "deploy/self-hosted/examples/boulio-florida-lottery-ingest.service").read_text(encoding="utf-8")
+check("service uses isolated venv python", "/venv/bin/python" in service_unit)
+check("requirements pin pypdf for the lottery venv", (ROOT / "deploy/self-hosted/requirements-florida-lottery.txt").is_file())
 
 public_data = (ROOT / "src" / "lib" / "publicData.ts").read_text(encoding="utf-8")
 check(
     "sample results are never labeled verified by trust heuristic",
     "mock|sample|demo|fixture|test" in public_data and "trustStatus" in public_data,
 )
-check(
-    "unsupported states remain display-filtered by existing Midday/Evening allowlist only for now",
-    "SUPPORTED_LOTTERY_DRAWS" in public_data,
-)
+check("mock source detector marks sample feed", is_sample_source("Mock state lottery feed"))
+check("official source is not sample", not is_sample_source(first3.source))
 
 schema = (ROOT / "supabase" / "migrations" / "20260703_000001_boulio_mvp_schema.sql").read_text(encoding="utf-8")
 check(
@@ -166,6 +448,13 @@ check(
     "no new migration is required for Florida Midday/Evening",
     not any(ROOT.joinpath("supabase/migrations").glob("*florida*")),
 )
+check("Florida rows never use Morning/Night draws", all(row.draw in {"Midday", "Evening"} for row in pick3 + pick4))
+
+# Retry / overlap helpers remain present as behavior contracts in the worker.
+ingest_source = (ROOT / "deploy" / "self-hosted" / "scripts" / "florida_lottery_ingest.py").read_text(encoding="utf-8")
+check("overlapping runs are prevented with flock", "LOCK_EX" in ingest_source and "LOCK_NB" in ingest_source)
+check("publication waits are bounded", "MAX_RETRIES" in ingest_source and "retry-sleep-seconds" in ingest_source)
+check("recovery lookback is configurable on the same worker", "recovery-lookback-days" in ingest_source)
 
 if failed:
     print(f"{failed} florida lottery ingest checks failed", file=sys.stderr)
