@@ -9,6 +9,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -327,6 +328,22 @@ def check_runtime(gateway: Gateway, secrets: list[str]) -> None:
     webhook_secret = gateway.env.get("STRIPE_WEBHOOK_SECRET", "")
     webhook_body = b'{"id":"evt_probe","type":"checkout.session.completed","livemode":false}'
     if webhook_secret:
+        # Current timestamp + deliberately wrong v1 so signature verification fails
+        # after the timestamp window check (not SIGNATURE_TIMESTAMP_INVALID).
+        now_unix = int(time.time())
+        status, headers, payload = gateway.request(
+            "POST",
+            "/functions/v1/stripe-webhook",
+            body=webhook_body,
+            headers={
+                "content-type": "application/json",
+                "stripe-signature": f"t={now_unix},v1=00",
+            },
+        )
+        assert_result("stripe-webhook invalid signature", status, payload, 400, "INVALID_SIGNATURE", secrets)
+        assert_worker("stripe-webhook invalid signature", headers)
+
+        # Expired Stripe timestamp must be rejected before HMAC comparison.
         status, headers, payload = gateway.request(
             "POST",
             "/functions/v1/stripe-webhook",
@@ -336,14 +353,21 @@ def check_runtime(gateway: Gateway, secrets: list[str]) -> None:
                 "stripe-signature": "t=1,v1=00",
             },
         )
-        assert_result("stripe-webhook invalid signature", status, payload, 400, "INVALID_SIGNATURE", secrets)
-        assert_worker("stripe-webhook invalid signature", headers)
+        assert_result(
+            "stripe-webhook expired signature timestamp",
+            status,
+            payload,
+            400,
+            "SIGNATURE_TIMESTAMP_INVALID",
+            secrets,
+        )
+        assert_worker("stripe-webhook expired signature timestamp", headers)
     else:
         status, headers, payload = gateway.request(
             "POST",
             "/functions/v1/stripe-webhook",
             body=b"not-json",
-            headers={"content-type": "application/json", "stripe-signature": "t=1,v1=00"},
+            headers={"content-type": "application/json", "stripe-signature": f"t={int(time.time())},v1=00"},
         )
         assert_result("stripe-webhook missing secret", status, payload, 500, "WEBHOOK_NOT_CONFIGURED", secrets)
         assert_worker("stripe-webhook missing secret", headers)
