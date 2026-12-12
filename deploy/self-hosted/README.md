@@ -315,7 +315,10 @@ web preview address, normally `http://localhost:8081`.
 
 The seeded lottery rows are dated July 2026 and come from a mock feed. The
 results screen shows `Rezilta poko disponib.` for a date that has no
-trustworthy row. Payment stays disabled while Stripe credentials are empty.
+trustworthy row. Official Florida Pick 3 / Pick 4 Midday and Evening ingest is
+documented in `docs/florida-lottery-ingest.md` and stays off until its systemd
+timer is enabled after review. Payment stays disabled while Stripe credentials
+are empty.
 
 ## Authentication redirects
 

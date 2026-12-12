@@ -1,0 +1,15 @@
+[Unit]
+Description=Boulio official Florida lottery result ingest
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/usr/local/lib/boulio-lottery
+Environment=BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted
+Environment=BOULIO_LOTTERY_INGEST_LOCK=/run/boulio-florida-lottery-ingest.lock
+# Live mode: wait briefly after Midday/Evening for official PDF publication, and
+# always recover missing due slots in a bounded recent window.
+ExecStart=/usr/local/lib/boulio-lottery/venv/bin/python /usr/local/lib/boulio-lottery/florida_lottery_ingest.py --wait-for-publication --retries 6 --retry-sleep-seconds 30 --recovery-lookback-days 3
