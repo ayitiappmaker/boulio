@@ -1703,10 +1703,20 @@ export default function TopUpScreen() {
                   </View>
                   {sendPhoneNumber.trim() ? (
                     detectedSendCarrier ? (
-                      <View style={styles.carrierConfirmationRow}>
-                        <Text style={styles.inputLabel}>
-                          {`${copy.carrierSuggested}: ${detectedSendCarrier}`}
-                        </Text>
+                      <View
+                        style={[
+                          styles.carrierDetectedCard,
+                          sendCarrierConfirmed ? styles.carrierDetectedCardConfirmed : null,
+                        ]}>
+                        <View style={styles.carrierDetectedCopy}>
+                          <Text style={styles.carrierDetectedLabel}>{copy.carrierSuggested}</Text>
+                          <Text style={styles.carrierDetectedValue}>{detectedSendCarrier}</Text>
+                          {sendCarrierConfirmed && confirmedSendCarrier === detectedSendCarrier ? (
+                            <Text style={styles.carrierConfirmedNote}>
+                              {`${copy.confirmCarrier}: ${confirmedSendCarrier}`}
+                            </Text>
+                          ) : null}
+                        </View>
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={`${copy.change} ${confirmedSendCarrier ?? detectedSendCarrier}`}
@@ -1736,19 +1746,23 @@ export default function TopUpScreen() {
                     </Text>
                   ) : null}
                   {confirmedSendCarrier && !sendCarrierConfirmed ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        setSendCarrierConfirmation(carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier));
-                      }}
-                      style={styles.carrierChangeButton}>
-                      <Text style={styles.carrierChangeText}>
-                        {copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier)}
-                      </Text>
-                    </Pressable>
+                    <View style={styles.carrierConfirmAction}>
+                      <Text style={styles.carrierConfirmHint}>{copy.confirmCarrier}</Text>
+                      <PrimaryButton
+                        label={copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier)}
+                        onPress={() => {
+                          setSendCarrierConfirmation(
+                            carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier)
+                          );
+                        }}
+                      />
+                    </View>
                   ) : null}
-                  {sendCarrierConfirmed ? (
-                    <Text style={styles.noteText}>{`${copy.confirmCarrier}: ${confirmedSendCarrier}`}</Text>
+                  {sendCarrierConfirmed &&
+                  (!detectedSendCarrier || confirmedSendCarrier !== detectedSendCarrier) ? (
+                    <Text style={styles.carrierConfirmedNote}>
+                      {`${copy.confirmCarrier}: ${confirmedSendCarrier}`}
+                    </Text>
                   ) : null}
                   {isSignedIn && sendRecipientName.trim() && sendPhoneValid && confirmedSendCarrier ? (
                     <RecipientSaveToggle
@@ -2507,6 +2521,55 @@ const styles = StyleSheet.create({
   carrierConfirmationText: {
     flex: 1,
   },
+  carrierDetectedCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
+    borderRadius: Radius.md,
+    borderWidth: 1.5,
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
+  },
+  carrierDetectedCardConfirmed: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
+  },
+  carrierDetectedCopy: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  carrierDetectedLabel: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+    color: Colors.light.muted,
+  },
+  carrierDetectedValue: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+    color: Colors.light.primary,
+  },
+  carrierConfirmAction: {
+    gap: Spacing.sm,
+    paddingTop: Spacing.xs,
+  },
+  carrierConfirmHint: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  carrierConfirmedNote: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.primary,
+    fontWeight: '700',
+  },
   carrierPromptBlock: {
     gap: 4,
     paddingHorizontal: Spacing.md,
@@ -2517,14 +2580,16 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
   },
   carrierChangeButton: {
-    paddingHorizontal: 0,
-    paddingVertical: 4,
+    minHeight: Layout.minTouchTarget,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
   },
   carrierChangeText: {
     fontSize: 14,
     lineHeight: 20,
-    color: Colors.light.text,
-    fontWeight: '600',
+    color: Colors.light.primary,
+    fontWeight: '700',
   },
   backButton: {
     alignSelf: 'flex-start',
