@@ -40,19 +40,6 @@ export type RefundRpcResult = {
   refund_conflict?: string | null;
 } | null;
 
-const PERMANENT_RPC_RESULTS = new Set([
-  'payment_intent_mismatch',
-  'currency_mismatch',
-  'amount_invalid',
-  'invalid_event',
-  'refund_id_required',
-  'payment_intent_required',
-  'refund_exceeds_payment',
-  'invalid_source',
-  'unauthorized',
-  'not_found',
-]);
-
 export function decideRefundNotSucceededYet(): RefundWebhookDecision {
   return { kind: 'ack', status: 200, code: 'IGNORED', message: 'Refund not succeeded yet.' };
 }
@@ -130,24 +117,13 @@ export function decideRefundRpcOutcome(input: {
     };
   }
 
-  if (PERMANENT_RPC_RESULTS.has(result)) {
-    return {
-      kind: 'ack',
-      status: 200,
-      code: result.toUpperCase(),
-      body: {
-        order_id: input.data?.order_id ?? input.orderId ?? null,
-        refunded_amount_usd: input.data?.refunded_amount_usd ?? null,
-        payment_status: input.data?.payment_status ?? null,
-      },
-    };
-  }
-
-  // Unexpected / unresolved results must retry so Stripe does not drop the event.
+  // Legitimate Stripe refunds that remain unreconciled must retry (503), not
+  // silently acknowledge. Includes not_found, payment_intent_mismatch,
+  // refund_exceeds_payment, and any other unresolved RPC outcome.
   return {
     kind: 'retry',
     status: 503,
-    code: 'REFUND_RPC_UNEXPECTED',
+    code: 'REFUND_UNRECONCILED',
     message: `Unresolved refund RPC result: ${result}`,
     body: {
       order_id: input.data?.order_id ?? input.orderId ?? null,

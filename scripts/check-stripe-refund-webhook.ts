@@ -86,9 +86,17 @@ function check(name: string, ok: boolean) {
     rpcOk: true,
     data: { result: 'idempotent_replay', order_id: 'ord', refunded_amount_usd: 5.99, payment_status: 'refunded' },
   });
-  const permanent = decideRefundRpcOutcome({
+  const notFound = decideRefundRpcOutcome({
+    rpcOk: true,
+    data: { result: 'not_found', order_id: 'ord' },
+  });
+  const piMismatch = decideRefundRpcOutcome({
     rpcOk: true,
     data: { result: 'payment_intent_mismatch', order_id: 'ord' },
+  });
+  const exceeds = decideRefundRpcOutcome({
+    rpcOk: true,
+    data: { result: 'refund_exceeds_payment', order_id: 'ord' },
   });
 
   check(
@@ -107,8 +115,14 @@ function check(name: string, ok: boolean) {
       replay.code === 'IDEMPOTENT_REPLAY'
   );
   check(
-    'permanent validation failures are acknowledged without claiming persistence success beyond code',
-    permanent.status === 200 && permanent.code === 'PAYMENT_INTENT_MISMATCH' && permanent.kind === 'ack'
+    'unreconciled refund RPC outcomes are retryable not acknowledged',
+    notFound.status === 503 &&
+      notFound.code === 'REFUND_UNRECONCILED' &&
+      piMismatch.status === 503 &&
+      piMismatch.code === 'REFUND_UNRECONCILED' &&
+      exceeds.status === 503 &&
+      exceeds.code === 'REFUND_UNRECONCILED' &&
+      notFound.kind === 'retry'
   );
 }
 
