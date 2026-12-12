@@ -47,7 +47,6 @@ FORBIDDEN_ENV = {
         "DTONE_TRANSACTION_LOOKUP_PATH",
     ),
     "stripe-webhook": (
-        "STRIPE_SECRET_KEY",
         "CHECKOUT_SUCCESS_URL",
         "CHECKOUT_CANCEL_URL",
         "FULFILLMENT_ADMIN_EMAILS",
@@ -68,7 +67,6 @@ FORBIDDEN_ENV = {
         "FULFILLMENT_ADMIN_USER_IDS",
     ),
     "admin-fulfillment-action": (
-        "STRIPE_SECRET_KEY",
         "STRIPE_WEBHOOK_SECRET",
         "STRIPE_EXPECTED_LIVEMODE",
         "CHECKOUT_SUCCESS_URL",
@@ -146,7 +144,17 @@ def check_static_configuration() -> None:
         fail("stripe-webhook allowlist cannot dispatch fulfillment")
     if "DTONE_API_PASSWORD" in allowlist["stripe-webhook"] or "DTONE_API_USERNAME" in allowlist["stripe-webhook"]:
         fail("stripe-webhook allowlist includes DT One credentials")
+    # Phase 02H.6A refund reconciliation needs read-only Stripe lookups in these workers.
+    for name in ("stripe-webhook", "admin-fulfillment-action"):
+        if "STRIPE_SECRET_KEY" not in allowlist[name]:
+            fail(f"{name} allowlist is missing STRIPE_SECRET_KEY for read-only refund verification")
+    if "STRIPE_SECRET_KEY" not in allowlist["create-payment"]:
+        fail("create-payment allowlist is missing STRIPE_SECRET_KEY")
+    if "STRIPE_SECRET_KEY" in allowlist["fulfill-topup"]:
+        fail("fulfill-topup allowlist must not receive STRIPE_SECRET_KEY")
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    if "STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}" not in compose:
+        fail("Compose does not supply STRIPE_SECRET_KEY to Edge Runtime")
     if "BOULIO_AUTO_FULFILLMENT: ${BOULIO_AUTO_FULFILLMENT:-disabled}" not in compose:
         fail("Compose does not default BOULIO_AUTO_FULFILLMENT to disabled")
     for name in FUNCTIONS:
