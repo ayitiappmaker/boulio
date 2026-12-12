@@ -404,6 +404,156 @@ revoke all on function public.queue_pending_topup_stripe_refund(text, text, text
 grant execute on function public.queue_pending_topup_stripe_refund(text, text, text, numeric, text, bigint)
   to service_role;
 
+-- Serialize refund apply/queue with payment confirmation for one PaymentIntent.
+create or replace function public.lock_topup_refund_payment_intent(
+  p_stripe_payment_intent_id text
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if p_stripe_payment_intent_id is null or btrim(p_stripe_payment_intent_id) = '' then
+    return;
+  end if;
+  perform pg_advisory_xact_lock(871001, hashtext(btrim(p_stripe_payment_intent_id)));
+end;
+$$;
+
+revoke all on function public.lock_topup_refund_payment_intent(text) from public, anon, authenticated;
+grant execute on function public.lock_topup_refund_payment_intent(text) to service_role;
+
+-- Atomic apply-or-queue: under the PaymentIntent advisory lock + order row lock,
+-- either apply to the ledger or durable-queue so confirm_topup_payment cannot
+-- drain past a concurrent refund and leave the order fulfillable.
+create or replace function public.apply_or_queue_topup_stripe_refund(
+  p_order_id uuid,
+  p_stripe_event_id text,
+  p_stripe_refund_id text,
+  p_stripe_payment_intent_id text,
+  p_amount_usd numeric,
+  p_currency text,
+  p_stripe_event_created bigint default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order public.topup_orders%rowtype;
+  v_existing_event public.topup_payment_refunds%rowtype;
+  v_existing_refund public.topup_payment_refunds%rowtype;
+  v_pending public.topup_pending_stripe_refunds%rowtype;
+  v_applied jsonb;
+begin
+  if p_stripe_payment_intent_id is null or btrim(p_stripe_payment_intent_id) = '' then
+    return jsonb_build_object('result', 'payment_intent_required');
+  end if;
+
+  if p_stripe_event_id is null or btrim(p_stripe_event_id) = ''
+     or p_stripe_refund_id is null or btrim(p_stripe_refund_id) = '' then
+    return jsonb_build_object('result', 'invalid_event');
+  end if;
+
+  if lower(coalesce(p_currency, '')) <> 'usd' or p_amount_usd is null or p_amount_usd <= 0 then
+    return jsonb_build_object('result', 'amount_invalid');
+  end if;
+
+  perform public.lock_topup_refund_payment_intent(p_stripe_payment_intent_id);
+
+  select * into v_existing_event
+  from public.topup_payment_refunds
+  where stripe_event_id = btrim(p_stripe_event_id);
+
+  if found then
+    select * into v_order from public.topup_orders where id = v_existing_event.order_id;
+    return jsonb_build_object(
+      'result', 'idempotent_replay',
+      'order_id', v_existing_event.order_id,
+      'refunded_amount_usd', coalesce(v_order.refunded_amount_usd, 0),
+      'payment_status', v_order.payment_status,
+      'stripe_refund_id', v_existing_event.stripe_refund_id
+    );
+  end if;
+
+  select * into v_existing_refund
+  from public.topup_payment_refunds
+  where stripe_refund_id = btrim(p_stripe_refund_id);
+
+  if found then
+    select * into v_order from public.topup_orders where id = v_existing_refund.order_id;
+    return jsonb_build_object(
+      'result', 'idempotent_replay',
+      'order_id', v_existing_refund.order_id,
+      'refunded_amount_usd', coalesce(v_order.refunded_amount_usd, 0),
+      'payment_status', v_order.payment_status,
+      'stripe_refund_id', v_existing_refund.stripe_refund_id
+    );
+  end if;
+
+  if p_order_id is not null then
+    select * into v_order from public.topup_orders where id = p_order_id for update;
+    if not found then
+      return jsonb_build_object('result', 'not_found');
+    end if;
+  else
+    select * into v_order
+    from public.topup_orders
+    where stripe_payment_intent_id = btrim(p_stripe_payment_intent_id)
+    for update;
+  end if;
+
+  if found then
+    if v_order.stripe_payment_intent_id is not null
+       and v_order.stripe_payment_intent_id is distinct from btrim(p_stripe_payment_intent_id) then
+      return jsonb_build_object('result', 'payment_intent_mismatch', 'order_id', v_order.id);
+    end if;
+
+    if v_order.payment_status in ('paid', 'refunded') then
+      v_applied := public.apply_topup_stripe_refund(
+        v_order.id,
+        btrim(p_stripe_event_id),
+        btrim(p_stripe_refund_id),
+        btrim(p_stripe_payment_intent_id),
+        p_amount_usd,
+        p_currency,
+        p_stripe_event_created,
+        'stripe_webhook',
+        null
+      );
+      return v_applied;
+    end if;
+  end if;
+
+  insert into public.topup_pending_stripe_refunds (
+    stripe_event_id, stripe_refund_id, stripe_payment_intent_id, amount_usd, currency, stripe_event_created
+  ) values (
+    btrim(p_stripe_event_id), btrim(p_stripe_refund_id), btrim(p_stripe_payment_intent_id),
+    p_amount_usd, lower(p_currency), p_stripe_event_created
+  )
+  on conflict do nothing;
+
+  select * into v_pending
+  from public.topup_pending_stripe_refunds
+  where stripe_refund_id = btrim(p_stripe_refund_id);
+
+  return jsonb_build_object(
+    'result', 'queued',
+    'order_id', v_order.id,
+    'payment_status', v_order.payment_status,
+    'stripe_refund_id', btrim(p_stripe_refund_id),
+    'pending_id', v_pending.id
+  );
+end;
+$$;
+
+revoke all on function public.apply_or_queue_topup_stripe_refund(uuid, text, text, text, numeric, text, bigint)
+  from public, anon, authenticated;
+grant execute on function public.apply_or_queue_topup_stripe_refund(uuid, text, text, text, numeric, text, bigint)
+  to service_role;
+
 create or replace function public.drain_pending_topup_stripe_refunds(
   p_order_id uuid
 )
@@ -426,6 +576,11 @@ begin
   if v_order.stripe_payment_intent_id is null then
     return jsonb_build_object('result', 'intent_unbound');
   end if;
+
+  perform public.lock_topup_refund_payment_intent(v_order.stripe_payment_intent_id);
+
+  -- Re-read after advisory lock so a concurrent apply_or_queue cannot race past drain.
+  select * into v_order from public.topup_orders where id = p_order_id for update;
 
   for v_pending in
     select *
@@ -539,7 +694,20 @@ declare
   v_same_intent boolean;
   v_same_session boolean;
   v_drain jsonb;
+  v_lock_pi text;
 begin
+  -- Serialize with apply_or_queue before mutating payment state / draining.
+  select coalesce(nullif(btrim(p_payment_intent_id), ''), stripe_payment_intent_id)
+  into v_lock_pi
+  from public.topup_orders
+  where id = p_order_id;
+
+  if v_lock_pi is not null then
+    perform public.lock_topup_refund_payment_intent(v_lock_pi);
+  elsif p_payment_intent_id is not null then
+    perform public.lock_topup_refund_payment_intent(p_payment_intent_id);
+  end if;
+
   select *
   into v_order
   from public.topup_orders

@@ -32,11 +32,18 @@ import {
 } from '../_shared/paymentIntegrity.ts';
 import {
   centsToUsd,
-  expandChargeRefundedLedgerEntries,
   normalizeRefundCurrency,
-  validateRefundLedgerCandidate,
   type StripeRefundItem,
 } from '../_shared/refundReconciliation.ts';
+import { fetchStripeRefundsForCharge } from '../_shared/manualRefundReconciliation.ts';
+import {
+  collectRefundLedgerEntries,
+  decideIncompleteChargeRefundList,
+  decideMissingPaymentIntent,
+  decideRefundNotSucceededYet,
+  decideRefundRpcOutcome,
+  mapRefundWebhookDecisionToResponse,
+} from '../_shared/stripeRefundWebhook.ts';
 
 type StripeWebhookEvent =
   | 'checkout.session.completed'
@@ -476,7 +483,9 @@ async function handleStripeRefundEvent(
 
   if (eventType === 'refund.created' || eventType === 'refund.updated') {
     if (eventObject.status && eventObject.status !== 'succeeded') {
-      return jsonResponse(200, { ok: true, code: 'IGNORED', message: 'Refund not succeeded yet.' }, corsHeaders);
+      const decision = decideRefundNotSucceededYet();
+      const mapped = mapRefundWebhookDecisionToResponse(decision);
+      return jsonResponse(mapped.status, mapped.body, corsHeaders);
     }
   }
 
@@ -484,7 +493,9 @@ async function handleStripeRefundEvent(
     normalizePaymentIntentId(eventObject.payment_intent) ??
     normalizePaymentIntentId(eventObject.refunds?.data?.[0]?.payment_intent);
   if (!paymentIntentId) {
-    return jsonResponse(200, { ok: true, code: 'IGNORED', message: 'Refund event missing payment intent.' }, corsHeaders);
+    const decision = decideMissingPaymentIntent();
+    const mapped = mapRefundWebhookDecisionToResponse(decision);
+    return jsonResponse(mapped.status, mapped.body, corsHeaders);
   }
 
   const metadataTargetId = metadata.target_id?.trim() ?? '';
@@ -499,184 +510,130 @@ async function handleStripeRefundEvent(
   }
 
   const order = orderLookup.order;
-  const entries = collectRefundLedgerEntries({
+  let refundItems = mapStripeRefundItems(eventObject, paymentIntentId);
+  let entries = collectRefundLedgerEntries({
     eventId,
     eventType,
-    eventObject,
     paymentIntentId,
     stripeEventCreated,
+    currency: eventObject.currency,
+    amountRefundedCents:
+      typeof eventObject.amount_refunded === 'number' ? eventObject.amount_refunded : null,
+    amountCents: typeof eventObject.amount === 'number' ? eventObject.amount : null,
+    refundObjectId: eventObject.id?.trim() ?? null,
+    refunds: refundItems,
   });
 
-  if (!entries.ok) {
-    return jsonResponse(200, { ok: true, code: entries.code, message: entries.message }, corsHeaders);
+  if (!entries.ok && entries.incomplete) {
+    const stripeSecretKey = Deno.env.get('STRIPE_SECRET_KEY')?.trim() ?? '';
+    const chargeId = normalizeChargeId(eventObject);
+    if (stripeSecretKey && chargeId) {
+      const fetched = await fetchStripeRefundsForCharge({
+        stripeSecretKey,
+        chargeId,
+      });
+      if (!fetched.ok) {
+        const decision = decideIncompleteChargeRefundList(true);
+        const mapped = mapRefundWebhookDecisionToResponse(decision);
+        return jsonResponse(mapped.status, mapped.body, corsHeaders);
+      }
+      refundItems = fetched.refunds.map((item) => ({
+        id: item.id,
+        amountCents: item.amountCents,
+        currency: item.currency,
+        status: item.status,
+        paymentIntentId: item.paymentIntentId ?? paymentIntentId,
+      }));
+      entries = collectRefundLedgerEntries({
+        eventId,
+        eventType,
+        paymentIntentId,
+        stripeEventCreated,
+        currency: eventObject.currency,
+        amountRefundedCents:
+          typeof eventObject.amount_refunded === 'number' ? eventObject.amount_refunded : null,
+        amountCents: typeof eventObject.amount === 'number' ? eventObject.amount : null,
+        refundObjectId: eventObject.id?.trim() ?? null,
+        refunds: refundItems,
+      });
+    } else {
+      const decision = decideIncompleteChargeRefundList(Boolean(stripeSecretKey));
+      const mapped = mapRefundWebhookDecisionToResponse(decision);
+      return jsonResponse(mapped.status, mapped.body, corsHeaders);
+    }
   }
 
-  if (!order) {
-    // Durable queue so an early refund is not lost if payment confirms later.
-    for (const entry of entries.entries) {
-      const queued = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'queue_pending_topup_stripe_refund', {
-        p_stripe_event_id: entry.stripeEventId,
-        p_stripe_refund_id: entry.stripeRefundId,
-        p_stripe_payment_intent_id: entry.paymentIntentId,
-        p_amount_usd: centsToUsd(entry.amountCents),
-        p_currency: entry.currency || 'usd',
-        p_stripe_event_created: entry.stripeEventCreated,
-      });
-      if (!queued.ok) {
-        return jsonResponse(503, { ok: false, code: 'PENDING_REFUND_QUEUE_FAILED' }, corsHeaders);
-      }
+  if (!entries.ok) {
+    if (entries.code === 'REFUND_LIST_REQUIRED') {
+      const decision = decideIncompleteChargeRefundList(false);
+      const mapped = mapRefundWebhookDecisionToResponse(decision);
+      return jsonResponse(mapped.status, mapped.body, corsHeaders);
     }
     return jsonResponse(503, {
       ok: false,
-      code: 'ORDER_NOT_READY',
-      message: 'Refund queued until the matching top-up order is available.',
+      code: entries.code,
+      message: 'Unresolved refund event evidence.',
     }, corsHeaders);
   }
 
-  let lastApplied: {
-    result?: string;
-    refunded_amount_usd?: number;
-    payment_status?: string;
-    refund_conflict?: string | null;
-  } | null = null;
+  let lastDecision = decideRefundRpcOutcome({ rpcOk: false, data: null, orderId: order?.id ?? null });
 
   for (const entry of entries.entries) {
-    const basic = validateRefundLedgerCandidate({
-      paymentIntentId: entry.paymentIntentId,
-      currency: entry.currency,
-      amountCents: entry.amountCents,
-      stripeRefundId: entry.stripeRefundId,
-      orderPaymentIntentId: order.stripe_payment_intent_id,
-    });
-    if (!basic.ok) {
-      return jsonResponse(200, { ok: true, code: basic.code, order_id: order.id }, corsHeaders);
-    }
-
     const applied = await callRpc<{
       result?: string;
+      order_id?: string;
       refunded_amount_usd?: number;
       payment_status?: string;
       refund_conflict?: string | null;
-    }>(baseUrl, serviceRoleKey, 'apply_topup_stripe_refund', {
-      p_order_id: order.id,
+    }>(baseUrl, serviceRoleKey, 'apply_or_queue_topup_stripe_refund', {
+      p_order_id: order?.id ?? null,
       p_stripe_event_id: entry.stripeEventId,
       p_stripe_refund_id: entry.stripeRefundId,
       p_stripe_payment_intent_id: entry.paymentIntentId,
       p_amount_usd: centsToUsd(entry.amountCents),
       p_currency: entry.currency || 'usd',
       p_stripe_event_created: entry.stripeEventCreated,
-      p_source: 'stripe_webhook',
-      p_actor: null,
     });
 
-    if (!applied.ok) {
-      return jsonResponse(503, { ok: false, code: 'REFUND_RPC_UNAVAILABLE', order_id: order.id }, corsHeaders);
-    }
+    lastDecision = decideRefundRpcOutcome({
+      rpcOk: applied.ok,
+      data: applied.ok ? applied.data : null,
+      orderId: order?.id ?? null,
+    });
 
-    const result = applied.data?.result ?? 'APPLY_FAILED';
-    if (result === 'payment_not_confirmed') {
-      const queued = await callRpc<{ result?: string }>(baseUrl, serviceRoleKey, 'queue_pending_topup_stripe_refund', {
-        p_stripe_event_id: entry.stripeEventId,
-        p_stripe_refund_id: entry.stripeRefundId,
-        p_stripe_payment_intent_id: entry.paymentIntentId,
-        p_amount_usd: centsToUsd(entry.amountCents),
-        p_currency: entry.currency || 'usd',
-        p_stripe_event_created: entry.stripeEventCreated,
-      });
-      if (!queued.ok) {
-        return jsonResponse(503, { ok: false, code: 'PENDING_REFUND_QUEUE_FAILED', order_id: order.id }, corsHeaders);
-      }
-      return jsonResponse(503, {
-        ok: false,
-        code: 'PAYMENT_NOT_CONFIRMED',
-        order_id: order.id,
-        message: 'Refund queued until payment confirmation; retry later.',
-      }, corsHeaders);
+    if (lastDecision.kind !== 'ack' || (lastDecision.code !== 'APPLIED' && lastDecision.code !== 'IDEMPOTENT_REPLAY')) {
+      const mapped = mapRefundWebhookDecisionToResponse(lastDecision);
+      return jsonResponse(mapped.status, mapped.body, corsHeaders);
     }
-
-    if (result !== 'applied' && result !== 'idempotent_replay') {
-      // Permanent validation failures acknowledge; do not claim success for persistence failures.
-      return jsonResponse(200, {
-        ok: true,
-        code: result.toUpperCase(),
-        order_id: order.id,
-        refunded_amount_usd: applied.data?.refunded_amount_usd,
-        payment_status: applied.data?.payment_status,
-      }, corsHeaders);
-    }
-
-    lastApplied = applied.data;
   }
 
-  return jsonResponse(200, {
-    ok: true,
-    code: lastApplied?.result === 'idempotent_replay' ? 'IDEMPOTENT_REPLAY' : 'APPLIED',
-    order_id: order.id,
-    refunded_amount_usd: lastApplied?.refunded_amount_usd,
-    payment_status: lastApplied?.payment_status,
-    refund_conflict: lastApplied?.refund_conflict ?? null,
-  }, corsHeaders);
+  const mapped = mapRefundWebhookDecisionToResponse(lastDecision);
+  return jsonResponse(mapped.status, mapped.body, corsHeaders);
 }
 
-function collectRefundLedgerEntries(input: {
-  eventId: string;
-  eventType: string;
-  eventObject: StripeEventObject;
-  paymentIntentId: string;
-  stripeEventCreated: number | null;
-}):
-  | { ok: true; entries: Array<{ stripeEventId: string; stripeRefundId: string; paymentIntentId: string; amountCents: number; currency: string; stripeEventCreated: number | null }> }
-  | { ok: false; code: string; message: string } {
-  if (input.eventType === 'charge.refunded') {
-    const refundItems: StripeRefundItem[] = (input.eventObject.refunds?.data ?? [])
-      .map((item) => ({
-        id: item.id?.trim() ?? '',
-        amountCents: typeof item.amount === 'number' ? item.amount : 0,
-        currency: normalizeRefundCurrency(item.currency ?? input.eventObject.currency),
-        status: item.status ?? null,
-        paymentIntentId: normalizePaymentIntentId(item.payment_intent) ?? input.paymentIntentId,
-      }))
-      .filter((item) => item.id);
+function mapStripeRefundItems(eventObject: StripeEventObject, paymentIntentId: string): StripeRefundItem[] {
+  return (eventObject.refunds?.data ?? [])
+    .map((item) => ({
+      id: item.id?.trim() ?? '',
+      amountCents: typeof item.amount === 'number' ? item.amount : 0,
+      currency: normalizeRefundCurrency(item.currency ?? eventObject.currency),
+      status: item.status ?? null,
+      paymentIntentId: normalizePaymentIntentId(item.payment_intent) ?? paymentIntentId,
+    }))
+    .filter((item) => item.id);
+}
 
-    const expanded = expandChargeRefundedLedgerEntries({
-      eventId: input.eventId,
-      paymentIntentId: input.paymentIntentId,
-      currency: input.eventObject.currency,
-      amountRefundedCents:
-        typeof input.eventObject.amount_refunded === 'number' ? input.eventObject.amount_refunded : null,
-      refunds: refundItems,
-      stripeEventCreated: input.stripeEventCreated,
-    });
-    if (!expanded.ok) {
-      return {
-        ok: false,
-        code: expanded.code,
-        message: 'charge.refunded must include the individual successful refund list.',
-      };
-    }
-    return { ok: true, entries: expanded.entries };
+function normalizeChargeId(eventObject: StripeEventObject) {
+  if (typeof eventObject.id === 'string' && eventObject.id.startsWith('ch_')) {
+    return eventObject.id.trim();
   }
-
-  const refundId = input.eventObject.id?.trim() ?? null;
-  const amountCents = typeof input.eventObject.amount === 'number' ? input.eventObject.amount : null;
-  const currency = normalizeRefundCurrency(input.eventObject.currency) || 'usd';
-  if (!refundId || amountCents == null || amountCents <= 0) {
-    return { ok: false, code: 'AMOUNT_INVALID', message: 'Refund amount missing.' };
+  if (typeof eventObject.charge === 'string') {
+    return eventObject.charge.trim() || null;
   }
-
-  return {
-    ok: true,
-    entries: [
-      {
-        stripeEventId: input.eventId,
-        stripeRefundId: refundId,
-        paymentIntentId: input.paymentIntentId,
-        amountCents,
-        currency,
-        stripeEventCreated: input.stripeEventCreated,
-      },
-    ],
-  };
+  if (eventObject.charge && typeof eventObject.charge === 'object') {
+    return eventObject.charge.id?.trim() || null;
+  }
+  return null;
 }
 
 async function fetchTopUpOrderByPaymentIntent(baseUrl: string, serviceRoleKey: string, paymentIntentId: string) {

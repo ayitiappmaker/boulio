@@ -416,12 +416,13 @@ check(
 );
 
 check(
-  'migration is ledger-only with pending queue and locked sum',
+  'migration is ledger-only with atomic apply-or-queue and locked sum',
   migration.includes('topup_payment_refunds') &&
     migration.includes('unique (stripe_refund_id)') &&
     migration.includes('for update') &&
     migration.includes('sum(amount_usd)') &&
-    migration.includes('queue_pending_topup_stripe_refund') &&
+    migration.includes('apply_or_queue_topup_stripe_refund') &&
+    migration.includes('lock_topup_refund_payment_intent') &&
     migration.includes('drain_pending_topup_stripe_refunds') &&
     migration.includes('reconcile_existing_topup_refund') &&
     !migration.includes('p_cumulative_refunded_usd') &&
@@ -429,13 +430,13 @@ check(
 );
 
 check(
-  'webhook expands charge.refunded and returns retryable failures',
+  'webhook uses atomic apply-or-queue and retryable refund decisions',
   webhook.includes('verifyStripeSignature') &&
     webhook.includes('charge.refunded') &&
-    webhook.includes('expandChargeRefundedLedgerEntries') &&
-    webhook.includes('queue_pending_topup_stripe_refund') &&
-    webhook.includes("jsonResponse(503") &&
-    webhook.includes('apply_topup_stripe_refund') &&
+    webhook.includes('apply_or_queue_topup_stripe_refund') &&
+    webhook.includes('decideRefundRpcOutcome') &&
+    webhook.includes('decideIncompleteChargeRefundList') &&
+    webhook.includes('fetchStripeRefundsForCharge') &&
     !webhook.includes('p_cumulative_refunded_usd')
 );
 

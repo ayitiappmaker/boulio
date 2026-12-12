@@ -317,7 +317,7 @@ wait
     );
   }
 
-  // 6) Refund before payment confirmation is queued, then drained on confirm.
+  // 6) Refund before payment confirmation is atomically queued, then drained on confirm.
   {
     const userId = randomUUID();
     const orderId = randomUUID();
@@ -334,18 +334,9 @@ wait
       )
     `);
 
-    const early = applyRefund({
-      orderId,
-      eventId: 'evt_early',
-      refundId: 're_early',
-      paymentIntentId: pi,
-      amountUsd: 5.99,
-    });
-    check('DB: early refund reports payment_not_confirmed', early?.result === 'payment_not_confirmed');
-
     const queued = jsonRpc(`
-      select public.queue_pending_topup_stripe_refund(
-        'evt_early', 're_early', '${pi}', 5.99, 'usd', 1700000000
+      select public.apply_or_queue_topup_stripe_refund(
+        '${orderId}'::uuid, 'evt_early', 're_early', '${pi}', 5.99, 'usd', 1700000000
       )::text
     `);
     const confirmed = jsonRpc(`
@@ -355,13 +346,89 @@ wait
     `);
     const state = orderState(orderId);
     const pendingLeft = Number(psql(`select count(*) from public.topup_pending_stripe_refunds where stripe_payment_intent_id = '${pi}'`));
+    const claimed = Number(psql(`select count(*) from public.claim_topup_fulfillment('${orderId}'::uuid, 'ext-early')`));
     check(
       'DB: refund before payment is queued and drained on confirm',
       queued?.result === 'queued' &&
         confirmed?.result === 'paid' &&
         state.paymentStatus === 'refunded' &&
         state.refundedAmountUsd === 5.99 &&
-        pendingLeft === 0
+        pendingLeft === 0 &&
+        claimed === 0
+    );
+  }
+
+  // 6b) Concurrent apply-or-queue vs confirm cannot strand a refund or leave fulfillable paid state.
+  {
+    const userId = randomUUID();
+    const orderId = randomUUID();
+    const pi = `pi_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
+    psql(`insert into auth.users (id) values ('${userId}')`);
+    psql(`
+      insert into public.topup_orders (
+        id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+        amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status,
+        stripe_payment_intent_id, supplier_reference
+      ) values (
+        '${orderId}', '${userId}', 'Digicel', 'airtime', 'Digicel $5', '+50937123456', 'Test',
+        5.50, 0.49, 5.99, 'pending_payment', 'unpaid', 'not_sent', '${pi}', null
+      )
+    `);
+
+    let raceOk = true;
+    for (let i = 0; i < 12; i += 1) {
+      // Reset order + clear ledger/pending for each race iteration.
+      psql(`delete from public.topup_payment_refunds where order_id = '${orderId}'`);
+      psql(`delete from public.topup_pending_stripe_refunds where stripe_payment_intent_id = '${pi}'`);
+      psql(`
+        update public.topup_orders
+        set payment_status = 'unpaid', status = 'pending_payment', paid_at = null,
+            refunded_amount_usd = 0, refund_conflict = null, supplier_status = 'not_sent',
+            supplier_reference = null, payment_provider = null
+        where id = '${orderId}'
+      `);
+
+      const refundId = `re_race_${i}`;
+      const eventId = `evt_race_${i}`;
+      const raceScript = `
+set -e
+export PGPASSWORD='${PG_PASSWORD.replace(/'/g, `'\\''`)}'
+docker exec -e PGPASSWORD ${CONTAINER} psql -U ${PG_USER} -d ${DB_NAME} -At -c "select public.apply_or_queue_topup_stripe_refund('${orderId}'::uuid, '${eventId}', '${refundId}', '${pi}', 5.99, 'usd', ${1700000000 + i})::text" &
+docker exec -e PGPASSWORD ${CONTAINER} psql -U ${PG_USER} -d ${DB_NAME} -At -c "select public.confirm_topup_payment('${orderId}'::uuid, '${userId}'::uuid, null, '${pi}', 599, 'usd')::text" &
+wait
+`;
+      execFileSync('bash', ['-lc', raceScript], { encoding: 'utf8' });
+
+      const state = orderState(orderId);
+      const pendingLeft = Number(
+        psql(`select count(*) from public.topup_pending_stripe_refunds where stripe_payment_intent_id = '${pi}'`)
+      );
+      const ledgerCount = Number(
+        psql(`select count(*) from public.topup_payment_refunds where order_id = '${orderId}'`)
+      );
+      const claimed = Number(
+        psql(`select count(*) from public.claim_topup_fulfillment('${orderId}'::uuid, 'ext-race-${i}')`)
+      );
+
+      if (
+        !(
+          state.paymentStatus === 'refunded' &&
+          state.refundedAmountUsd === 5.99 &&
+          pendingLeft === 0 &&
+          ledgerCount === 1 &&
+          claimed === 0
+        )
+      ) {
+        raceOk = false;
+        console.error(
+          `race iteration ${i} state=${JSON.stringify(state)} pending=${pendingLeft} ledger=${ledgerCount} claimed=${claimed}`
+        );
+        break;
+      }
+    }
+    check(
+      'DB: concurrent apply-or-queue vs confirm never strands refund or leaves fulfillable paid order',
+      raceOk
     );
   }
 
