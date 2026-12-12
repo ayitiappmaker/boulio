@@ -162,6 +162,10 @@ def check_static_configuration() -> None:
         fail("Compose does not default BOULIO_AUTO_FULFILLMENT to disabled")
     if "BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS: ${BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS:-}" not in compose:
         fail("Compose does not supply BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS")
+    if "BOULIO_AUTO_RECONCILE: ${BOULIO_AUTO_RECONCILE:-disabled}" not in compose:
+        fail("Compose does not default BOULIO_AUTO_RECONCILE to disabled")
+    if "BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS: ${BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS:-}" not in compose:
+        fail("Compose does not supply BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS")
     for name in FUNCTIONS:
         mount = f"../../supabase/functions/{name}:/home/deno/functions/{name}:ro"
         if mount not in compose:

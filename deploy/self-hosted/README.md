@@ -99,6 +99,8 @@ Configure these non-secret values:
 - `FUNCTIONS_MEMORY_LIMIT`, `FUNCTIONS_VERIFY_JWT`
 - `BOULIO_AUTO_FULFILLMENT` (`disabled` until automatic submission is approved)
 - `BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS` (empty until specific paid order UUIDs are authorized)
+- `BOULIO_AUTO_RECONCILE` (`disabled` until automatic status reconciliation is approved)
+- `BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS` (empty until specific order UUIDs are authorized for status polling)
 - `FULFILLMENT_ADMIN_EMAILS` and/or `FULFILLMENT_ADMIN_USER_IDS`
 - `CHECKOUT_SUCCESS_URL`, `CHECKOUT_CANCEL_URL`
 - `STRIPE_EXPECTED_LIVEMODE`

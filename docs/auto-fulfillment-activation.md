@@ -39,4 +39,4 @@ Manual Admin Fulfillment (`dry_run` / `live_manual` / `check_status`) remains av
 - Duplicate Stripe webhooks do not create a second intent (`order_id` primary key + `already_enqueued`).
 - Refunded or partially refunded orders are not enqueued after drain; worker also cancels blocked intents.
 - Worker restart reclaims stale `processing` intents after five minutes.
-- Phase 02H.10B will add automatic supplier status polling; this phase does not.
+- A completed fulfillment intent means automatic submission finished, not that airtime delivery succeeded. Delivery confirmation still requires verified supplier evidence (`status=completed` and `supplier_status=successful`). See `docs/auto-reconcile-activation.md` for Phase 02H.10B status polling.
