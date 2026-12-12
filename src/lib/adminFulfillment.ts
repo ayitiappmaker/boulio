@@ -1,6 +1,46 @@
 import { getCurrentSession } from '@/lib/auth';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  buildReconcileRefundRequest,
+  canReconcileExistingStripeRefund,
+  canRequestSupplierRecovery,
+  canRunAdminCheckStatus,
+  canRunAdminDryRun,
+  canRunAdminLiveManual,
+  canRunUnsafeFulfillmentAction,
+  canSendFirstFulfillment,
+  formatPaymentStatusLabel,
+  getReconcileRefundMessage,
+  getRefundDisplayLabel,
+  getUnsafeFulfillmentBlockReason,
+  hasRecordedRefund,
+  isFullRefund,
+  isPartialRefund,
+  isReconcileRefundSuccess,
+  normalizeAdminOrderRefundFields,
+  validateStripeRefundIdInput,
+} from '@/lib/adminRefundReconcileUi';
+
+export {
+  buildReconcileRefundRequest,
+  canReconcileExistingStripeRefund,
+  canRequestSupplierRecovery,
+  canRunAdminCheckStatus,
+  canRunAdminDryRun,
+  canRunAdminLiveManual,
+  canRunUnsafeFulfillmentAction,
+  canSendFirstFulfillment,
+  formatPaymentStatusLabel,
+  getReconcileRefundMessage,
+  getRefundDisplayLabel,
+  getUnsafeFulfillmentBlockReason,
+  hasRecordedRefund,
+  isFullRefund,
+  isPartialRefund,
+  isReconcileRefundSuccess,
+  validateStripeRefundIdInput,
+};
 
 const ADMIN_FULFILLMENT_FUNCTION_PATH = '/functions/v1/admin-fulfillment-action';
 const SUPABASE_URL = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
@@ -40,6 +80,8 @@ export type AdminFulfillmentOrderRecord = {
   supplierStatus: string | null;
   supplierReference: string | null;
   productId: string | null;
+  refundedAmountUsd: number;
+  refundConflict: string | null;
 };
 
 export type AdminFulfillmentListResult =
@@ -76,8 +118,55 @@ export type AdminFulfillmentActionResult =
       message: string;
     };
 
+export type AdminRefundReconcileResult =
+  | {
+      ok: true;
+      action: 'reconcile_refund';
+      code: 'APPLIED' | 'IDEMPOTENT_REPLAY' | string;
+      message: string;
+      order_id?: string;
+      stripe_refund_id?: string;
+      refunded_amount_usd?: number | null;
+      payment_status?: string | null;
+      refund_conflict?: string | null;
+      actor?: string;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+    };
+
+export function normalizeAdminOrderRecord(raw: Record<string, unknown>): AdminFulfillmentOrderRecord {
+  const refundFields = normalizeAdminOrderRefundFields(raw);
+  return {
+    id: String(raw.id ?? ''),
+    createdAt: String(raw.createdAt ?? ''),
+    carrier: String(raw.carrier ?? ''),
+    productName: String(raw.productName ?? ''),
+    recipientPhone: String(raw.recipientPhone ?? ''),
+    totalUsd: Number(raw.totalUsd ?? 0),
+    paymentStatus: String(raw.paymentStatus ?? ''),
+    status: String(raw.status ?? ''),
+    supplierStatus: (raw.supplierStatus as string | null | undefined) ?? null,
+    supplierReference: (raw.supplierReference as string | null | undefined) ?? null,
+    productId: (raw.productId as string | null | undefined) ?? null,
+    refundedAmountUsd: refundFields.refundedAmountUsd,
+    refundConflict: refundFields.refundConflict,
+  };
+}
+
 export async function fetchAdminFulfillmentOrders(): Promise<AdminFulfillmentListResult> {
-  return (await sendAdminFulfillmentRequest({ action: 'list' })) as AdminFulfillmentListResult;
+  const result = (await sendAdminFulfillmentRequest({ action: 'list' })) as AdminFulfillmentListResult;
+  if (!result.ok) {
+    return result;
+  }
+  return {
+    ...result,
+    orders: result.orders.map((order) =>
+      normalizeAdminOrderRecord(order as unknown as Record<string, unknown>)
+    ),
+  };
 }
 
 export async function fetchAdminFulfillmentLogs(): Promise<AdminFulfillmentLogListResult> {
@@ -95,9 +184,27 @@ export async function runAdminFulfillmentAction(
   })) as AdminFulfillmentActionResult;
 }
 
+export async function runAdminRefundReconcile(
+  orderId: string,
+  stripeRefundId: string,
+): Promise<AdminRefundReconcileResult> {
+  const validated = validateStripeRefundIdInput(stripeRefundId);
+  if (!validated.ok) {
+    return {
+      ok: false,
+      code: validated.code,
+      message: validated.message,
+    };
+  }
+
+  return (await sendAdminFulfillmentRequest(
+    buildReconcileRefundRequest(orderId, validated.stripeRefundId)
+  )) as AdminRefundReconcileResult;
+}
+
 async function sendAdminFulfillmentRequest(
   body: Record<string, unknown>,
-): Promise<AdminFulfillmentListResult | AdminFulfillmentActionResult> {
+): Promise<AdminFulfillmentListResult | AdminFulfillmentActionResult | AdminRefundReconcileResult> {
   if (!isSupabaseConfigured || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
     return {
       ok: false as const,
