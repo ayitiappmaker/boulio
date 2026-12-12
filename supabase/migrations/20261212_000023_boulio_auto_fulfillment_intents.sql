@@ -210,13 +210,18 @@ revoke all on function public.claim_topup_fulfillment_intent_for_order(uuid, int
 grant execute on function public.claim_topup_fulfillment_intent_for_order(uuid, integer)
   to service_role;
 
+-- Completing an intent requires the claim ownership token (attempts) so a
+-- stale worker cannot overwrite a newer claim's result.
+drop function if exists public.complete_topup_fulfillment_intent(uuid, text, text, text);
+
 create or replace function public.complete_topup_fulfillment_intent(
   p_order_id uuid,
+  p_claim_attempts integer,
   p_status text,
   p_response_code text default null,
   p_last_error text default null
 )
-returns boolean
+returns jsonb
 language plpgsql
 security definer
 set search_path = public
@@ -224,6 +229,10 @@ as $$
 declare
   v_updated integer;
 begin
+  if p_claim_attempts is null or p_claim_attempts < 1 then
+    return jsonb_build_object('result', 'invalid_claim_token');
+  end if;
+
   if p_status not in ('completed', 'failed', 'cancelled', 'needs_review', 'pending') then
     raise exception 'invalid fulfillment intent status: %', p_status;
   end if;
@@ -240,16 +249,30 @@ begin
     end,
     claimed_at = case when p_status = 'pending' then null else claimed_at end
   where order_id = p_order_id
-    and status in ('pending', 'processing');
+    and status = 'processing'
+    and attempts = p_claim_attempts;
 
   get diagnostics v_updated = row_count;
-  return v_updated > 0;
+  if v_updated = 0 then
+    return jsonb_build_object(
+      'result', 'claim_mismatch',
+      'order_id', p_order_id,
+      'claim_attempts', p_claim_attempts
+    );
+  end if;
+
+  return jsonb_build_object(
+    'result', 'completed',
+    'order_id', p_order_id,
+    'status', p_status,
+    'claim_attempts', p_claim_attempts
+  );
 end;
 $$;
 
-revoke all on function public.complete_topup_fulfillment_intent(uuid, text, text, text)
+revoke all on function public.complete_topup_fulfillment_intent(uuid, integer, text, text, text)
   from public, anon, authenticated;
-grant execute on function public.complete_topup_fulfillment_intent(uuid, text, text, text)
+grant execute on function public.complete_topup_fulfillment_intent(uuid, integer, text, text, text)
   to service_role;
 
 create or replace function public.cancel_topup_fulfillment_intent_for_refund(p_order_id uuid)

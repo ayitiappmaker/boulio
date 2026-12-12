@@ -2,10 +2,12 @@ import { logInternal } from './logging.ts'
 import {
   AUTO_FULFILLMENT_STALE_SECONDS,
   AUTO_FULFILLMENT_TICK_MS,
+  buildDueBetaIntentQuery,
   classifyAutomaticIntentCompletion,
-  isAutoFulfillmentBetaOrderAuthorized,
+  evaluateInterruptedAutomaticIntent,
+  interpretIntentCompletionResult,
   isAutoFulfillmentEnabled,
-  shouldProcessAutoFulfillmentIntent,
+  isDueFulfillmentIntent,
   type AutomaticOrderSnapshot,
 } from '../_shared/autoFulfillment.ts'
 
@@ -52,10 +54,7 @@ async function runProductionTick() {
     return
   }
 
-  const candidates = await listDueIntents(baseUrl, serviceRoleKey)
-  const selected = candidates.find((intent) =>
-    isAutoFulfillmentBetaOrderAuthorized(intent.order_id, betaAllowlist)
-  )
+  const selected = await selectDueBetaIntent(baseUrl, serviceRoleKey, betaAllowlist)
   if (!selected) {
     return
   }
@@ -64,29 +63,57 @@ async function runProductionTick() {
   if (!claimed) {
     return
   }
+  const claimAttempts = Number(claimed.attempts)
+  if (!Number.isFinite(claimAttempts) || claimAttempts < 1) {
+    logInternal('main', 'warning', `BOULIO_AUTO_FULFILLMENT invalid_claim_token ${claimed.order_id}`)
+    return
+  }
 
   const order = await fetchOrder(baseUrl, serviceRoleKey, claimed.order_id)
-  const decision = shouldProcessAutoFulfillmentIntent({
-    enabled: true,
-    orderId: claimed.order_id,
-    betaAllowlist,
-    order,
-  })
+  if (!order) {
+    await completeIntent(
+      baseUrl,
+      serviceRoleKey,
+      claimed.order_id,
+      claimAttempts,
+      'pending',
+      'ORDER_UNAVAILABLE',
+      'Order could not be loaded for automatic fulfillment.',
+    )
+    return
+  }
 
-  if (!decision.process) {
-    const status =
-      decision.reason === 'blocked_refund' || decision.reason === 'not_eligible'
-        ? 'cancelled'
-        : 'pending'
-    await completeIntent(baseUrl, serviceRoleKey, claimed.order_id, status, decision.reason, decision.reason)
-    logInternal('main', 'info', `BOULIO_AUTO_FULFILLMENT skipped ${claimed.order_id} ${decision.reason}`)
+  const interrupted = evaluateInterruptedAutomaticIntent(order)
+  if (interrupted.action === 'mark') {
+    await completeIntent(
+      baseUrl,
+      serviceRoleKey,
+      claimed.order_id,
+      claimAttempts,
+      interrupted.status,
+      interrupted.code,
+      interrupted.message,
+    )
+    logInternal(
+      'main',
+      'info',
+      `BOULIO_AUTO_FULFILLMENT ${interrupted.status} ${claimed.order_id} ${interrupted.code}`,
+    )
     return
   }
 
   const result = await requestAutomaticFulfillment(baseUrl, serviceRoleKey, adminSecret, claimed.order_id)
   const completion = classifyAutomaticIntentCompletion(result)
   if (completion.retryable) {
-    await completeIntent(baseUrl, serviceRoleKey, claimed.order_id, 'pending', result.code, result.message)
+    await completeIntent(
+      baseUrl,
+      serviceRoleKey,
+      claimed.order_id,
+      claimAttempts,
+      'pending',
+      result.code,
+      result.message,
+    )
     logInternal('main', 'warning', `BOULIO_AUTO_FULFILLMENT retryable ${claimed.order_id} ${result.code}`)
     return
   }
@@ -95,6 +122,7 @@ async function runProductionTick() {
     baseUrl,
     serviceRoleKey,
     claimed.order_id,
+    claimAttempts,
     completion.status,
     result.code,
     result.message,
@@ -102,26 +130,23 @@ async function runProductionTick() {
   logInternal('main', 'info', `BOULIO_AUTO_FULFILLMENT ${completion.status} ${claimed.order_id} ${result.code}`)
 }
 
-async function listDueIntents(baseUrl: string, serviceRoleKey: string): Promise<IntentRow[]> {
-  const listed = await readJson<IntentRow[]>(
-    `${baseUrl}/rest/v1/topup_fulfillment_intents?or=(status.eq.pending,status.eq.processing)&select=order_id,status,attempts,created_at,claimed_at&order=created_at.asc,order_id.asc&limit=50`,
-    serviceRoleKey,
-  )
-  if (!Array.isArray(listed)) {
-    return []
+async function selectDueBetaIntent(
+  baseUrl: string,
+  serviceRoleKey: string,
+  betaAllowlist: string,
+): Promise<IntentRow | null> {
+  const query = buildDueBetaIntentQuery({ betaAllowlist, limit: 50 })
+  if (!query.ok) {
+    return null
   }
-  const staleMs = AUTO_FULFILLMENT_STALE_SECONDS * 1000
+
+  const listed = await readJson<IntentRow[]>(`${baseUrl}${query.path}`, serviceRoleKey)
+  if (!Array.isArray(listed) || listed.length === 0) {
+    return null
+  }
+
   const now = Date.now()
-  return listed.filter((intent) => {
-    if (intent.status === 'pending') {
-      return true
-    }
-    if (intent.status !== 'processing' || !intent.claimed_at) {
-      return false
-    }
-    const claimedAt = Date.parse(intent.claimed_at)
-    return Number.isFinite(claimedAt) && now - claimedAt >= staleMs
-  })
+  return listed.find((intent) => isDueFulfillmentIntent(intent, now)) ?? null
 }
 
 async function claimIntentForOrder(
@@ -164,6 +189,7 @@ async function completeIntent(
   baseUrl: string,
   serviceRoleKey: string,
   orderId: string,
+  claimAttempts: number,
   status: string,
   responseCode: string | null,
   lastError: string | null,
@@ -173,6 +199,7 @@ async function completeIntent(
     headers: serviceHeaders(serviceRoleKey),
     body: JSON.stringify({
       p_order_id: orderId,
+      p_claim_attempts: claimAttempts,
       p_status: status,
       p_response_code: responseCode,
       p_last_error: lastError,
@@ -180,8 +207,18 @@ async function completeIntent(
   })
   if (!response.ok) {
     logInternal('main', 'warning', `BOULIO_AUTO_FULFILLMENT complete_failed ${orderId}`)
+    await response.arrayBuffer().catch(() => undefined)
+    return
   }
-  await response.arrayBuffer().catch(() => undefined)
+  const payload = await response.json().catch(() => null)
+  const interpreted = interpretIntentCompletionResult(payload)
+  if (!interpreted.accepted) {
+    logInternal(
+      'main',
+      'warning',
+      `BOULIO_AUTO_FULFILLMENT complete_rejected ${orderId} ${interpreted.result}`,
+    )
+  }
 }
 
 async function requestAutomaticFulfillment(

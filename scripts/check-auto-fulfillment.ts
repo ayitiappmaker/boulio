@@ -4,8 +4,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  buildDueBetaIntentQuery,
   classifyAutomaticIntentCompletion,
+  evaluateInterruptedAutomaticIntent,
   executeAutomaticFirstSend,
+  interpretIntentCompletionResult,
   isAutoFulfillmentBetaOrderAuthorized,
   isAutoFulfillmentEnabled,
   parseAutoFulfillmentBetaOrderIds,
@@ -131,6 +134,66 @@ check(
   classifyAutomaticIntentCompletion({ httpStatus: 502, code: 'FULFILLMENT_UNCONFIRMED' }).status === 'needs_review' &&
     classifyAutomaticIntentCompletion({ httpStatus: 502, code: 'FULFILLMENT_UNCONFIRMED' }).retryable === false &&
     classifyAutomaticIntentCompletion({ httpStatus: 200, code: 'ORDER_COMPLETED' }).status === 'completed'
+);
+
+{
+  const fillerIds = Array.from({ length: 60 }, (_, index) =>
+    `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
+  );
+  const allowlist = `${fillerIds.join(',')},${betaOrderId}`;
+  const query = buildDueBetaIntentQuery({ betaAllowlist: allowlist, limit: 50 });
+  check(
+    'beta eligibility is applied before the database query limit',
+    query.ok &&
+      query.path.includes(`order_id=in.`) &&
+      query.path.includes(encodeURIComponent(betaOrderId)) &&
+      query.path.includes('limit=50') &&
+      query.orderIds.includes(betaOrderId.toLowerCase()) &&
+      query.orderIds.length === 61
+  );
+  check('empty beta allowlist yields no due-intent query', buildDueBetaIntentQuery({ betaAllowlist: '' }).ok === false);
+}
+
+{
+  const withRef = evaluateInterruptedAutomaticIntent({
+    ...eligible,
+    status: 'processing',
+    supplier_status: 'pending',
+    supplier_reference: externalId,
+  });
+  const completed = evaluateInterruptedAutomaticIntent({
+    ...eligible,
+    status: 'completed',
+    supplier_status: 'successful',
+    supplier_reference: externalId,
+  });
+  const refunded = evaluateInterruptedAutomaticIntent({
+    ...eligible,
+    payment_status: 'refunded',
+    refunded_amount_usd: 5.99,
+    supplier_reference: externalId,
+  });
+  const fresh = evaluateInterruptedAutomaticIntent(eligible);
+  check(
+    'interrupted recovery preserves unresolved supplier claims as needs_review',
+    withRef.action === 'mark' && withRef.status === 'needs_review' && withRef.code === 'EXISTING_SUPPLIER_CLAIM'
+  );
+  check(
+    'interrupted recovery recognizes completed delivery without resending',
+    completed.action === 'mark' && completed.status === 'completed'
+  );
+  check(
+    'interrupted recovery cancels refunded orders without resending',
+    refunded.action === 'mark' && refunded.status === 'cancelled'
+  );
+  check('interrupted recovery allows first-send only when unsent', fresh.action === 'submit_first_send');
+}
+
+check(
+  'intent completion accepts only an explicit completed result',
+  interpretIntentCompletionResult({ result: 'completed' }).accepted &&
+    !interpretIntentCompletionResult({ result: 'claim_mismatch' }).accepted &&
+    !interpretIntentCompletionResult(null).accepted
 );
 
 // Legacy helper still exists for explicit admin automatic actions / unit coverage of mode body.
@@ -281,6 +344,10 @@ check(
   'the durable worker loop starts from main and defaults off',
   routerSource.includes('startAutoFulfillmentLoop') &&
     loopSource.includes('claim_topup_fulfillment_intent_for_order') &&
+    loopSource.includes('buildDueBetaIntentQuery') &&
+    loopSource.includes('p_claim_attempts') &&
+    loopSource.includes('evaluateInterruptedAutomaticIntent') &&
+    loopSource.includes('complete_rejected') &&
     loopSource.includes('mode: \'automatic\'') &&
     composeSource.includes('BOULIO_AUTO_FULFILLMENT: ${BOULIO_AUTO_FULFILLMENT:-disabled}') &&
     composeSource.includes('BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS: ${BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS:-}') &&
@@ -294,6 +361,8 @@ check(
   migration023.includes('create table if not exists public.topup_fulfillment_intents') &&
     migration023.includes('enqueue_topup_fulfillment_intent') &&
     migration023.includes('claim_topup_fulfillment_intent_for_order') &&
+    migration023.includes('p_claim_attempts') &&
+    migration023.includes('claim_mismatch') &&
     migration023.includes('v_intent := public.enqueue_topup_fulfillment_intent(p_order_id)')
 );
 
@@ -458,13 +527,93 @@ if (started.status === 0) {
           set status = 'processing', claimed_at = now() - interval '10 minutes', attempts = 1, completed_at = null, last_error = null, response_code = null
           where order_id = '${orderId}';
         `);
-        psql(`select order_id from public.claim_topup_fulfillment_intent_for_order('${orderId}'::uuid, 300);`);
+        const reclaim = psql(`
+          select order_id::text || '|' || attempts::text
+          from public.claim_topup_fulfillment_intent_for_order('${orderId}'::uuid, 300);
+        `);
         const afterReclaim = psql(`
           select status || '|' || attempts::text from public.topup_fulfillment_intents where order_id = '${orderId}';
         `).stdout.trim();
         check(
-          'worker restart can reclaim stale processing jobs',
+          'worker restart can reclaim stale processing jobs with a new claim token',
           stalePrepare.status === 0 && afterReclaim === 'processing|2'
+        );
+
+        const ownedComplete = psql(`
+          select public.complete_topup_fulfillment_intent('${orderId}'::uuid, 2, 'needs_review', 'EXISTING_SUPPLIER_CLAIM', 'held')::text;
+        `).stdout.trim();
+        check(
+          'completion requires the current claim token',
+          ownedComplete.includes('"result": "completed"') && ownedComplete.includes('needs_review')
+        );
+
+        const staleOverwrite = psql(`
+          update public.topup_fulfillment_intents
+          set status = 'processing', attempts = 3, claimed_at = now(), completed_at = null
+          where order_id = '${orderId}';
+          select public.complete_topup_fulfillment_intent('${orderId}'::uuid, 2, 'completed', 'STALE', 'stale worker')::text;
+        `).stdout.trim();
+        const stillOwned = psql(`
+          select status || '|' || attempts::text from public.topup_fulfillment_intents where order_id = '${orderId}';
+        `).stdout.trim();
+        check(
+          'an expired worker cannot overwrite a newer claim result',
+          staleOverwrite.includes('claim_mismatch') && stillOwned === 'processing|3'
+        );
+
+        const newerComplete = psql(`
+          select public.complete_topup_fulfillment_intent('${orderId}'::uuid, 3, 'needs_review', 'EXISTING_SUPPLIER_CLAIM', 'ok')::text;
+        `).stdout.trim();
+        check('rejected completion attempts are explicit claim_mismatch until the owner completes', newerComplete.includes('"result": "completed"'));
+
+        const interruptedOrderId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+        const interrupted = psql(`
+          insert into public.topup_orders (
+            id, user_id, carrier, product_type, product_name, recipient_phone, recipient_name,
+            amount_usd, service_fee_usd, total_usd, status, payment_status, supplier_status,
+            supplier_reference, stripe_payment_intent_id, paid_at
+          ) values (
+            '${interruptedOrderId}', '${ownerId}', 'Natcom', 'airtime', 'Natcom Airtime $5', '50937000000', 'Test',
+            5.00, 0.99, 5.99, 'processing', 'paid', 'pending', 'bt_interrupted', 'pi_interrupted', now()
+          );
+          insert into public.topup_fulfillment_intents(order_id, status, attempts, claimed_at)
+          values ('${interruptedOrderId}', 'processing', 1, now() - interval '10 minutes');
+          select order_id::text || '|' || attempts::text
+          from public.claim_topup_fulfillment_intent_for_order('${interruptedOrderId}'::uuid, 300);
+        `);
+        const interruptedClaim = interrupted.stdout.trim().split('\n').pop() ?? '';
+        const interruptedToken = Number(interruptedClaim.split('|')[1] ?? '0');
+        const interruptedDecision = evaluateInterruptedAutomaticIntent({
+          payment_status: 'paid',
+          status: 'processing',
+          supplier_status: 'pending',
+          supplier_reference: 'bt_interrupted',
+          recipient_phone: '50937000000',
+          refunded_amount_usd: 0,
+        });
+        const interruptedComplete = psql(`
+          select public.complete_topup_fulfillment_intent(
+            '${interruptedOrderId}'::uuid,
+            ${interruptedToken},
+            'needs_review',
+            'EXISTING_SUPPLIER_CLAIM',
+            'held for check status'
+          )::text;
+        `).stdout.trim();
+        const interruptedState = psql(`
+          select status || '|' || coalesce(response_code, '') from public.topup_fulfillment_intents where order_id = '${interruptedOrderId}';
+        `).stdout.trim();
+        const interruptedOrder = psql(`
+          select supplier_reference from public.topup_orders where id = '${interruptedOrderId}';
+        `).stdout.trim();
+        check(
+          'interrupted supplier submission is marked needs_review without clearing the supplier reference',
+          interrupted.status === 0 &&
+            interruptedDecision.action === 'mark' &&
+            interruptedDecision.status === 'needs_review' &&
+            interruptedComplete.includes('"result": "completed"') &&
+            interruptedState === 'needs_review|EXISTING_SUPPLIER_CLAIM' &&
+            interruptedOrder === 'bt_interrupted'
         );
 
         const failedClaim = psql(`select count(*) from public.claim_topup_fulfillment('${failedOrderId}'::uuid, '${canonicalExternalId(failedOrderId)}r2');`);

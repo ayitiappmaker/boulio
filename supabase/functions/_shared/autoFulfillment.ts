@@ -118,6 +118,126 @@ export function shouldProcessAutoFulfillmentIntent(input: {
   return { process: true };
 }
 
+/**
+ * Build a due-intent list query that applies beta eligibility before the limit,
+ * so an authorized order remains discoverable behind many unauthorized intents.
+ */
+export function buildDueBetaIntentQuery(input: {
+  betaAllowlist: string | null | undefined;
+  limit?: number;
+}): { ok: true; path: string; orderIds: string[] } | { ok: false; reason: "empty_allowlist" } {
+  const orderIds = [...parseAutoFulfillmentBetaOrderIds(input.betaAllowlist)];
+  if (orderIds.length === 0) {
+    return { ok: false, reason: "empty_allowlist" };
+  }
+  const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
+  const inList = orderIds.map((id) => encodeURIComponent(id)).join(",");
+  return {
+    ok: true,
+    orderIds,
+    path:
+      `/rest/v1/topup_fulfillment_intents` +
+      `?order_id=in.(${inList})` +
+      `&or=(status.eq.pending,status.eq.processing)` +
+      `&select=order_id,status,attempts,created_at,claimed_at` +
+      `&order=created_at.asc,order_id.asc` +
+      `&limit=${limit}`,
+  };
+}
+
+export function isDueFulfillmentIntent(
+  intent: { status: string; claimed_at: string | null },
+  nowMs: number,
+  staleAfterSeconds = AUTO_FULFILLMENT_STALE_SECONDS,
+): boolean {
+  if (intent.status === "pending") {
+    return true;
+  }
+  if (intent.status !== "processing" || !intent.claimed_at) {
+    return false;
+  }
+  const claimedAt = Date.parse(intent.claimed_at);
+  return Number.isFinite(claimedAt) && nowMs - claimedAt >= staleAfterSeconds * 1000;
+}
+
+/**
+ * After reclaiming a stale intent, classify the order before any supplier call.
+ * Existing supplier references are never blindly resent.
+ */
+export function evaluateInterruptedAutomaticIntent(order: AutomaticOrderSnapshot):
+  | { action: "submit_first_send" }
+  | {
+      action: "mark";
+      status: Exclude<FulfillmentIntentOutcome, "pending">;
+      code: string;
+      message: string;
+    } {
+  if (order.payment_status === "refunded" || Number(order.refunded_amount_usd ?? 0) > 0) {
+    return {
+      action: "mark",
+      status: "cancelled",
+      code: "BLOCKED_REFUND",
+      message: "Refund recorded before automatic fulfillment.",
+    };
+  }
+
+  if (order.status === "completed" || order.supplier_status === "successful") {
+    return {
+      action: "mark",
+      status: "completed",
+      code: "ALREADY_DELIVERED",
+      message: "Order already shows confirmed supplier delivery.",
+    };
+  }
+
+  const supplierReference = order.supplier_reference?.trim() ?? "";
+  if (supplierReference) {
+    return {
+      action: "mark",
+      status: "needs_review",
+      code: "EXISTING_SUPPLIER_CLAIM",
+      message:
+        "An unresolved supplier reference already exists. Automatic first-send will not resend; use Check Status.",
+    };
+  }
+
+  const decision = fulfillmentPreparationDecision(
+    {
+      payment_status: order.payment_status,
+      status: order.status,
+      supplier_status: order.supplier_status,
+      supplier_reference: order.supplier_reference,
+      recipient_phone: order.recipient_phone,
+      refunded_amount_usd: order.refunded_amount_usd ?? 0,
+    },
+    "automatic",
+  );
+  if (!decision.ready) {
+    return {
+      action: "mark",
+      status: "cancelled",
+      code: "NOT_ELIGIBLE",
+      message: decision.message,
+    };
+  }
+
+  return { action: "submit_first_send" };
+}
+
+export function interpretIntentCompletionResult(payload: unknown): {
+  accepted: boolean;
+  result: string;
+} {
+  if (typeof payload !== "object" || payload === null) {
+    return { accepted: false, result: "invalid_response" };
+  }
+  const result = String((payload as { result?: unknown }).result ?? "");
+  return {
+    accepted: result === "completed",
+    result: result || "unknown",
+  };
+}
+
 export type AutomaticOrderSnapshot = {
   payment_status: string;
   status: string;
