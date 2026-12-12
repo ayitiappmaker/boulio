@@ -29,6 +29,7 @@ type AnalyticsEvents = {
   };
   request_created: { carrier: Carrier; price_usd: number };
   request_shared: { method: 'whatsapp' | 'native_share' | 'copy_link' };
+  receipt_shared: { method: 'whatsapp' | 'native_share' | 'copy_text' };
   request_payment_viewed: { carrier: Carrier; price_usd: number };
   request_payment_started: { carrier: Carrier; price_usd: number };
   payment_sheet_result: {
