@@ -13,6 +13,7 @@ import {
   type PublicLotteryResult,
 } from '@/lib/publicData';
 import { t, useLanguage } from '@/lib/i18n';
+import { getDrawsForState } from '@/lib/lotterySessions';
 import type { LotteryDraw, LotteryState } from '@/lib/types';
 
 type ResultsView = 'home' | 'date' | 'draws' | 'list';
@@ -288,9 +289,9 @@ function StateDrawCard({
         </View>
         <Text style={styles.navTitle}>{state}</Text>
       </View>
-      {(['Midday', 'Evening'] as LotteryDraw[]).map((draw) => {
+      {getDrawsForState(state).map((draw) => {
         const daytime = draw === 'Midday';
-        const label = daytime ? t('lotteryDaytime') : t('lotteryEvening');
+        const label = daytime ? t('lotteryDaytime') : draw === 'Night' ? t('nightSession') : t('lotteryEvening');
         return (
           <Pressable
             accessibilityRole="button"
@@ -631,7 +632,7 @@ function getGameOrder(game: PublicLotteryResult['game']) {
 }
 
 function getDrawOrder(draw: LotteryDraw) {
-  return draw === 'Midday' ? 0 : 1;
+  return draw === 'Midday' ? 0 : draw === 'Evening' ? 1 : 2;
 }
 
 function formatDrawDate(date: string, locale: string, withWeekday: boolean) {

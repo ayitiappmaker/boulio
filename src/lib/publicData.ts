@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { getDrawsForState } from '@/lib/lotterySessions';
 import type {
   LotteryDraw,
   LotteryGame,
@@ -33,7 +34,6 @@ export type LotteryResultsFeed = {
 };
 
 export const LOTTERY_DRAW_TIME_ZONE = 'America/New_York';
-export const SUPPORTED_LOTTERY_DRAWS: LotteryDraw[] = ['Midday', 'Evening'];
 
 type LotteryResultRow = {
   id: string;
@@ -138,7 +138,7 @@ export function applyLotteryFilters(
       matchesGame &&
       matchesDraw &&
       matchesDate &&
-      SUPPORTED_LOTTERY_DRAWS.includes(result.draw)
+      getDrawsForState(result.state).includes(result.draw)
     );
   });
 }
@@ -175,7 +175,8 @@ async function loadLotteryResults(): Promise<PublicLotteryResult[]> {
     return sortLotteryResults(
       rows
         .map(mapLotteryResultRow)
-        .filter((result) => result.source && result.winningNumbers.length > 0)
+        .filter((result) => result.source && result.winningNumbers.length > 0 &&
+          getDrawsForState(result.state).includes(result.draw))
     );
   } catch (error) {
     reportLoadFailure('lottery results; results unavailable', error);
