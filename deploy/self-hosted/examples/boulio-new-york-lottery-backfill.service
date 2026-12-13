@@ -1,0 +1,12 @@
+[Unit]
+Description=Backfill seven completed New York lottery days
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/usr/local/lib/boulio-lottery
+Environment=BOULIO_DEPLOY_ROOT=/opt/boulio/repository/deploy/self-hosted
+ExecStart=/usr/local/lib/boulio-lottery/venv/bin/python /usr/local/lib/boulio-lottery/new_york_lottery_ingest.py --backfill-days 7 --retries 3
