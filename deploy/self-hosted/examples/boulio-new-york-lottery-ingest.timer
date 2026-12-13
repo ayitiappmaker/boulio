@@ -1,0 +1,17 @@
+[Unit]
+Description=Check official New York results after Midday and Evening drawings
+
+[Timer]
+OnCalendar=*-*-* 14:32:00 America/New_York
+OnCalendar=*-*-* 14:37:00 America/New_York
+OnCalendar=*-*-* 14:42:00 America/New_York
+OnCalendar=*-*-* 14:47:00 America/New_York
+OnCalendar=*-*-* 22:32:00 America/New_York
+OnCalendar=*-*-* 22:37:00 America/New_York
+OnCalendar=*-*-* 22:42:00 America/New_York
+OnCalendar=*-*-* 22:47:00 America/New_York
+Persistent=true
+Unit=boulio-new-york-lottery-ingest.service
+
+[Install]
+WantedBy=timers.target
