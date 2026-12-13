@@ -1,0 +1,23 @@
+[Unit]
+Description=Check official Georgia Cash 3 and Cash 4 results after each drawing
+
+[Timer]
+OnCalendar=*-*-* 12:31:00 America/New_York
+OnCalendar=*-*-* 12:36:00 America/New_York
+OnCalendar=*-*-* 12:41:00 America/New_York
+OnCalendar=*-*-* 12:46:00 America/New_York
+OnCalendar=*-*-* 19:01:00 America/New_York
+OnCalendar=*-*-* 19:06:00 America/New_York
+OnCalendar=*-*-* 19:11:00 America/New_York
+OnCalendar=*-*-* 19:16:00 America/New_York
+OnCalendar=*-*-* 23:36:00 America/New_York
+OnCalendar=*-*-* 23:41:00 America/New_York
+OnCalendar=*-*-* 23:46:00 America/New_York
+OnCalendar=*-*-* 23:51:00 America/New_York
+OnCalendar=*-*-* 00:01:00 America/New_York
+OnCalendar=*-*-* 00:06:00 America/New_York
+Persistent=true
+Unit=boulio-georgia-lottery-ingest.service
+
+[Install]
+WantedBy=timers.target
