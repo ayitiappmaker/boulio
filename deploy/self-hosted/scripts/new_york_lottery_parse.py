@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 NY_TZ = ZoneInfo("America/New_York")
 SOURCE_URL = "https://data.ny.gov/resource/hsys-3def.json"
 SOURCE = f"New York State Open Data official lottery results ({SOURCE_URL})"
+LIVE_URL = "https://nylottery.ny.gov/nyl-api/games/all/draws"
+LIVE_SOURCE = f"New York Lottery official current results ({LIVE_URL})"
 FIELDS = {
     ("Midday", "Pick 3"): ("midday_daily", 3),
     ("Evening", "Pick 3"): ("evening_daily", 3),
@@ -76,7 +78,9 @@ def parse_rows(payload: object) -> tuple[dict[Slot, Result], set[Slot], set[Slot
 
 def expected_slots(now: datetime, *, backfill_days: int = 0, recovery_days: int = 3) -> list[Slot]:
     local = now.astimezone(NY_TZ)
-    days = ([local.date() - timedelta(days=i) for i in range(1, backfill_days + 1)]
+    last_completed = (local.date() if (local.hour, local.minute) >= DRAW_TIMES["Evening"]
+                      else local.date() - timedelta(days=1))
+    days = ([last_completed - timedelta(days=i) for i in range(backfill_days)]
             if backfill_days else
             [local.date() - timedelta(days=i) for i in range(recovery_days, -1, -1)])
     slots = []
@@ -86,3 +90,52 @@ def expected_slots(now: datetime, *, backfill_days: int = 0, recovery_days: int 
                 for game in ("Pick 3", "Pick 4"):
                     slots.append((day, session, game))
     return slots
+
+
+def parse_live_draws(payload: object) -> tuple[dict[Slot, Result], set[Slot], set[Slot]]:
+    """Parse the public endpoint requested by the Lottery's draw-game pages."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+        raise ValueError("invalid Lottery current-results response")
+    results: dict[Slot, Result] = {}
+    conflicts: set[Slot] = set()
+    malformed: set[Slot] = set()
+    for source_game, game, width in (("numbers", "Pick 3", 3), ("win4", "Pick 4", 4)):
+        group = payload["data"].get(source_game)
+        if not isinstance(group, dict) or not isinstance(group.get("draws"), list):
+            raise ValueError(f"missing {source_game} draws")
+        for draw in group["draws"]:
+            if not isinstance(draw, dict) or draw.get("gameName") != source_game:
+                raise ValueError(f"invalid {source_game} draw identity")
+            period = draw.get("drawPeriod")
+            if period not in (1, 2) or isinstance(period, bool):
+                raise ValueError(f"invalid {source_game} session")
+            session = "Midday" if period == 1 else "Evening"
+            timestamp = draw.get("drawTime")
+            if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
+                raise ValueError(f"invalid {source_game} draw time")
+            day = datetime.fromtimestamp(timestamp / 1000, NY_TZ).date()
+            slot = (day, session, game)
+            # Upcoming draws have no certified result; never infer one.
+            if draw.get("status") != 22 or not draw.get("results"):
+                continue
+            matches = [item for item in draw["results"] if isinstance(item, dict)
+                       and item.get("prizeTierId") == "Regular"]
+            if len(matches) != 1 or not isinstance(matches[0].get("primary"), list):
+                malformed.add(slot)
+                results.pop(slot, None)
+                continue
+            digits = matches[0]["primary"]
+            if len(digits) != width or any(not isinstance(d, str) or not re.fullmatch(r"[0-9]", d)
+                                           for d in digits):
+                malformed.add(slot)
+                results.pop(slot, None)
+                continue
+            row = Result(day, session, game, tuple(digits), LIVE_SOURCE)
+            if slot in results and results[slot].numbers != row.numbers:
+                conflicts.add(slot)
+                results.pop(slot, None)
+            elif slot not in conflicts and slot not in malformed:
+                results[slot] = row
+    for slot in conflicts | malformed:
+        results.pop(slot, None)
+    return results, conflicts, malformed

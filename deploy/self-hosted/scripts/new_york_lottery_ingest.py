@@ -15,7 +15,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from new_york_lottery_parse import NY_TZ, SOURCE_URL, Result, expected_slots, parse_rows
+from new_york_lottery_parse import (LIVE_SOURCE, LIVE_URL, NY_TZ, SOURCE, SOURCE_URL, Result,
+                                    expected_slots, parse_live_draws, parse_rows)
 
 LOCK = "/run/boulio-new-york-lottery-ingest.lock"
 
@@ -69,6 +70,11 @@ def fetch_source(start: str, end: str) -> object:
     return request_json(f"{SOURCE_URL}?{query}", headers_={"User-Agent": "BoulioLotteryIngest/0.1", "Accept": "application/json"})
 
 
+def fetch_live_source() -> object:
+    return request_json(LIVE_URL, headers_={"User-Agent": "BoulioLotteryIngest/0.1",
+                                           "Accept": "application/json"})
+
+
 def existing_row(base: str, key: str, row: Result) -> dict | None:
     params = urllib.parse.urlencode({"state": "eq.New York", "game": f"eq.{row.game}",
                                     "draw": f"eq.{row.draw}", "result_date": f"eq.{row.result_date}",
@@ -86,7 +92,7 @@ def persist(base: str, key: str, row: Result) -> str:
                      data=row.as_row(), prefer="return=minimal")
         return "inserted"
     source = str(old.get("source") or "")
-    if source == row.source and old.get("numbers") == list(row.numbers):
+    if source in (SOURCE, LIVE_SOURCE) and old.get("numbers") == list(row.numbers):
         return "unchanged"
     if not re.search(r"\b(mock|sample|demo|fixture|test)\b", source, re.I):
         return "conflict"
@@ -108,8 +114,33 @@ def run(now: datetime, *, backfill_days: int, recovery_days: int, dry_run: bool)
     slots = expected_slots(now, backfill_days=backfill_days, recovery_days=recovery_days)
     if not slots:
         return 0, {"expected_slots": 0, "verified_slots": 0, "missing_slots": [], "conflicting_slots": [], "failed_writes": []}
-    payload = fetch_source(min(s[0] for s in slots).isoformat(), max(s[0] for s in slots).isoformat())
-    available, conflicts, malformed = parse_rows(payload)
+    available: dict = {}
+    conflicts: set = set()
+    malformed: set = set()
+    source_errors = []
+    try:
+        payload = fetch_source(min(s[0] for s in slots).isoformat(), max(s[0] for s in slots).isoformat())
+        available, conflicts, malformed = parse_rows(payload)
+    except (OSError, ValueError) as exc:
+        source_errors.append("historical")
+        log(f"historical_source_failure={type(exc).__name__}")
+    try:
+        live, live_conflicts, live_malformed = parse_live_draws(fetch_live_source())
+        conflicts |= live_conflicts
+        malformed |= live_malformed
+        for slot, row in live.items():
+            previous = available.get(slot)
+            if previous and previous.numbers != row.numbers:
+                conflicts.add(slot)
+                available.pop(slot, None)
+            elif slot not in conflicts and slot not in malformed:
+                # Prefer digit arrays from the Lottery itself for recent slots.
+                available[slot] = row
+    except (OSError, ValueError) as exc:
+        source_errors.append("current")
+        log(f"current_source_failure={type(exc).__name__}")
+    for slot in conflicts | malformed:
+        available.pop(slot, None)
     base, key = (None, None) if dry_run else config()
     verified, failed, db_conflicts = [], [], []
     for slot in slots:
@@ -133,7 +164,8 @@ def run(now: datetime, *, backfill_days: int, recovery_days: int, dry_run: bool)
     report = {"expected_slots": len(slots), "verified_slots": len(verified),
               "missing_slots": [str(s) for s in missing],
               "conflicting_slots": [str(s) for s in conflict_slots],
-              "failed_writes": [str(s) for s in failed], "dry_run": dry_run}
+              "failed_writes": [str(s) for s in failed], "source_errors": source_errors,
+              "dry_run": dry_run}
     return (0 if len(verified) == len(slots) else 1), report
 
 
