@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "boulio",
+    "name": "Boulio",
     "slug": "boulio",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -16,7 +16,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#080A0D",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/branding/boulio-adaptive-foreground.png",
         "monochromeImage": "./assets/images/branding/boulio-monochrome.png"
       },
@@ -49,9 +49,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F7F8FA",
+          "backgroundColor": "#FFFFFF",
           "image": "./assets/images/branding/boulio-splash.png",
-          "imageWidth": 96,
+          "imageWidth": 260,
           "resizeMode": "contain"
         }
       ],
