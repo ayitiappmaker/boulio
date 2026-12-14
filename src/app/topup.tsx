@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Keyboard,
   Linking,
   Modal,
   Platform,
@@ -11,6 +12,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputProps,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -88,6 +90,9 @@ type AirtimeCopy = {
   dataDescription: string;
   recipientTitle: string;
   recipientSubtitle: string;
+  senderPhoneShort: string;
+  recipientPhoneShort: string;
+  optionalNames: string;
   phoneLabel: string;
   nameLabel: string;
   namePlaceholder: string;
@@ -158,7 +163,10 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Pake entènèt',
     dataDescription: 'Achte yon pake done.',
     recipientTitle: 'Enfòmasyon',
-    recipientSubtitle: 'Antre nimewo ou ak yon nimewo mobil Ayiti ki valab.',
+    recipientSubtitle: 'Antre nimewo telefòn yo.',
+    senderPhoneShort: 'Nimewo pa w',
+    recipientPhoneShort: 'Nimewo moun nan',
+    optionalNames: '+ Ajoute non (opsyonèl)',
     phoneLabel: 'Nimewo telefòn Ayiti',
     nameLabel: 'Non moun nan (opsyonèl)',
     namePlaceholder: 'Egzanp: Manman',
@@ -198,7 +206,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     recipientSection: 'Moun k ap resevwa a',
     senderNameLabel: 'Non (opsyonèl)',
     senderNamePlaceholder: 'Antre non ou',
-    carrierSection: 'Chwazi konpayi a',
+    carrierSection: 'Chwazi operatè a',
     securePayment: 'Peman an sekirize ak Stripe.',
     selected: 'Chwazi',
     change: 'Chanje',
@@ -227,7 +235,10 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Internet bundle',
     dataDescription: 'Buy a data bundle.',
     recipientTitle: 'Information',
-    recipientSubtitle: 'Enter your number and a valid Haitian mobile number.',
+    recipientSubtitle: 'Enter the phone numbers.',
+    senderPhoneShort: 'Your number',
+    recipientPhoneShort: 'Recipient’s number',
+    optionalNames: '+ Add names (optional)',
     phoneLabel: 'Haiti phone number',
     nameLabel: 'Recipient name (optional)',
     namePlaceholder: 'For example: Mom',
@@ -296,7 +307,10 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Forfait internet',
     dataDescription: 'Achetez un forfait de données.',
     recipientTitle: 'Informations',
-    recipientSubtitle: 'Saisissez votre numéro et un numéro mobile haïtien valide.',
+    recipientSubtitle: 'Saisissez les numéros de téléphone.',
+    senderPhoneShort: 'Votre numéro',
+    recipientPhoneShort: 'Numéro du destinataire',
+    optionalNames: '+ Ajouter des noms (facultatif)',
     phoneLabel: 'Numéro de téléphone en Haïti',
     nameLabel: 'Nom du destinataire (facultatif)',
     namePlaceholder: 'Par exemple : Maman',
@@ -365,7 +379,10 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Paquete de internet',
     dataDescription: 'Compra un paquete de datos.',
     recipientTitle: 'Información',
-    recipientSubtitle: 'Ingresa tu número y un número móvil haitiano válido.',
+    recipientSubtitle: 'Ingresa los números de teléfono.',
+    senderPhoneShort: 'Tu número',
+    recipientPhoneShort: 'Número del destinatario',
+    optionalNames: '+ Agregar nombres (opcional)',
     phoneLabel: 'Número de teléfono de Haití',
     nameLabel: 'Nombre del destinatario (opcional)',
     namePlaceholder: 'Por ejemplo: Mamá',
@@ -434,7 +451,10 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     dataTitle: 'Pacote de internet',
     dataDescription: 'Compre um pacote de dados.',
     recipientTitle: 'Informações',
-    recipientSubtitle: 'Digite seu número e um número móvel haitiano válido.',
+    recipientSubtitle: 'Digite os números de telefone.',
+    senderPhoneShort: 'Seu número',
+    recipientPhoneShort: 'Número do destinatário',
+    optionalNames: '+ Adicionar nomes (opcional)',
     phoneLabel: 'Número de telefone do Haiti',
     nameLabel: 'Nome do destinatário (opcional)',
     namePlaceholder: 'Por exemplo: Mãe',
@@ -540,6 +560,8 @@ export default function TopUpScreen() {
   const [senderNationalNumber, setSenderNationalNumber] = useState('');
   const [senderEmail, setSenderEmail] = useState('');
   const [senderDisplayName, setSenderDisplayName] = useState('');
+  const [namesExpanded, setNamesExpanded] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
   const [selectedSendProductId, setSelectedSendProductId] = useState<string | null>(null);
   const [sendSelectedRecipientId, setSendSelectedRecipientId] = useState<string | null>(null);
   const [sendSaveRecipient, setSendSaveRecipient] = useState(false);
@@ -1541,6 +1563,21 @@ export default function TopUpScreen() {
     router.replace('/');
   };
 
+  const scrollFocusedInput: NonNullable<TextInputProps['onFocus']> = (event) => {
+    if (Platform.OS === 'web') return;
+    const target = event.nativeEvent.target;
+    requestAnimationFrame(() => scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(target, 20, true));
+  };
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const subscription = Keyboard.addListener('keyboardDidShow', () => {
+      const input = TextInput.State.currentlyFocusedInput();
+      if (input) scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(input, 20, true);
+    });
+    return () => subscription.remove();
+  }, []);
+
   return (
     <>
       <Modal visible={profileModalVisible} transparent animationType="fade" onRequestClose={() => setProfileModalVisible(false)}>
@@ -1565,18 +1602,19 @@ export default function TopUpScreen() {
           </View>
         </View>
       </Modal>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.checkoutAvoider}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.checkoutAvoider}>
       <ScrollView
-        contentContainerStyle={styles.container}
+        ref={scrollRef}
+        contentContainerStyle={[styles.container, sendStep === 2 && styles.compactContainer]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <View style={styles.content}>
+        <View style={[styles.content, sendStep === 2 && styles.compactContent]}>
           <View style={styles.hero}>
             <Text accessibilityRole="header" style={styles.title}>{t('topup')}</Text>
           </View>
 
           <View style={styles.flowStack}>
-            {confirmedReceipt ? null : (
+            {confirmedReceipt || sendStep === 2 ? null : (
               <ProgressIndicator
                 step={sendStep}
                 labels={copy.steps}
@@ -1622,12 +1660,12 @@ export default function TopUpScreen() {
             ) : null}
 
             {sendStep === 2 ? (
-              <SectionCard title={copy.recipientTitle}>
+              <SectionCard>
                 <View style={styles.stepTwoStack}>
-                  <Text style={styles.groupTitle}>{copy.senderSection}</Text>
+                  <Text style={styles.subtitle}>{copy.recipientSubtitle}</Text>
                   <SenderPhoneField
                     language={language}
-                    label={t('senderPhone')}
+                    label={copy.senderPhoneShort}
                     countryCode={senderCountryCode}
                     nationalNumber={senderNationalNumber}
                     onCountryChange={(value) => {
@@ -1639,40 +1677,17 @@ export default function TopUpScreen() {
                       setSendError(null);
                       setSendPaymentNotice(null);
                     }}
+                    onFocus={scrollFocusedInput}
                     error={senderNationalNumber.trim() && !senderPhoneValid ? t('invalidSenderPhone') : null}
                   />
                   <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>{copy.senderNameLabel}</Text>
-                    <TextInput
-                      accessibilityLabel={copy.senderNameLabel}
-                      value={senderDisplayName}
-                      onChangeText={setSenderDisplayName}
-                      placeholder={copy.senderNamePlaceholder}
-                      placeholderTextColor={Colors.light.muted}
-                      autoCapitalize="words"
-                      style={styles.input}
-                    />
-                  </View>
-                  <Text style={styles.groupTitle}>{copy.recipientSection}</Text>
-                  {isSignedIn && (savedRecipientsLoading || savedRecipients.length > 0 || savedRecipientsError) ? (
-                    <SavedRecipientsPicker
-                      title={copy.savedTitle}
-                      subtitle={copy.savedSubtitle}
-                      recipients={savedRecipients}
-                      loading={savedRecipientsLoading}
-                      error={savedRecipientsError}
-                      selectedRecipientId={sendSelectedRecipientId}
-                      onSelect={selectSendRecipient}
-                    />
-                  ) : null}
-                  <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>{copy.phoneLabel}</Text>
+                    <Text style={styles.inputLabel}>{copy.recipientPhoneShort}</Text>
                     <View style={styles.phoneRow}>
                       <View style={styles.haitiPrefix}>
                         <Text style={styles.haitiPrefixText}>+509</Text>
                       </View>
                       <TextInput
-                        accessibilityLabel={copy.phoneLabel}
+                        accessibilityLabel={copy.recipientPhoneShort}
                         value={haitiNationalDigits(sendPhoneNumber)}
                         onChangeText={(value) => {
                           setSendPhoneNumber(withHaitiPrefix(value));
@@ -1685,60 +1700,17 @@ export default function TopUpScreen() {
                         placeholderTextColor={Colors.light.muted}
                         keyboardType="phone-pad"
                         textContentType="telephoneNumber"
+                        onFocus={scrollFocusedInput}
                         style={styles.phoneInput}
                       />
                     </View>
                     {sendPhoneError ? <Text accessibilityRole="alert" style={styles.errorText}>{sendPhoneError}</Text> : null}
                   </View>
-                  <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>{copy.nameLabel}</Text>
-                    <TextInput
-                      accessibilityLabel={copy.nameLabel}
-                      value={sendRecipientName}
-                      onChangeText={setSendRecipientName}
-                      placeholder={copy.namePlaceholder}
-                      placeholderTextColor={Colors.light.muted}
-                      autoCapitalize="words"
-                      style={styles.input}
-                    />
-                  </View>
-                  {sendPhoneNumber.trim() ? (
-                    detectedSendCarrier ? (
-                      <View
-                        style={[
-                          styles.carrierDetectedCard,
-                          sendCarrierConfirmed ? styles.carrierDetectedCardConfirmed : null,
-                        ]}>
-                        <View style={styles.carrierDetectedCopy}>
-                          <Text style={styles.carrierDetectedLabel}>{copy.carrierSuggested}</Text>
-                          <Text style={styles.carrierDetectedValue}>{detectedSendCarrier}</Text>
-                          {sendCarrierConfirmed && confirmedSendCarrier === detectedSendCarrier ? (
-                            <Text style={styles.carrierConfirmedNote}>
-                              {`${copy.confirmCarrier}: ${confirmedSendCarrier}`}
-                            </Text>
-                          ) : null}
-                        </View>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`${copy.change} ${confirmedSendCarrier ?? detectedSendCarrier}`}
-                          onPress={() => {
-                            setSendCarrier(null);
-                            setSendCarrierManual(true);
-                            setSendCarrierConfirmation(null);
-                          }}
-                          style={styles.carrierChangeButton}>
-                          <Text style={styles.carrierChangeText}>{copy.change}</Text>
-                        </Pressable>
-                      </View>
-                    ) : (
-                      <View style={styles.carrierPromptBlock}>
-                        <Text style={styles.inputLabel}>{copy.confirmCarrier}</Text>
-                        <Text style={styles.noteText}>{copy.carrierHelp}</Text>
-                      </View>
-                    )
-                  ) : null}
                   <Text style={styles.groupTitle}>{copy.carrierSection}</Text>
                   <CarrierChoice value={sendCarrier} options={carrierOptions} onChange={changeSendCarrier} />
+                  {sendPhoneNumber.trim() && !detectedSendCarrier ? (
+                    <Text style={styles.noteText}>{copy.carrierHelp}</Text>
+                  ) : null}
                   {confirmedSendCarrier && detectedSendCarrier && confirmedSendCarrier !== detectedSendCarrier ? (
                     <Text accessibilityRole="alert" style={styles.warningText}>
                       {copy.carrierChoiceMismatch
@@ -1747,16 +1719,19 @@ export default function TopUpScreen() {
                     </Text>
                   ) : null}
                   {confirmedSendCarrier && !sendCarrierConfirmed ? (
-                    <View style={styles.carrierConfirmAction}>
+                    <View style={styles.carrierConfirmInline}>
                       <Text style={styles.carrierConfirmHint}>{copy.confirmCarrier}</Text>
-                      <PrimaryButton
-                        label={copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier)}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={copy.confirmSelectedCarrier.replace('{{selected}}', confirmedSendCarrier)}
                         onPress={() => {
                           setSendCarrierConfirmation(
                             carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier)
                           );
                         }}
-                      />
+                        style={styles.carrierConfirmButton}>
+                        <Text style={styles.carrierChangeText}>{confirmedSendCarrier} ✓</Text>
+                      </Pressable>
                     </View>
                   ) : null}
                   {sendCarrierConfirmed &&
@@ -1764,6 +1739,45 @@ export default function TopUpScreen() {
                     <Text style={styles.carrierConfirmedNote}>
                       {`${copy.confirmCarrier}: ${confirmedSendCarrier}`}
                     </Text>
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: namesExpanded }}
+                    onPress={() => setNamesExpanded((current) => !current)}
+                    style={styles.optionalNamesToggle}>
+                    <Text style={styles.optionalNamesText}>
+                      {namesExpanded ? copy.optionalNames.replace('+', '−') : copy.optionalNames}
+                    </Text>
+                  </Pressable>
+                  {namesExpanded ? (
+                    <View style={styles.optionalNamesFields}>
+                      <View style={styles.inputGroup}>
+                        <Text style={styles.inputLabel}>{copy.senderNameLabel}</Text>
+                        <TextInput
+                          accessibilityLabel={copy.senderNameLabel}
+                          value={senderDisplayName}
+                          onChangeText={setSenderDisplayName}
+                          onFocus={scrollFocusedInput}
+                          placeholder={copy.senderNamePlaceholder}
+                          placeholderTextColor={Colors.light.muted}
+                          autoCapitalize="words"
+                          style={styles.input}
+                        />
+                      </View>
+                      <View style={styles.inputGroup}>
+                        <Text style={styles.inputLabel}>{copy.nameLabel}</Text>
+                        <TextInput
+                          accessibilityLabel={copy.nameLabel}
+                          value={sendRecipientName}
+                          onChangeText={setSendRecipientName}
+                          onFocus={scrollFocusedInput}
+                          placeholder={copy.namePlaceholder}
+                          placeholderTextColor={Colors.light.muted}
+                          autoCapitalize="words"
+                          style={styles.input}
+                        />
+                      </View>
+                    </View>
                   ) : null}
                   {isSignedIn && sendRecipientName.trim() && sendPhoneValid && confirmedSendCarrier ? (
                     <RecipientSaveToggle
@@ -1799,6 +1813,17 @@ export default function TopUpScreen() {
                     />
                     <PrimaryButton label={copy.back} onPress={() => setSendStep(1)} variant="secondary" />
                   </View>
+                  {isSignedIn && (savedRecipientsLoading || savedRecipients.length > 0 || savedRecipientsError) ? (
+                    <SavedRecipientsPicker
+                      title={copy.savedTitle}
+                      subtitle={copy.savedSubtitle}
+                      recipients={savedRecipients}
+                      loading={savedRecipientsLoading}
+                      error={savedRecipientsError}
+                      selectedRecipientId={sendSelectedRecipientId}
+                      onSelect={selectSendRecipient}
+                    />
+                  ) : null}
                 </View>
               </SectionCard>
             ) : null}
@@ -1813,6 +1838,7 @@ export default function TopUpScreen() {
                       accessibilityLabel={copy.searchPlaceholder}
                       value={productSearch}
                       onChangeText={setProductSearch}
+                      onFocus={scrollFocusedInput}
                       placeholder={copy.searchPlaceholder}
                       placeholderTextColor={Colors.light.muted}
                       autoCapitalize="none"
@@ -2476,11 +2502,17 @@ const styles = StyleSheet.create({
     paddingBottom: 96,
     backgroundColor: Colors.light.background,
   },
+  compactContainer: {
+    paddingTop: Spacing.md,
+  },
   content: {
     width: '100%',
     maxWidth: Layout.contentMaxWidth,
     alignSelf: 'center',
     gap: Spacing.xl,
+  },
+  compactContent: {
+    gap: Spacing.sm,
   },
   hero: {
     maxWidth: Layout.readingMaxWidth,
@@ -2519,66 +2551,28 @@ const styles = StyleSheet.create({
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surface,
   },
-  carrierConfirmationText: {
-    flex: 1,
-  },
-  carrierDetectedCard: {
+  carrierConfirmInline: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.sm,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.md,
-    borderRadius: Radius.md,
-    borderWidth: 1.5,
-    borderColor: Colors.light.primary,
-    backgroundColor: Colors.light.primarySoft,
-  },
-  carrierDetectedCardConfirmed: {
-    borderColor: Colors.light.primary,
-    backgroundColor: Colors.light.primarySoft,
-  },
-  carrierDetectedCopy: {
-    flex: 1,
-    gap: 2,
-    minWidth: 0,
-  },
-  carrierDetectedLabel: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: '600',
-    color: Colors.light.muted,
-  },
-  carrierDetectedValue: {
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '700',
-    color: Colors.light.primary,
-  },
-  carrierConfirmAction: {
-    gap: Spacing.sm,
-    paddingTop: Spacing.xs,
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
   },
   carrierConfirmHint: {
-    fontSize: 15,
-    lineHeight: 22,
-    fontWeight: '700',
-    color: Colors.light.text,
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.textSecondary,
+  },
+  carrierConfirmButton: {
+    minHeight: Layout.minTouchTarget,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.sm,
   },
   carrierConfirmedNote: {
     fontSize: 14,
     lineHeight: 20,
     color: Colors.light.primary,
     fontWeight: '700',
-  },
-  carrierPromptBlock: {
-    gap: 4,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
   },
   carrierChangeButton: {
     minHeight: Layout.minTouchTarget,
@@ -2933,7 +2927,22 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   stepTwoStack: {
-    gap: Spacing.xs,
+    gap: Spacing.sm,
+  },
+  optionalNamesToggle: {
+    minHeight: Layout.minTouchTarget,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  optionalNamesText: {
+    color: Colors.light.primary,
+    fontFamily: Fonts.semiBold,
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  optionalNamesFields: {
+    gap: Spacing.sm,
   },
   inputGroup: {
     gap: 6,

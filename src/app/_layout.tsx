@@ -220,6 +220,7 @@ export default function RootLayout() {
             name="topup"
             options={{
               title: t('topup'),
+              tabBarHideOnKeyboard: true,
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('topup')}</Text>
               ),

@@ -116,18 +116,17 @@ check('Natcom auto-detects for known Natcom block', detectHaitiCarrierFromPhone(
 }
 
 check(
-  'checkout shows an explicit PrimaryButton confirmation action',
-  topup.includes('carrierConfirmAction') &&
-    topup.includes('PrimaryButton') &&
+  'checkout shows a separate inline carrier confirmation action',
+  topup.includes('carrierConfirmInline') &&
+    topup.includes('accessibilityRole="button"') &&
     topup.includes('confirmSelectedCarrier') &&
     topup.includes('setSendCarrierConfirmation')
 );
 
 check(
-  'detected carrier is shown prominently before confirmation',
-  topup.includes('carrierDetectedCard') &&
-    topup.includes('carrierDetectedValue') &&
-    topup.includes('copy.carrierSuggested')
+  'detected carrier remains selected in the visible carrier cards',
+  topup.includes('setSendCarrier(detectedCarrier)') &&
+    topup.includes('<CarrierChoice value={sendCarrier}')
 );
 
 check(
