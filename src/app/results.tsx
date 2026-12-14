@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -49,6 +49,8 @@ export default function ResultsScreen() {
   const today = getDrawDate();
   const [view, setView] = useState<ResultsView>('home');
   const [feed, setFeed] = useState<LotteryResultsFeed | null>(null);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [listQuery, setListQuery] = useState<ListQuery>({
     date: today,
     states: SUPPORTED_STATES,
@@ -63,11 +65,12 @@ export default function ResultsScreen() {
 
   useEffect(() => {
     let active = true;
-    void fetchLotteryResultsFeed().then((nextFeed) => {
+    setFeed(null);
+    void fetchLotteryResultsFeed({}, listQuery.date).then((nextFeed) => {
       if (active) setFeed(nextFeed);
-    });
+    }).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, []);
+  }, [listQuery.date, refreshRevision]);
 
   const locale = language === 'ht' ? 'ht-HT' : language;
   const visibleResults = useMemo(
@@ -115,6 +118,10 @@ export default function ResultsScreen() {
     <ScrollView
       key={view}
       contentContainerStyle={styles.page}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {
+        setRefreshing(true);
+        setRefreshRevision((current) => current + 1);
+      }} />}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled">
       <View style={styles.content}>
@@ -152,6 +159,7 @@ export default function ResultsScreen() {
             groupedResults={groupedResults}
             loaded={Boolean(feed)}
             status={selectedStatus}
+            unavailableReason={feed?.unavailableReason}
             onBack={() => setView(listQuery.origin)}
             onChangeDate={() => openDatePicker('list')}
           />
@@ -459,6 +467,7 @@ function ResultsList({
   groupedResults,
   loaded,
   status,
+  unavailableReason,
   onBack,
   onChangeDate,
 }: {
@@ -466,6 +475,7 @@ function ResultsList({
   groupedResults: PublicLotteryResult[][];
   loaded: boolean;
   status: 'sample' | 'stale' | 'source_matched' | 'verified';
+  unavailableReason?: 'source';
   onBack: () => void;
   onChangeDate: () => void;
 }) {
@@ -500,7 +510,7 @@ function ResultsList({
       ) : (
         <View accessibilityLiveRegion="polite" style={styles.emptyState}>
           <Text style={styles.emptyTitle}>{t('resultsUnavailable')}</Text>
-          <Text style={styles.emptyBody}>{t('resultsUnavailableDetail')}</Text>
+          <Text style={styles.emptyBody}>{t(unavailableReason ? 'resultsSourceUnavailable' : 'resultsUnavailableDetail')}</Text>
         </View>
       )}
       <Text style={styles.timeZone}>{t('drawTimeZone')}: {LOTTERY_DRAW_TIME_ZONE}</Text>

@@ -159,6 +159,33 @@ static_resources:
                             prefix_rewrite: /
                             timeout: 30s
 
+                        - name: kontak-lottery-results
+                          match:
+                            path: /functions/v1/kontak-lottery-results
+                          route:
+                            cluster: functions
+                            prefix_rewrite: /kontak-lottery-results
+                            timeout: 25s
+                          typed_per_filter_config:
+                            envoy.filters.http.local_ratelimit:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                              stat_prefix: kontak_lottery_results_rate_limit
+                              token_bucket:
+                                max_tokens: 60
+                                tokens_per_fill: 60
+                                fill_interval: 60s
+                              filter_enabled:
+                                default_value:
+                                  numerator: 100
+                                  denominator: HUNDRED
+                              filter_enforced:
+                                default_value:
+                                  numerator: 100
+                                  denominator: HUNDRED
+                            envoy.filters.http.cors:
+                              "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
+                              disabled: true
+
                         - name: functions-v1-all
                           match:
                             prefix: /functions/v1/

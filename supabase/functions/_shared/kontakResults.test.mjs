@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handleResultsRequest } from './kontakResultsHandler.mjs';
+import { normalizeComponent } from './kontakResultsPolicy.mjs';
+
+const date = '2026-12-12';
+const config = { enabled: 'true', baseUrl: 'https://kontak.example', token: 'a'.repeat(32) };
+const request = (day = date) => new Request(`https://boulio.example/functions/v1/kontak-lottery-results?date=${day}`);
+const component = (state, game, draw_session, winning_digits, extra = {}) => ({
+  state, game, draw_date: date, draw_session, winning_digits,
+  source_attribution: 'https://lottery.example/results', verification_status: 'source_matched',
+  verified_at: null, correction_version: null, ...extra,
+});
+const page = (results, next_page = null) => new Response(JSON.stringify({ results, next_page }), {
+  status: 200, headers: { 'content-type': 'application/json' },
+});
+const body = async (response) => response.json();
+
+test('disabled uses no upstream requests', async () => {
+  const result = await handleResultsRequest(request(), { ...config, enabled: 'false' }, () => { throw Error('called'); });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await body(result), { mode: 'disabled' });
+});
+
+test('six states, supported sessions, leading zeros and independent games', async () => {
+  const rows = [
+    component('FL', 'pick3', 'midday', '007'), component('NY', 'pick4', 'evening', '0012'),
+    component('GA', 'pick3', 'night', '023'), component('NJ', 'pick4', 'midday', '0004'),
+    component('TN', 'pick3', 'morning', '005'), component('TX', 'pick4', 'night', '0098'),
+    component('FL', 'pick4', 'midday', '0007', { verification_status: 'formally_verified', verified_at: '2026-12-12T18:00:00Z' }),
+  ];
+  const response = await handleResultsRequest(request(), config, async (url, init) => {
+    assert.equal(init.redirect, 'manual');
+    assert.equal(init.headers.Authorization, `Bearer ${config.token}`);
+    assert.equal(url.searchParams.get('from'), date);
+    return page(rows);
+  });
+  assert.equal(response.status, 200);
+  const data = await body(response);
+  assert.equal(data.results.length, 7);
+  assert.deepEqual(data.results[0].winningNumbers, ['0', '0', '7']);
+  assert.equal(data.results[0].trustStatus, 'source_matched');
+  assert.equal(data.results[6].trustStatus, 'verified');
+  assert.equal(data.results[6].verificationStatus, 'formally_verified');
+  assert.notEqual(data.results[0].id, data.results[6].id);
+});
+
+test('pagination deduplicates identical entries and exposes newly refreshed results', async () => {
+  let calls = 0;
+  const fetcher = async (url) => {
+    calls++;
+    return url.searchParams.get('page') === '1'
+      ? page([component('FL', 'pick3', 'midday', '007')], 2)
+      : page([component('FL', 'pick3', 'midday', '007'), component('FL', 'pick4', 'midday', '0007')]);
+  };
+  const first = await body(await handleResultsRequest(request(), config, fetcher));
+  const second = await body(await handleResultsRequest(request(), config, fetcher));
+  assert.equal(calls, 4);
+  assert.equal(first.results.length, 2);
+  assert.deepEqual(first, second);
+});
+
+test('conflicts, incomplete pages, redirects and API errors fail closed', async () => {
+  for (const fetcher of [
+    async (url) => url.searchParams.get('page') === '1' ? page([component('FL', 'pick3', 'midday', '007')], 2) : page([component('FL', 'pick3', 'midday', '008')]),
+    async () => page([component('FL', 'pick3', 'midday', '007')], 3),
+    async () => new Response(null, { status: 302, headers: { location: 'https://other.example' } }),
+    async () => new Response('failure', { status: 500 }),
+    async () => { throw Error('network'); },
+  ]) {
+    const response = await handleResultsRequest(request(), config, fetcher);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await body(response), { mode: 'unavailable' });
+  }
+});
+
+test('empty eligible response stays empty and dates are bounded', async () => {
+  const empty = await body(await handleResultsRequest(request(), config, async () => page([])));
+  assert.deepEqual(empty.results, []);
+  const future = await handleResultsRequest(request('2030-01-01'), config, async () => { throw Error('called'); }, () => new Date('2026-12-13T00:00:00Z'));
+  assert.equal(future.status, 400);
+});
+
+test('invalid digits, source, date, Sunday schedule and verification metadata are rejected', () => {
+  for (const row of [
+    component('FL', 'pick3', 'midday', '07'),
+    component('FL', 'pick3', 'midday', '007', { source_attribution: 'http://lottery.example' }),
+    component('FL', 'pick3', 'midday', '007', { draw_date: '2026-12-11' }),
+    component('FL', 'pick3', 'midday', '007', { verification_status: 'formally_verified', verified_at: null }),
+    component('FL', 'pick3', 'midday', '007', { verification_status: 'source_matched', verified_at: '2026-12-12T18:00:00Z' }),
+  ]) assert.throws(() => normalizeComponent(row, date));
+  assert.throws(() => normalizeComponent(component('TX', 'pick3', 'morning', '007', { draw_date: '2026-12-13' }), '2026-12-13'));
+  assert.throws(() => normalizeComponent(component('TN', 'pick3', 'midday', '007', { draw_date: '2026-12-13' }), '2026-12-13'));
+});

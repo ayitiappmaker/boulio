@@ -25,7 +25,8 @@ check('results stay informational', !/\b(bet|wager|pari|parier|mise)\b/i.test(re
 check('the screen still reads the public lottery feed', results.includes('fetchLotteryResultsFeed') && !results.includes('supabase'));
 check('lottery ingestion is unchanged', data.includes(".from('lottery_results')") && data.includes('result_date'));
 check('result cards still show Pick 3 and Pick 4 from the feed', card.includes("result.game === 'Pick 3'") && card.includes("result.game === 'Pick 4'") && results.includes('<ResultCard'));
-check('an unavailable date still uses the existing empty state', results.includes("t('resultsUnavailable')") && results.includes("t('resultsUnavailableDetail')"));
+check('an unavailable date distinguishes missing results from a source failure', results.includes("t('resultsUnavailable')") && results.includes("t(unavailableReason ? 'resultsSourceUnavailable' : 'resultsUnavailableDetail')"));
+check('date navigation and refresh request the selected date and ignore late responses', results.includes('fetchLotteryResultsFeed({}, listQuery.date)') && results.includes('[listQuery.date, refreshRevision]') && results.includes('if (active) setFeed(nextFeed)') && results.includes('<RefreshControl'));
 check('sample and stale results stay labeled', results.includes('resultsStatus_'));
 check('navigation controls keep a 48 point target', results.includes('minHeight: Layout.minTouchTarget'));
 check('the five languages have the new lottery copy', i18n.split('lotteryOfficialOnly:').length === 6 && i18n.split('lotteryToday:').length === 6 && i18n.split('lotteryYesterday:').length === 6);

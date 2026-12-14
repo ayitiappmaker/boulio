@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { getDrawsForState } from '@/lib/lotterySessions';
+import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import type {
   LotteryDraw,
   LotteryGame,
@@ -34,6 +35,7 @@ export type LotteryResultsFeed = {
   status: LotteryResultTrustStatus | 'unavailable';
   source: string | null;
   updatedAt: string | null;
+  unavailableReason?: 'source';
 };
 
 export const LOTTERY_DRAW_TIME_ZONE = 'America/New_York';
@@ -47,9 +49,6 @@ type LotteryResultRow = {
   numbers: string[];
   source: string;
   created_at?: string;
-  verification_status?: 'source_matched' | 'formally_verified' | null;
-  verified_at?: string | null;
-  correction_version?: number | null;
 };
 
 type TopUpProductRow = {
@@ -78,9 +77,16 @@ export async function fetchLotteryResults(filters: LotteryResultsFilters = {}): 
 }
 
 export async function fetchLotteryResultsFeed(
-  filters: LotteryResultsFilters = {}
+  filters: LotteryResultsFilters = {},
+  drawDate = getDrawDate(),
 ): Promise<LotteryResultsFeed> {
-  const results = applyLotteryFilters(await loadLotteryResults(), filters) as PublicLotteryResult[];
+  let results: PublicLotteryResult[];
+  try {
+    const direct = await loadDirectLotteryResults(drawDate);
+    results = applyLotteryFilters(direct ?? await loadLotteryResults(), filters) as PublicLotteryResult[];
+  } catch {
+    return { results: [], status: 'unavailable', source: null, updatedAt: null, unavailableReason: 'source' };
+  }
   const statuses = new Set(results.map((result) => result.trustStatus));
   const status: LotteryResultsFeed['status'] = !results.length
     ? 'unavailable'
@@ -98,6 +104,56 @@ export async function fetchLotteryResultsFeed(
     source: getSharedValue(results.map((result) => result.source)),
     updatedAt: getLatestTimestamp(results.map((result) => result.publishedAt)),
   };
+}
+
+async function loadDirectLotteryResults(drawDate: string): Promise<PublicLotteryResult[] | null> {
+  const base = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
+  const anonKey = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
+  if (!base || !anonKey || !/^\d{4}-\d{2}-\d{2}$/.test(drawDate)) {
+    throw new Error('invalid results configuration');
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 26_000);
+  let response: Response;
+  let payload: unknown;
+  try {
+    response = await fetch(`${base}/functions/v1/kontak-lottery-results?date=${drawDate}`, {
+      method: 'GET', headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
+      signal: controller.signal,
+    });
+    if (response.status === 404) return null; // Existing deployment has no function yet.
+    if (!response.ok) throw new Error('result feed unavailable');
+    payload = await response.json();
+  } finally { clearTimeout(timer); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('invalid result feed');
+  const envelope = payload as { mode?: unknown; date?: unknown; results?: unknown };
+  if (envelope.mode === 'disabled') return null;
+  if (envelope.mode !== 'kontak' || envelope.date !== drawDate || !Array.isArray(envelope.results) || envelope.results.length > 500) {
+    throw new Error('invalid result feed');
+  }
+  const seen = new Set<string>();
+  return envelope.results.map((value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid result');
+    const result = value as PublicLotteryResult;
+    if (!['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee', 'Texas'].includes(result.state) ||
+        !getDrawsForState(result.state).includes(result.draw) || result.date !== drawDate ||
+        !['Pick 3', 'Pick 4'].includes(result.game) ||
+        !Array.isArray(result.winningNumbers) ||
+        result.winningNumbers.length !== (result.game === 'Pick 3' ? 3 : 4) ||
+        result.winningNumbers.some((digit) => typeof digit !== 'string' || !/^[0-9]$/.test(digit)) ||
+        !['source_matched', 'formally_verified'].includes(result.verificationStatus ?? '') ||
+        result.trustStatus !== (result.verificationStatus === 'formally_verified' ? 'verified' : 'source_matched') ||
+        typeof result.source !== 'string' || !result.source.startsWith('https://') ||
+        result.correctionVersion !== null ||
+        (result.verificationStatus === 'source_matched' && result.verifiedAt !== null) ||
+        (result.verificationStatus === 'formally_verified' && typeof result.verifiedAt !== 'string')) {
+      throw new Error('invalid result');
+    }
+    const identity = `${result.state}:${result.game}:${result.draw}:${result.date}`;
+    if (seen.has(identity)) throw new Error('duplicate result');
+    seen.add(identity);
+    return result;
+  });
 }
 
 export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {
@@ -171,7 +227,7 @@ async function loadLotteryResults(): Promise<PublicLotteryResult[]> {
   try {
     const { data, error } = await supabase
       .from('lottery_results')
-      .select('id, state, game, draw, result_date, numbers, source, created_at, verification_status, verified_at, correction_version')
+      .select('id, state, game, draw, result_date, numbers, source, created_at')
       .order('result_date', { ascending: false })
       .order('created_at', { ascending: false });
 
@@ -203,11 +259,10 @@ function mapLotteryResultRow(row: LotteryResultRow): PublicLotteryResult {
     winningNumbers: row.numbers.map(String),
     source,
     publishedAt: row.created_at ?? null,
-    verificationStatus: row.verification_status ?? null,
-    verifiedAt: row.verified_at ?? null,
-    correctionVersion: row.correction_version ?? null,
-    trustStatus: row.verification_status === 'source_matched' ? 'source_matched'
-      : getTrustStatus(source, row.result_date, row.created_at),
+    verificationStatus: null,
+    verifiedAt: null,
+    correctionVersion: null,
+    trustStatus: getTrustStatus(source, row.result_date, row.created_at),
   };
 }
 
