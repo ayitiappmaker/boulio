@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   KeyboardAvoidingView,
   Keyboard,
   Linking,
@@ -15,7 +16,7 @@ import {
   type TextInputProps,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
 import { CarrierChoice } from '@/components/CarrierChoice';
@@ -42,6 +43,7 @@ import { createPaymentForTopUpOrder } from '@/lib/payments';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { useNativePaymentSheet } from '@/lib/nativePaymentSheet';
 import { readUnresolvedTopUpOrderId, writeUnresolvedTopUpOrderId } from '@/lib/unresolvedTopUpOrder';
+import { canRestartAirtimeDraft } from '@/lib/airtimeDraftRestart';
 import {
   beginPaymentAttempt,
   endPaymentAttempt,
@@ -93,6 +95,12 @@ type AirtimeCopy = {
   senderPhoneShort: string;
   recipientPhoneShort: string;
   optionalNames: string;
+  unfinishedTitle: string;
+  unfinishedDescription: string;
+  startAgain: string;
+  restartTitle: string;
+  restartDescription: string;
+  protectedPayment: string;
   phoneLabel: string;
   nameLabel: string;
   namePlaceholder: string;
@@ -167,6 +175,12 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     senderPhoneShort: 'Nimewo pa w',
     recipientPhoneShort: 'Nimewo moun nan',
     optionalNames: '+ Ajoute non (opsyonèl)',
+    unfinishedTitle: 'Ou gen yon tranzaksyon ki poko fini',
+    unfinishedDescription: 'Ou vle kontinye kote ou te rete a oswa kòmanse yon lòt?',
+    startAgain: 'Kòmanse ankò',
+    restartTitle: 'Kòmanse ankò?',
+    restartDescription: 'Enfòmasyon ou antre pou tranzaksyon sa a ap efase.',
+    protectedPayment: 'Peman tranzaksyon sa a poko rezoud. Verifye estati peman an anvan ou kòmanse yon lòt.',
     phoneLabel: 'Nimewo telefòn Ayiti',
     nameLabel: 'Non moun nan (opsyonèl)',
     namePlaceholder: 'Egzanp: Manman',
@@ -239,6 +253,12 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     senderPhoneShort: 'Your number',
     recipientPhoneShort: 'Recipient’s number',
     optionalNames: '+ Add names (optional)',
+    unfinishedTitle: 'You have an unfinished transaction',
+    unfinishedDescription: 'Would you like to continue where you left off or start again?',
+    startAgain: 'Start again',
+    restartTitle: 'Start again?',
+    restartDescription: 'The information entered for this transaction will be cleared.',
+    protectedPayment: 'This payment is not resolved. Check its status before starting another transaction.',
     phoneLabel: 'Haiti phone number',
     nameLabel: 'Recipient name (optional)',
     namePlaceholder: 'For example: Mom',
@@ -311,6 +331,12 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     senderPhoneShort: 'Votre numéro',
     recipientPhoneShort: 'Numéro du destinataire',
     optionalNames: '+ Ajouter des noms (facultatif)',
+    unfinishedTitle: 'Vous avez une transaction inachevée',
+    unfinishedDescription: 'Voulez-vous reprendre où vous en étiez ou recommencer?',
+    startAgain: 'Recommencer',
+    restartTitle: 'Recommencer?',
+    restartDescription: 'Les renseignements saisis pour cette transaction seront effacés.',
+    protectedPayment: 'Ce paiement n’est pas résolu. Vérifiez son état avant de commencer une autre transaction.',
     phoneLabel: 'Numéro de téléphone en Haïti',
     nameLabel: 'Nom du destinataire (facultatif)',
     namePlaceholder: 'Par exemple : Maman',
@@ -383,6 +409,12 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     senderPhoneShort: 'Tu número',
     recipientPhoneShort: 'Número del destinatario',
     optionalNames: '+ Agregar nombres (opcional)',
+    unfinishedTitle: 'Tienes una transacción sin terminar',
+    unfinishedDescription: '¿Quieres continuar donde quedaste o empezar de nuevo?',
+    startAgain: 'Empezar de nuevo',
+    restartTitle: '¿Empezar de nuevo?',
+    restartDescription: 'Se borrará la información ingresada para esta transacción.',
+    protectedPayment: 'Este pago no está resuelto. Revisa su estado antes de iniciar otra transacción.',
     phoneLabel: 'Número de teléfono de Haití',
     nameLabel: 'Nombre del destinatario (opcional)',
     namePlaceholder: 'Por ejemplo: Mamá',
@@ -455,6 +487,12 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     senderPhoneShort: 'Seu número',
     recipientPhoneShort: 'Número do destinatário',
     optionalNames: '+ Adicionar nomes (opcional)',
+    unfinishedTitle: 'Você tem uma transação inacabada',
+    unfinishedDescription: 'Deseja continuar de onde parou ou começar de novo?',
+    startAgain: 'Começar de novo',
+    restartTitle: 'Começar de novo?',
+    restartDescription: 'As informações inseridas para esta transação serão apagadas.',
+    protectedPayment: 'Este pagamento não foi resolvido. Verifique o status antes de iniciar outra transação.',
     phoneLabel: 'Número de telefone do Haiti',
     nameLabel: 'Nome do destinatário (opcional)',
     namePlaceholder: 'Por exemplo: Mãe',
@@ -592,6 +630,11 @@ export default function TopUpScreen() {
   const [receiptShareBusy, setReceiptShareBusy] = useState(false);
   const [sendCarrierManual, setSendCarrierManual] = useState(false);
   const [sendCarrierConfirmation, setSendCarrierConfirmation] = useState<CarrierConfirmation | null>(null);
+  const [draftModal, setDraftModal] = useState<'resume' | 'restart' | 'protected' | null>(null);
+  const draftPrompted = useRef(false);
+  const focusedOnce = useRef(false);
+  const screenFocused = useRef(false);
+  const draftReturnState = useRef({ step: sendStep, hasReceipt: false, busy: false });
 
   const requestModalVisible = requestedMode === 'request';
 
@@ -836,6 +879,11 @@ export default function TopUpScreen() {
     setSendProductType(requestedMode === 'data' ? 'data' : 'airtime');
     setSendPhoneNumber('');
     setSendRecipientName('');
+    setSenderCountryCode(DEFAULT_SENDER_COUNTRY);
+    setSenderNationalNumber('');
+    setSenderEmail('');
+    setSenderDisplayName('');
+    setNamesExpanded(false);
     setSendSelectedRecipientId(null);
     setSendSaveRecipient(false);
     setSendRecipientMessage(null);
@@ -846,6 +894,7 @@ export default function TopUpScreen() {
     setSendOrder(null);
     setSendSubmitting(false);
     setSendError(null);
+    draftPrompted.current = false;
   };
 
   const resetRequestFlow = () => {
@@ -1082,6 +1131,9 @@ export default function TopUpScreen() {
         if (result.decision === 'confirmed') {
           setPaymentDelivered(result.order.status === 'completed' || result.order.supplierStatus === 'successful');
           setSendPaymentPhase('confirmed');
+        } else if (!paymentLock.current && !draftPrompted.current) {
+          draftPrompted.current = true;
+          setDraftModal('resume');
         }
       })
       .catch(() => undefined);
@@ -1126,6 +1178,58 @@ export default function TopUpScreen() {
         })
       : null;
   // Receipt requires server paymentStatus paid/refunded — local phase alone is not enough.
+
+  draftReturnState.current = {
+    step: sendStep,
+    hasReceipt: Boolean(confirmedReceipt),
+    busy: paymentLock.current || sendSubmitting || requestModalVisible,
+  };
+  const promptForUnfinishedDraft = useCallback(() => {
+    const state = draftReturnState.current;
+    if (screenFocused.current && state.step > 1 && !state.hasReceipt && !state.busy && !draftPrompted.current) {
+      draftPrompted.current = true;
+      setDraftModal('resume');
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    screenFocused.current = true;
+    if (focusedOnce.current) promptForUnfinishedDraft();
+    focusedOnce.current = true;
+    return () => { screenFocused.current = false; };
+  }, [promptForUnfinishedDraft]));
+
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') promptForUnfinishedDraft();
+    });
+    return () => listener.remove();
+  }, [promptForUnfinishedDraft]);
+
+  const requestDraftRestart = () => {
+    setDraftModal('restart');
+  };
+
+  const confirmDraftRestart = async () => {
+    try {
+      // A stored order may already have a Stripe intent, even when its visible status is unpaid.
+      const storedOrderId = await readUnresolvedTopUpOrderId();
+      if (!canRestartAirtimeDraft({
+        order: sendOrder,
+        storedOrderId,
+        paymentInFlight: paymentLock.current,
+        submitting: sendSubmitting,
+      })) {
+        setDraftModal('protected');
+        return;
+      }
+    } catch {
+      setDraftModal('protected');
+      return;
+    }
+    resetSendFlow();
+    setDraftModal(null);
+  };
 
   const requestReviewSummary = selectedRequestProduct
     ? [
@@ -1257,6 +1361,8 @@ export default function TopUpScreen() {
         senderPhone: normalizedSenderPhone,
         senderEmail: checkoutSenderEmail,
       };
+      // Returning from PaymentSheet is not a new draft-return session.
+      draftPrompted.current = true;
       const result = await runTopUpPayment({
         platform: Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web',
         publishableKey: readExpoPublicEnv('EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY'),
@@ -1580,6 +1686,41 @@ export default function TopUpScreen() {
 
   return (
     <>
+      <Modal visible={draftModal !== null} transparent animationType="fade" onRequestClose={() => setDraftModal(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.draftModalCard}>
+            <SymbolView
+              name={{ ios: 'clock.arrow.circlepath', android: 'history', web: 'history' }}
+              size={32}
+              tintColor={Colors.light.primary}
+              style={styles.draftModalIcon}
+            />
+            <Text accessibilityRole="header" style={styles.modalTitle}>
+              {draftModal === 'resume' ? copy.unfinishedTitle : copy.restartTitle}
+            </Text>
+            <Text style={styles.modalSubtitle}>
+              {draftModal === 'resume'
+                ? copy.unfinishedDescription
+                : draftModal === 'protected' ? copy.protectedPayment : copy.restartDescription}
+            </Text>
+            <View style={styles.draftModalActions}>
+              {draftModal === 'resume' ? (
+                <>
+                  <PrimaryButton label={copy.continue} onPress={() => setDraftModal(null)} />
+                  <PrimaryButton label={copy.startAgain} onPress={requestDraftRestart} variant="secondary" />
+                </>
+              ) : draftModal === 'restart' ? (
+                <>
+                  <PrimaryButton label={copy.startAgain} onPress={() => void confirmDraftRestart()} />
+                  <PrimaryButton label={t('cancel')} onPress={() => setDraftModal(null)} variant="secondary" />
+                </>
+              ) : (
+                <PrimaryButton label={copy.continue} onPress={() => setDraftModal(null)} />
+              )}
+            </View>
+          </View>
+        </View>
+      </Modal>
       <Modal visible={profileModalVisible} transparent animationType="fade" onRequestClose={() => setProfileModalVisible(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -1614,13 +1755,25 @@ export default function TopUpScreen() {
           </View>
 
           <View style={styles.flowStack}>
-            {confirmedReceipt || sendStep === 2 ? null : (
-              <ProgressIndicator
-                step={sendStep}
-                labels={copy.steps}
-                stepLabel={copy.step}
-              />
-            )}
+            {!confirmedReceipt && sendStep > 1 ? (
+              <View style={styles.draftStepRow}>
+                {sendStep === 2 ? null : (
+                  <View style={styles.draftProgress}>
+                    <ProgressIndicator step={sendStep} labels={copy.steps} stepLabel={copy.step} />
+                  </View>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={copy.startAgain}
+                  onPress={requestDraftRestart}
+                  style={styles.restartAction}>
+                  <SymbolView name={{ ios: 'arrow.counterclockwise', android: 'restart_alt', web: 'restart_alt' }} size={19} tintColor={Colors.light.primary} />
+                  <Text style={styles.restartActionText}>{copy.startAgain}</Text>
+                </Pressable>
+              </View>
+            ) : !confirmedReceipt ? (
+              <ProgressIndicator step={sendStep} labels={copy.steps} stepLabel={copy.step} />
+            ) : null}
 
             {sendStep === 1 ? (
               <SectionCard title={copy.serviceTitle} subtitle={copy.serviceSubtitle}>
@@ -2753,6 +2906,28 @@ const styles = StyleSheet.create({
   flowStack: {
     gap: Spacing.lg,
   },
+  draftStepRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: Spacing.sm,
+  },
+  draftProgress: {
+    flex: 1,
+    minWidth: 0,
+  },
+  restartAction: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xxs,
+    paddingHorizontal: Spacing.sm,
+  },
+  restartActionText: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 14,
+    color: Colors.light.primary,
+  },
   progressBlock: {
     gap: Spacing.sm,
   },
@@ -2858,6 +3033,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(17, 24, 39, 0.48)',
     justifyContent: 'center',
     paddingHorizontal: Spacing.lg,
+  },
+  draftModalCard: {
+    borderRadius: Radius.xl,
+    backgroundColor: '#FFFFFF',
+    padding: Spacing.xl,
+    gap: Spacing.md,
+  },
+  draftModalIcon: {
+    alignSelf: 'center',
+  },
+  draftModalActions: {
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
   },
   modalCard: {
     borderRadius: Radius.xl,
