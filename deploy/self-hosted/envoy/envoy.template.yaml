@@ -186,6 +186,40 @@ static_resources:
                               "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
                               disabled: true
 
+                        # Shared instance-wide beta backstop; not a per-customer quota.
+                        - name: create-payment
+                          match:
+                            path: /functions/v1/create-payment
+                          route:
+                            cluster: functions
+                            prefix_rewrite: /create-payment
+                            timeout: 410s
+                            idle_timeout: 160s
+                          typed_per_filter_config:
+                            envoy.filters.http.local_ratelimit:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                              stat_prefix: create_payment_rate_limit
+                              token_bucket:
+                                max_tokens: 60
+                                tokens_per_fill: 60
+                                fill_interval: 60s
+                              response_headers_to_add:
+                                - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                                  header:
+                                    key: x-local-rate-limit
+                                    value: "true"
+                              filter_enabled:
+                                default_value:
+                                  numerator: 100
+                                  denominator: HUNDRED
+                              filter_enforced:
+                                default_value:
+                                  numerator: 100
+                                  denominator: HUNDRED
+                            envoy.filters.http.cors:
+                              "@type": type.googleapis.com/envoy.config.route.v3.FilterConfig
+                              disabled: true
+
                         - name: functions-v1-all
                           match:
                             prefix: /functions/v1/
