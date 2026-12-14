@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe the four self-hosted Edge Functions without sending a payment or top-up."""
+"""Probe the self-hosted Edge Functions without sending a payment or top-up."""
 
 from __future__ import annotations
 
@@ -23,7 +23,13 @@ FUNCTIONS = (
     "stripe-webhook",
     "fulfill-topup",
     "admin-fulfillment-action",
+    "kontak-lottery-results",
 )
+KONTAK_ENV = {
+    "BOULIO_KONTAK_RESULTS_ENABLED",
+    "KONTAK_RESULTS_BASE_URL",
+    "BOULIO_RESULTS_API_KEY",
+}
 SECRET_NAMES = (
     "ANON_KEY",
     "SERVICE_ROLE_KEY",
@@ -130,7 +136,9 @@ def check_static_configuration() -> None:
         fail("Edge Runtime router is not pinned to jsr:@panva/jose@6.3.0")
     allowlist = parse_allowlist(router)
     if set(allowlist) != set(FUNCTIONS):
-        fail("Function environment allowlist does not match the four deployed functions")
+        fail("Function environment allowlist does not match the deployed functions")
+    if allowlist["kontak-lottery-results"] != KONTAK_ENV:
+        fail("kontak-lottery-results must receive only its three restricted integration settings")
     for name, forbidden in FORBIDDEN_ENV.items():
         present = allowlist[name]
         leaked = [item for item in (*forbidden, *SHARED_FORBIDDEN) if item in present]
