@@ -39,7 +39,7 @@ import { DEFAULT_SENDER_COUNTRY, normalizeSenderPhone, splitSenderPhone, type Se
 import { createDataRequest } from '@/lib/dataRequests';
 import { createPendingTopUpOrder, fetchMyTopUpOrder, fetchMyTopUpOrders, type TopUpOrderRecord } from '@/lib/topupOrders';
 import { formatServiceTotal } from '@/lib/paymentFlow';
-import { createPaymentForTopUpOrder } from '@/lib/payments';
+import { abandonTopUpOrder, createPaymentForTopUpOrder } from '@/lib/payments';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { useNativePaymentSheet } from '@/lib/nativePaymentSheet';
 import { readUnresolvedTopUpOrderId, writeUnresolvedTopUpOrderId } from '@/lib/unresolvedTopUpOrder';
@@ -101,6 +101,7 @@ type AirtimeCopy = {
   restartTitle: string;
   restartDescription: string;
   protectedPayment: string;
+  restartUnavailable: string;
   phoneLabel: string;
   nameLabel: string;
   namePlaceholder: string;
@@ -181,6 +182,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     restartTitle: 'Kòmanse ankò?',
     restartDescription: 'Enfòmasyon ou antre pou tranzaksyon sa a ap efase.',
     protectedPayment: 'Peman tranzaksyon sa a poko rezoud. Verifye estati peman an anvan ou kòmanse yon lòt.',
+    restartUnavailable: 'Nou pa ka konfime tranzaksyon sa a ka rekòmanse san danje. Eseye ankò oswa verifye estati peman an.',
     phoneLabel: 'Nimewo telefòn Ayiti',
     nameLabel: 'Non moun nan (opsyonèl)',
     namePlaceholder: 'Egzanp: Manman',
@@ -259,6 +261,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     restartTitle: 'Start again?',
     restartDescription: 'The information entered for this transaction will be cleared.',
     protectedPayment: 'This payment is not resolved. Check its status before starting another transaction.',
+    restartUnavailable: 'We could not confirm a safe restart. Try again or check the payment status.',
     phoneLabel: 'Haiti phone number',
     nameLabel: 'Recipient name (optional)',
     namePlaceholder: 'For example: Mom',
@@ -337,6 +340,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     restartTitle: 'Recommencer?',
     restartDescription: 'Les renseignements saisis pour cette transaction seront effacés.',
     protectedPayment: 'Ce paiement n’est pas résolu. Vérifiez son état avant de commencer une autre transaction.',
+    restartUnavailable: 'Nous ne pouvons pas confirmer un redémarrage sûr. Réessayez ou vérifiez l’état du paiement.',
     phoneLabel: 'Numéro de téléphone en Haïti',
     nameLabel: 'Nom du destinataire (facultatif)',
     namePlaceholder: 'Par exemple : Maman',
@@ -415,6 +419,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     restartTitle: '¿Empezar de nuevo?',
     restartDescription: 'Se borrará la información ingresada para esta transacción.',
     protectedPayment: 'Este pago no está resuelto. Revisa su estado antes de iniciar otra transacción.',
+    restartUnavailable: 'No pudimos confirmar que sea seguro reiniciar. Inténtalo de nuevo o revisa el estado del pago.',
     phoneLabel: 'Número de teléfono de Haití',
     nameLabel: 'Nombre del destinatario (opcional)',
     namePlaceholder: 'Por ejemplo: Mamá',
@@ -493,6 +498,7 @@ const airtimeCopy: Record<LanguageCode, AirtimeCopy> = {
     restartTitle: 'Começar de novo?',
     restartDescription: 'As informações inseridas para esta transação serão apagadas.',
     protectedPayment: 'Este pagamento não foi resolvido. Verifique o status antes de iniciar outra transação.',
+    restartUnavailable: 'Não foi possível confirmar um reinício seguro. Tente novamente ou verifique o status do pagamento.',
     phoneLabel: 'Número de telefone do Haiti',
     nameLabel: 'Nome do destinatário (opcional)',
     namePlaceholder: 'Por exemplo: Mãe',
@@ -631,6 +637,8 @@ export default function TopUpScreen() {
   const [sendCarrierManual, setSendCarrierManual] = useState(false);
   const [sendCarrierConfirmation, setSendCarrierConfirmation] = useState<CarrierConfirmation | null>(null);
   const [draftModal, setDraftModal] = useState<'resume' | 'restart' | 'protected' | null>(null);
+  const [restartSubmitting, setRestartSubmitting] = useState(false);
+  const restartLock = useRef(false);
   const draftPrompted = useRef(false);
   const focusedOnce = useRef(false);
   const screenFocused = useRef(false);
@@ -1211,24 +1219,39 @@ export default function TopUpScreen() {
   };
 
   const confirmDraftRestart = async () => {
+    if (restartLock.current) return;
+    restartLock.current = true;
+    setRestartSubmitting(true);
     try {
       // A stored order may already have a Stripe intent, even when its visible status is unpaid.
       const storedOrderId = await readUnresolvedTopUpOrderId();
-      if (!canRestartAirtimeDraft({
+      const formOnly = canRestartAirtimeDraft({
         order: sendOrder,
         storedOrderId,
         paymentInFlight: paymentLock.current,
         submitting: sendSubmitting,
-      })) {
+      });
+      if (!formOnly && (paymentLock.current || sendSubmitting || !(sendOrder?.id || storedOrderId) ||
+          (sendOrder && storedOrderId && sendOrder.id !== storedOrderId))) {
         setDraftModal('protected');
         return;
       }
+      if (!formOnly) {
+        const abandoned = await abandonTopUpOrder(sendOrder?.id ?? storedOrderId!);
+        if (!abandoned) {
+          setDraftModal('protected');
+          return;
+        }
+        await writeUnresolvedTopUpOrderId(null);
+      }
+      resetSendFlow();
+      setDraftModal(null);
     } catch {
       setDraftModal('protected');
-      return;
+    } finally {
+      restartLock.current = false;
+      setRestartSubmitting(false);
     }
-    resetSendFlow();
-    setDraftModal(null);
   };
 
   const requestReviewSummary = selectedRequestProduct
@@ -1686,7 +1709,7 @@ export default function TopUpScreen() {
 
   return (
     <>
-      <Modal visible={draftModal !== null} transparent animationType="fade" onRequestClose={() => setDraftModal(null)}>
+      <Modal visible={draftModal !== null} transparent animationType="fade" onRequestClose={() => { if (!restartSubmitting) setDraftModal(null); }}>
         <View style={styles.modalOverlay}>
           <View style={styles.draftModalCard}>
             <SymbolView
@@ -1701,7 +1724,7 @@ export default function TopUpScreen() {
             <Text style={styles.modalSubtitle}>
               {draftModal === 'resume'
                 ? copy.unfinishedDescription
-                : draftModal === 'protected' ? copy.protectedPayment : copy.restartDescription}
+                : draftModal === 'protected' ? copy.restartUnavailable : copy.restartDescription}
             </Text>
             <View style={styles.draftModalActions}>
               {draftModal === 'resume' ? (
@@ -1711,8 +1734,8 @@ export default function TopUpScreen() {
                 </>
               ) : draftModal === 'restart' ? (
                 <>
-                  <PrimaryButton label={copy.startAgain} onPress={() => void confirmDraftRestart()} />
-                  <PrimaryButton label={t('cancel')} onPress={() => setDraftModal(null)} variant="secondary" />
+                  <PrimaryButton label={copy.startAgain} onPress={() => void confirmDraftRestart()} disabled={restartSubmitting} />
+                  <PrimaryButton label={t('cancel')} onPress={() => setDraftModal(null)} variant="secondary" disabled={restartSubmitting} />
                 </>
               ) : (
                 <PrimaryButton label={copy.continue} onPress={() => setDraftModal(null)} />

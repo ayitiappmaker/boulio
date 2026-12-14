@@ -60,6 +60,11 @@ export async function createPaymentForTopUpOrder(orderId: string): Promise<Payme
   };
 }
 
+export async function abandonTopUpOrder(orderId: string): Promise<boolean> {
+  const payload = await postPaymentRequest('topup_order', orderId, 'abandon');
+  return payload?.ok === true && payload.code === 'ORDER_ABANDONED';
+}
+
 export async function createPaymentForDataRequest(
   requestIdOrCode: string
 ): Promise<PaymentPreparationResult> {
@@ -107,7 +112,7 @@ async function requestPaymentPlaceholder(
   };
 }
 
-async function postPaymentRequest(targetType: PaymentTargetType, targetId: string): Promise<PaymentResponsePayload | null> {
+async function postPaymentRequest(targetType: PaymentTargetType, targetId: string, action?: 'abandon'): Promise<PaymentResponsePayload | null> {
   if (!isSupabaseConfigured) {
     return null;
   }
@@ -122,9 +127,11 @@ async function postPaymentRequest(targetType: PaymentTargetType, targetId: strin
     const response = await fetch(`${baseUrl}${PAYMENT_ENDPOINT_PATH}`, {
       method: 'POST',
       headers: buildRequestHeaders(session?.access_token ?? null),
+      ...(action ? { signal: AbortSignal.timeout(10000) } : {}),
       body: JSON.stringify({
         target_type: targetType,
         target_id: targetId,
+        ...(action ? { action } : {}),
       }),
     });
     if (response.status === 401 || response.status === 403) {

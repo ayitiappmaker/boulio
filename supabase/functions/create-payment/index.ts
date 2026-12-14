@@ -24,12 +24,14 @@ import {
   type StripeLookup,
   type StripeSessionSnapshot,
 } from '../_shared/paymentIntegrity.ts';
+import { abandonTopupOrder, type AbandonmentClaim } from '../_shared/topupAbandonment.ts';
 
 type PaymentTargetType = 'topup_order' | 'data_request';
 
 type CreatePaymentRequest = {
   target_type?: PaymentTargetType;
   target_id?: string;
+  action?: 'abandon';
 };
 
 type SupabaseUser = {
@@ -111,6 +113,31 @@ Deno.serve(async (req) => {
 
   const accessToken = getBearerToken(req.headers.get('authorization'));
   const authUser = accessToken ? await fetchAuthenticatedUser(baseUrl, serviceRoleKey, accessToken) : null;
+
+  if (body?.action === 'abandon') {
+    if (targetType !== 'topup_order' || !authUser) {
+      return jsonResponse(401, { ok: false, code: 'UNAUTHENTICATED' }, corsHeaders);
+    }
+    const result = await abandonTopupOrder({
+      orderId: targetId,
+      userId: authUser.id,
+      environment: stripeEnvironment,
+      claim: () => callRpc<AbandonmentClaim>(baseUrl, serviceRoleKey, 'claim_topup_abandonment', {
+        p_order_id: targetId, p_user_id: authUser.id,
+      }),
+      finish: (attempt, intentId) => callRpc(baseUrl, serviceRoleKey, 'finish_topup_abandonment', {
+        p_order_id: targetId, p_user_id: authUser.id,
+        p_expected_attempt: attempt, p_expected_payment_intent_id: intentId,
+      }),
+      retrieve: (intentId) => retrieveStripePaymentIntent(stripeSecretKey, intentId),
+      cancel: (intentId) => cancelStripePaymentIntent(stripeSecretKey, intentId),
+    });
+    return jsonResponse(result === 'abandoned' ? 200 : result === 'forbidden' ? 403 : 409,
+      { ok: result === 'abandoned', code: result === 'abandoned' ? 'ORDER_ABANDONED' : 'ORDER_ABANDONMENT_BLOCKED' }, corsHeaders);
+  }
+  if (body?.action) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_ACTION' }, corsHeaders);
+  }
 
   if (targetType === 'topup_order') {
     if (!authUser) {
