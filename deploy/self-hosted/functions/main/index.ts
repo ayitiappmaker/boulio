@@ -31,6 +31,11 @@ const COMMON_FUNCTION_ENV = [
 ] as const
 
 const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
+  'kontak-lottery-results': [
+    'BOULIO_KONTAK_RESULTS_ENABLED',
+    'KONTAK_RESULTS_BASE_URL',
+    'BOULIO_RESULTS_API_KEY',
+  ],
   'create-payment': [
     ...COMMON_FUNCTION_ENV,
     'STRIPE_SECRET_KEY',

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -26,7 +26,7 @@ type ListQuery = {
   origin: ListOrigin;
 };
 
-const SUPPORTED_STATES: LotteryState[] = ['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee'];
+const SUPPORTED_STATES: LotteryState[] = ['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee', 'Texas'];
 const FEATURED_STATES = SUPPORTED_STATES.slice(0, 3);
 const OTHER_STATES = SUPPORTED_STATES.slice(3);
 const WEEKDAY_LABELS = {
@@ -49,6 +49,8 @@ export default function ResultsScreen() {
   const today = getDrawDate();
   const [view, setView] = useState<ResultsView>('home');
   const [feed, setFeed] = useState<LotteryResultsFeed | null>(null);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [listQuery, setListQuery] = useState<ListQuery>({
     date: today,
     states: SUPPORTED_STATES,
@@ -63,11 +65,12 @@ export default function ResultsScreen() {
 
   useEffect(() => {
     let active = true;
-    void fetchLotteryResultsFeed().then((nextFeed) => {
+    setFeed(null);
+    void fetchLotteryResultsFeed({}, listQuery.date).then((nextFeed) => {
       if (active) setFeed(nextFeed);
-    });
+    }).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, []);
+  }, [listQuery.date, refreshRevision]);
 
   const locale = language === 'ht' ? 'ht-HT' : language;
   const visibleResults = useMemo(
@@ -97,7 +100,7 @@ export default function ResultsScreen() {
   }
 
   function openDraw(state: LotteryState, draw: LotteryDraw) {
-    setListQuery({ date: getDrawDate(), states: [state], draw, origin: 'draws' });
+    setListQuery({ date: getDrawDate(new Date(), state === 'Texas' || state === 'Tennessee' ? 'America/Chicago' : LOTTERY_DRAW_TIME_ZONE), states: [state], draw, origin: 'draws' });
     setView('list');
   }
 
@@ -115,6 +118,10 @@ export default function ResultsScreen() {
     <ScrollView
       key={view}
       contentContainerStyle={styles.page}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {
+        setRefreshing(true);
+        setRefreshRevision((current) => current + 1);
+      }} />}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled">
       <View style={styles.content}>
@@ -152,6 +159,7 @@ export default function ResultsScreen() {
             groupedResults={groupedResults}
             loaded={Boolean(feed)}
             status={selectedStatus}
+            unavailableReason={feed?.unavailableReason}
             onBack={() => setView(listQuery.origin)}
             onChangeDate={() => openDatePicker('list')}
           />
@@ -290,8 +298,8 @@ function StateDrawCard({
         <Text style={styles.navTitle}>{state}</Text>
       </View>
       {getDrawsForState(state).map((draw) => {
-        const daytime = draw === 'Midday';
-        const label = daytime ? t('lotteryDaytime') : draw === 'Night' ? t('nightSession') : t('lotteryEvening');
+        const daytime = draw === 'Morning' || draw === 'Midday';
+        const label = draw === 'Morning' ? t('morningSession') : draw === 'Midday' ? t('lotteryDaytime') : draw === 'Night' ? t('nightSession') : t('lotteryEvening');
         return (
           <Pressable
             accessibilityRole="button"
@@ -459,13 +467,15 @@ function ResultsList({
   groupedResults,
   loaded,
   status,
+  unavailableReason,
   onBack,
   onChangeDate,
 }: {
   dateLabel: string;
   groupedResults: PublicLotteryResult[][];
   loaded: boolean;
-  status: 'sample' | 'stale' | 'verified';
+  status: 'sample' | 'stale' | 'source_matched' | 'verified';
+  unavailableReason?: 'source';
   onBack: () => void;
   onChangeDate: () => void;
 }) {
@@ -500,7 +510,7 @@ function ResultsList({
       ) : (
         <View accessibilityLiveRegion="polite" style={styles.emptyState}>
           <Text style={styles.emptyTitle}>{t('resultsUnavailable')}</Text>
-          <Text style={styles.emptyBody}>{t('resultsUnavailableDetail')}</Text>
+          <Text style={styles.emptyBody}>{t(unavailableReason ? 'resultsSourceUnavailable' : 'resultsUnavailableDetail')}</Text>
         </View>
       )}
       <Text style={styles.timeZone}>{t('drawTimeZone')}: {LOTTERY_DRAW_TIME_ZONE}</Text>
@@ -622,6 +632,7 @@ function getDrawGroupKey(result: PublicLotteryResult) {
 function getVisibleStatus(results: PublicLotteryResult[]) {
   if (results.some((result) => result.trustStatus === 'sample')) return 'sample';
   if (results.some((result) => result.trustStatus === 'stale')) return 'stale';
+  if (results.some((result) => result.trustStatus === 'source_matched')) return 'source_matched';
   return 'verified';
 }
 
@@ -632,7 +643,7 @@ function getGameOrder(game: PublicLotteryResult['game']) {
 }
 
 function getDrawOrder(draw: LotteryDraw) {
-  return draw === 'Midday' ? 0 : draw === 'Evening' ? 1 : 2;
+  return draw === 'Morning' ? 0 : draw === 'Midday' ? 1 : draw === 'Evening' ? 2 : 3;
 }
 
 function formatDrawDate(date: string, locale: string, withWeekday: boolean) {
@@ -1086,6 +1097,10 @@ const styles = StyleSheet.create({
   status_stale: {
     backgroundColor: '#FFFBEB',
     borderColor: '#FDE68A',
+  },
+  status_source_matched: {
+    backgroundColor: '#FBF6E4',
+    borderColor: '#F0E4B8',
   },
   status_sample: {
     backgroundColor: '#FFF7ED',

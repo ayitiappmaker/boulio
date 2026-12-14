@@ -13,6 +13,7 @@ export const lotteryStates: LotteryState[] = [
   'Georgia',
   'New Jersey',
   'Tennessee',
+  'Texas',
 ];
 
 export const latestResults: LotteryResult[] = [

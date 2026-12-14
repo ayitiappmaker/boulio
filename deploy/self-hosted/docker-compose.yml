@@ -170,6 +170,7 @@ services:
       - ../../supabase/functions/stripe-webhook:/home/deno/functions/stripe-webhook:ro
       - ../../supabase/functions/fulfill-topup:/home/deno/functions/fulfill-topup:ro
       - ../../supabase/functions/admin-fulfillment-action:/home/deno/functions/admin-fulfillment-action:ro
+      - ../../supabase/functions/kontak-lottery-results:/home/deno/functions/kontak-lottery-results:ro
       - deno-cache:/root/.cache/deno
     environment:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
@@ -177,6 +178,9 @@ services:
       SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL:?Set SUPABASE_PUBLIC_URL}
       SUPABASE_ANON_KEY: ${ANON_KEY:?Set ANON_KEY}
       SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?Set SERVICE_ROLE_KEY}
+      BOULIO_KONTAK_RESULTS_ENABLED: ${BOULIO_KONTAK_RESULTS_ENABLED:-false}
+      KONTAK_RESULTS_BASE_URL: ${KONTAK_RESULTS_BASE_URL:-}
+      BOULIO_RESULTS_API_KEY: ${BOULIO_RESULTS_API_KEY:-}
       SUPABASE_DB_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:${POSTGRES_PORT:?Set POSTGRES_PORT}/${POSTGRES_DB:?Set POSTGRES_DB}
       VERIFY_JWT: ${FUNCTIONS_VERIFY_JWT:-false}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
