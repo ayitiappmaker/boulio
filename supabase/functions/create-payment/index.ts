@@ -99,6 +99,12 @@ Deno.serve(async (req) => {
   const targetType = body?.target_type;
   const targetId = body?.target_id?.trim();
 
+  // The public beta payment route supports owned top-up orders only. Data
+  // request lookup and review remain available without enabling their checkout.
+  if (targetType && targetType !== 'topup_order') {
+    return jsonResponse(403, { ok: false, code: 'PAYMENT_TARGET_DISABLED', message: 'This payment target is unavailable.' }, corsHeaders);
+  }
+
   if (!targetType || !targetId) {
     return jsonResponse(200, PLACEHOLDER_RESPONSE, corsHeaders);
   }
