@@ -909,6 +909,7 @@ export default function TopUpScreen() {
       return;
     }
 
+    if (sendCarrier !== carrier) trackAnalyticsEvent('airtime_carrier_selected', { carrier: analyticsCarrier(carrier) });
     setSendCarrier(carrier);
     setSendCarrierManual(true);
     setSendCarrierConfirmation(null);

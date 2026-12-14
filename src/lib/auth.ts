@@ -14,6 +14,7 @@ import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isAcceptableCustomerSession, isEmailConfirmedSession } from '@/lib/customerSession';
 import { isPasswordLongEnough, isPasswordTooShortMessage } from '@/lib/passwordPolicy';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
+import { prepareAnalyticsIdentity, resetAnalyticsIdentity, trackAccountRegistered, trackAccountVerified } from '@/lib/analytics';
 
 export { PRODUCTION_AUTH_CALLBACK_URL };
 
@@ -53,6 +54,7 @@ export async function getCurrentSession(): Promise<Session | null> {
   }
 
   await supabase.auth.signOut();
+  await resetAnalyticsIdentity();
   return null;
 }
 
@@ -88,9 +90,11 @@ export async function signInWithEmailPassword(email: string, password: string) {
 
   if (data.session && !isEmailVerified(data.session)) {
     await supabase.auth.signOut();
+    await resetAnalyticsIdentity();
     throw new Error('EMAIL_NOT_CONFIRMED');
   }
 
+  if (data.session) await prepareAnalyticsIdentity(data.session);
   return data.session ?? null;
 }
 
@@ -113,6 +117,13 @@ export async function signUpWithEmailPassword(email: string, password: string) {
 
   if (error) {
     throw passwordPolicyError(error.message);
+  }
+
+  // Supabase may return an obfuscated user for an existing email. An identity
+  // confirms this response represents a newly registered account.
+  if (data.user?.id && data.user.identities?.length) {
+    trackAccountRegistered(data.user.id);
+    if (data.session && isEmailVerified(data.session)) trackAccountVerified(data.user.id);
   }
 
   if (data.session && !isEmailVerified(data.session)) {
@@ -197,6 +208,7 @@ async function finishAuthCallback(rawUrl: string): Promise<AuthCallbackResult> {
       }
       return { status: 'error', reason: failureReason(error?.code, error?.message) };
     }
+    if (parsed.otpType === 'signup') trackAccountVerified(data.session.user.id);
     return { status: 'verified', recovery: isRecoveryType(parsed.otpType) };
   }
 
@@ -208,6 +220,7 @@ async function finishAuthCallback(rawUrl: string): Promise<AuthCallbackResult> {
       }
       return { status: 'error', reason: failureReason(error?.code, error?.message) };
     }
+    if (parsed.type === 'signup') trackAccountVerified(data.session.user.id);
     return { status: 'verified', recovery: isRecoveryType(parsed.type) };
   }
 
@@ -222,6 +235,7 @@ async function finishAuthCallback(rawUrl: string): Promise<AuthCallbackResult> {
     return { status: 'error', reason: failureReason(error?.code, error?.message) };
   }
 
+  if (parsed.type === 'signup') trackAccountVerified(data.session.user.id);
   return { status: 'verified', recovery: isRecoveryType(parsed.type) };
 }
 
@@ -234,6 +248,7 @@ export async function signOut() {
   if (error) {
     throw new Error(error.message);
   }
+  await resetAnalyticsIdentity();
 }
 
 function authFailure(message: string) {
