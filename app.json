@@ -11,7 +11,13 @@
       "icon": "./assets/images/branding/boulio-app-icon.png",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
-        "CFBundleLocalizations": ["en", "fr", "es", "pt", "ht"]
+        "CFBundleLocalizations": [
+          "en",
+          "fr",
+          "es",
+          "pt",
+          "ht"
+        ]
       }
     },
     "android": {
@@ -70,12 +76,18 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/4529b32b-12ec-4811-bd53-268e4200efc3"
+    },
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "49c77474-b657-4e17-988e-4664c28f61a1"
+        "projectId": "4529b32b-12ec-4811-bd53-268e4200efc3"
       }
     },
-    "owner": "makandal26"
+    "owner": "josmorea"
   }
 }
