@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
@@ -15,6 +15,7 @@ import {
 import { t, useLanguage } from '@/lib/i18n';
 import { getDrawsForState } from '@/lib/lotterySessions';
 import type { LotteryDraw, LotteryState } from '@/lib/types';
+import { trackAnalyticsEvent } from '@/lib/analytics';
 
 type ResultsView = 'home' | 'date' | 'draws' | 'list';
 type ListOrigin = 'home' | 'date' | 'draws';
@@ -62,6 +63,7 @@ export default function ResultsScreen() {
   const [visibleMonth, setVisibleMonth] = useState(() => monthKey(today));
   const [otherDrawsOpen, setOtherDrawsOpen] = useState(false);
   const [dateSource, setDateSource] = useState<'home' | 'list'>('home');
+  const lastViewedQuery = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -84,6 +86,22 @@ export default function ResultsScreen() {
   const groupedResults = useMemo(() => groupResultsByDraw(visibleResults), [visibleResults]);
   const selectedStatus = getVisibleStatus(visibleResults);
 
+  useEffect(() => {
+    if (view !== 'list') { lastViewedQuery.current = null; return; }
+    if (!feed || visibleResults.length === 0) return;
+    const key = `${listQuery.date}|${listQuery.states.join(',')}|${listQuery.draw}`;
+    if (lastViewedQuery.current === key) return;
+    lastViewedQuery.current = key;
+    const details = {
+      state: listQuery.states.length === 1 ? listQuery.states[0] : 'All',
+      draw: listQuery.draw,
+      result_count: visibleResults.length,
+      result_status: selectedStatus,
+    };
+    trackAnalyticsEvent('lottery_draw_results_viewed', details);
+    if (listQuery.date < getDrawDate()) trackAnalyticsEvent('lottery_historical_results_viewed', details);
+  }, [view, feed, visibleResults, listQuery, selectedStatus]);
+
   function openLatest() {
     const date = getDrawDate();
     setListQuery({ date, states: SUPPORTED_STATES, draw: 'All', origin: 'home' });
@@ -100,11 +118,13 @@ export default function ResultsScreen() {
   }
 
   function openDraw(state: LotteryState, draw: LotteryDraw) {
+    trackAnalyticsEvent('lottery_state_selected', { state });
     setListQuery({ date: getDrawDate(new Date(), state === 'Texas' || state === 'Tennessee' ? 'America/Chicago' : LOTTERY_DRAW_TIME_ZONE), states: [state], draw, origin: 'draws' });
     setView('list');
   }
 
   function applyDateSelection() {
+    if (draftStates.length === 1) trackAnalyticsEvent('lottery_state_selected', { state: draftStates[0] });
     setListQuery((current) => ({
       date: draftDate,
       states: draftStates,
@@ -629,7 +649,7 @@ function getDrawGroupKey(result: PublicLotteryResult) {
   return `${result.state}-${result.date}-${result.draw}`;
 }
 
-function getVisibleStatus(results: PublicLotteryResult[]) {
+function getVisibleStatus(results: PublicLotteryResult[]): PublicLotteryResult['trustStatus'] {
   if (results.some((result) => result.trustStatus === 'sample')) return 'sample';
   if (results.some((result) => result.trustStatus === 'stale')) return 'stale';
   if (results.some((result) => result.trustStatus === 'source_matched')) return 'source_matched';

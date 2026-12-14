@@ -33,7 +33,7 @@ import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/
 import { hasAuthPayload, noteAuthCallbackUrl } from '@/lib/authCallbackUrl';
 import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
-import { analyticsClient, customerKindFromSession, identifyCustomer, reportApplicationError, trackAppLaunch, trackAppStateChange } from '@/lib/analytics';
+import { analyticsClient, prepareAnalyticsIdentity, reportApplicationError, trackAnalyticsEvent, trackAppLaunch, trackAppStateChange } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
 import '@/global.css';
 
@@ -56,6 +56,7 @@ export default function RootLayout() {
   const hideTabs = pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
+  const [analyticsIdentityReady, setAnalyticsIdentityReady] = useState(false);
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -69,13 +70,23 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    void trackAppLaunch();
-    void getCurrentSession().then((session) => {
-      if (session) identifyCustomer({ userId: session.user.id, customerKind: customerKindFromSession(session.user.is_anonymous) });
+    void getCurrentSession().then(prepareAnalyticsIdentity).then(() => {
+      setAnalyticsIdentityReady(true);
+      void trackAppLaunch();
     }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!analyticsIdentityReady) return;
     const listener = AppState.addEventListener('change', trackAppStateChange);
     return () => listener.remove();
-  }, []);
+  }, [analyticsIdentityReady]);
+
+  useEffect(() => {
+    if (!analyticsIdentityReady) return;
+    if (pathname === '/topup') trackAnalyticsEvent('airtime_service_opened');
+    if (pathname === '/results') trackAnalyticsEvent('lottery_results_opened');
+  }, [pathname, analyticsIdentityReady]);
 
   useEffect(() => {
     let active = true;

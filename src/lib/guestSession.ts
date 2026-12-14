@@ -2,6 +2,7 @@ import type { Session } from '@supabase/supabase-js';
 
 import { ensureAirtimeCustomerSession as ensureWithClient, type GuestSessionClient } from '@/lib/customerSession';
 import { supabase } from '@/lib/supabase';
+import { resetAnalyticsIdentity } from '@/lib/analytics';
 
 export type { GuestSessionClient } from '@/lib/customerSession';
 
@@ -39,6 +40,7 @@ function defaultGuestSessionClient(): GuestSessionClient {
       if (error) {
         throw new Error(error.message);
       }
+      await resetAnalyticsIdentity();
     },
   };
 }

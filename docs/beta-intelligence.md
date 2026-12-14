@@ -9,9 +9,27 @@ a background return, with a 30-second debounce. Registration is emitted only
 when Supabase returns a new identity. Verification is emitted for a successful
 signup callback, not a recovery or sign-in link. Identity events are deduped
 in process; use backend auth records for canonical account counts.
-The SDK retains anonymous identity only in memory, so unique anonymous-user
-counts across launches are approximate. Signed-in users are identified by
-internal user ID at launch.
+The SDK persists a random anonymous distinct ID in app storage, so lottery
+visitors can be counted across restarts without a hardware or advertising ID.
+Supabase guest and registered sessions are identified by their internal user
+ID before `app_launched`; PostHog links their earlier anonymous activity to
+that ID. A different customer or logout resets the PostHog identity. App
+rendering does not wait for this asynchronous analytics preparation.
+
+The core beta path is lottery engagement → airtime service opened → carrier
+and product selected → checkout started → payment-sheet outcome. Registration
+is optional and is not part of this conversion path. PostHog can show the
+behavioral path for the same distinct ID; use `topup_orders.user_id` and
+`paid_at` for confirmed purchases. Do not equate a client payment-sheet
+`confirmed` phase with a backend-confirmed payment.
+
+The explicit engagement events are `lottery_results_opened`,
+`lottery_state_selected`, `lottery_draw_results_viewed`, and
+`lottery_historical_results_viewed`, plus `airtime_service_opened` and
+`airtime_carrier_selected`. Existing `topup_product_selected`,
+`checkout_started`, and `payment_sheet_result` remain. Draw-view events fire
+once per selected result query and include `result_status`, so sample or stale
+views are distinguishable from verified results. No winning digits are sent.
 
 ## Read-only database scorecard
 
@@ -43,11 +61,13 @@ from public.topup_orders
 where created_at >= :start_at and created_at < :end_at
 group by payment_status;
 
--- Supplier outcomes and recorded payment-confirmation-to-completion duration.
+-- Supplier outcomes and successful automatic-intent completion latency proxy.
 select o.supplier_status, count(*) orders,
        avg(extract(epoch from (i.completed_at - o.paid_at)))
-         filter (where i.completed_at is not null and o.paid_at is not null)
-         avg_confirmation_to_completion_seconds
+         filter (where o.supplier_status = 'successful' and o.status = 'completed'
+                   and i.status = 'completed' and i.completed_at is not null
+                   and o.paid_at is not null)
+         avg_successful_intent_seconds_proxy
 from public.topup_orders o
 left join public.topup_fulfillment_intents i on i.order_id = o.id
 where o.created_at >= :start_at and o.created_at < :end_at
@@ -55,8 +75,12 @@ group by o.supplier_status;
 ```
 
 Order `created_at` is an order cohort timestamp, not the Stripe payment time.
-The duration covers only orders with a completed automatic fulfillment intent;
-it starts at payment confirmation, not checkout initiation. Exact Stripe
+`topup_fulfillment_intents.completed_at` can also be set for failed, cancelled,
+or review-needed work. The filtered duration above is an *intent-completion
+latency proxy* only for orders marked delivered; it is not an authoritative
+supplier delivery timestamp. No immutable delivery timestamp exists in the
+current order schema, so exact payment-to-airtime delivery duration cannot be
+calculated from these tables. Exact Stripe
 fees and actual DT One supplier costs are not stored as authoritative columns
 in these tables. Reconcile those amounts against Stripe balance transactions
 and DT One transaction records before calculating contribution. Never infer
@@ -70,7 +94,13 @@ the app twice within 30 seconds, register a new test account, and complete its
 signup verification link. Confirm one `app_launched` with
 `first_install_launch=true`, one `app_foregrounded`, `account_registered`, and
 `account_verified`. Repeat launch and verify the first-install property is
-false. Trigger a controlled render error only in a local test build and confirm
+false while the anonymous distinct ID remains stable. Open lottery results,
+choose a state and draw, view a historical result, then open airtime and choose
+a carrier and product. Confirm the corresponding events share a distinct ID
+through a guest purchase flow without requiring registration. Sign out, sign
+in as a different test customer, and verify the new customer's events do not
+inherit the former customer's distinct ID. Trigger a controlled render error
+only in a local test build and confirm
 `application_error` contains `category=render` with no exception text. Check
 the existing product, checkout, and payment-sheet events with synthetic flows.
 Inspect every event's properties for contact data, tokens, and secrets. Record

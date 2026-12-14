@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createActivityTracker, createIdentityEventTracker } from '../src/lib/betaAnalyticsPolicy.ts';
+import { createActivityTracker, createIdentityEventTracker, shouldResetIdentity } from '../src/lib/betaAnalyticsPolicy.ts';
 
 test('launch is emitted once per process and foreground only after a real return', () => {
   const activity = createActivityTracker();
@@ -24,4 +24,12 @@ test('registration and verification trackers deduplicate by internal user ID', (
   assert.equal(verified('user-1'), true);
   assert.equal(verified('user-1'), false);
   assert.equal(registered(''), false);
+});
+
+test('identity changes and logout reset while a returning customer does not', () => {
+  assert.equal(shouldResetIdentity(null, null), false);
+  assert.equal(shouldResetIdentity(null, 'guest-1'), false);
+  assert.equal(shouldResetIdentity('guest-1', 'guest-1'), false);
+  assert.equal(shouldResetIdentity('guest-1', 'registered-2'), true);
+  assert.equal(shouldResetIdentity('registered-2', null), true);
 });

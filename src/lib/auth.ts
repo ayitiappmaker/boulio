@@ -14,7 +14,7 @@ import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
 import { isAcceptableCustomerSession, isEmailConfirmedSession } from '@/lib/customerSession';
 import { isPasswordLongEnough, isPasswordTooShortMessage } from '@/lib/passwordPolicy';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
-import { trackAccountRegistered, trackAccountVerified } from '@/lib/analytics';
+import { prepareAnalyticsIdentity, resetAnalyticsIdentity, trackAccountRegistered, trackAccountVerified } from '@/lib/analytics';
 
 export { PRODUCTION_AUTH_CALLBACK_URL };
 
@@ -54,6 +54,7 @@ export async function getCurrentSession(): Promise<Session | null> {
   }
 
   await supabase.auth.signOut();
+  await resetAnalyticsIdentity();
   return null;
 }
 
@@ -89,9 +90,11 @@ export async function signInWithEmailPassword(email: string, password: string) {
 
   if (data.session && !isEmailVerified(data.session)) {
     await supabase.auth.signOut();
+    await resetAnalyticsIdentity();
     throw new Error('EMAIL_NOT_CONFIRMED');
   }
 
+  if (data.session) await prepareAnalyticsIdentity(data.session);
   return data.session ?? null;
 }
 
@@ -245,6 +248,7 @@ export async function signOut() {
   if (error) {
     throw new Error(error.message);
   }
+  await resetAnalyticsIdentity();
 }
 
 function authFailure(message: string) {

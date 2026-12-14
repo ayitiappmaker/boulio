@@ -32,3 +32,7 @@ export function createIdentityEventTracker() {
     return true;
   };
 }
+
+export function shouldResetIdentity(previousUser: string | null, nextUser: string | null) {
+  return Boolean(previousUser && previousUser !== nextUser);
+}
