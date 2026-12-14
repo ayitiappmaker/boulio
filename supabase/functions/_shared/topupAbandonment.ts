@@ -1,4 +1,4 @@
-import type { PaymentIntentSnapshot, StripeLookup } from './paymentIntegrity.ts';
+import { acknowledgeTopupPayment, evaluateTopupPaymentIntentSucceeded, usdToCents, type PaymentIntentSnapshot, type StripeLookup } from './paymentIntegrity.ts';
 
 export type AbandonmentClaim = {
   result: string;
@@ -16,7 +16,8 @@ export async function abandonTopupOrder(input: {
   finish: (attempt: number, intentId: string | null) => Promise<{ result?: string } | null>;
   retrieve: (intentId: string) => Promise<StripeLookup<PaymentIntentSnapshot>>;
   cancel: (intentId: string) => Promise<StripeLookup<PaymentIntentSnapshot>>;
-}): Promise<'abandoned' | 'forbidden' | 'blocked'> {
+  confirm: (amountCents: number, paymentIntentId: string) => Promise<{ result?: string } | null>;
+}): Promise<'abandoned' | 'payment_confirmed' | 'processing' | 'forbidden' | 'blocked'> {
   try {
     const claim = await input.claim();
     if (!claim) return 'blocked';
@@ -29,6 +30,22 @@ export async function abandonTopupOrder(input: {
     if (intentId) {
       const lookup = await input.retrieve(intentId);
       if (!lookup.ok || !matchesIntent(lookup.value, intentId, input, claim.total_usd)) return 'blocked';
+      if (lookup.value.status === 'succeeded') {
+        const decision = evaluateTopupPaymentIntentSucceeded({
+          status: lookup.value.status,
+          metadata: lookup.value.metadata,
+          paymentIntentId: lookup.value.id,
+          amount: lookup.value.amount,
+          amountReceived: lookup.value.amountReceived,
+          currency: lookup.value.currency,
+          expectedCents: usdToCents(claim.total_usd),
+          environment: input.environment,
+        });
+        if (!decision.confirm || decision.amountCents == null || !decision.paymentIntentId) return 'blocked';
+        const confirmed = await input.confirm(decision.amountCents, decision.paymentIntentId);
+        return acknowledgeTopupPayment(confirmed).ok ? 'payment_confirmed' : 'blocked';
+      }
+      if (lookup.value.status === 'processing') return 'processing';
       if (lookup.value.status !== 'canceled') {
         if (!['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(lookup.value.status)) return 'blocked';
         const canceled = await input.cancel(intentId);

@@ -60,9 +60,11 @@ export async function createPaymentForTopUpOrder(orderId: string): Promise<Payme
   };
 }
 
-export async function abandonTopUpOrder(orderId: string): Promise<boolean> {
+export async function abandonTopUpOrder(orderId: string): Promise<'abandoned' | 'payment_confirmed' | 'processing' | 'blocked'> {
   const payload = await postPaymentRequest('topup_order', orderId, 'abandon');
-  return payload?.ok === true && payload.code === 'ORDER_ABANDONED';
+  if (payload?.ok && payload.code === 'ORDER_ABANDONED') return 'abandoned';
+  if (payload?.ok && payload.code === 'ORDER_PAYMENT_CONFIRMED') return 'payment_confirmed';
+  return payload?.code === 'ORDER_PAYMENT_PROCESSING' ? 'processing' : 'blocked';
 }
 
 export async function createPaymentForDataRequest(

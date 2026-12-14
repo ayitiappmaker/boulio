@@ -638,6 +638,7 @@ export default function TopUpScreen() {
   const [sendCarrierConfirmation, setSendCarrierConfirmation] = useState<CarrierConfirmation | null>(null);
   const [draftModal, setDraftModal] = useState<'resume' | 'restart' | 'protected' | null>(null);
   const [restartSubmitting, setRestartSubmitting] = useState(false);
+  const [restartPaymentProcessing, setRestartPaymentProcessing] = useState(false);
   const restartLock = useRef(false);
   const draftPrompted = useRef(false);
   const focusedOnce = useRef(false);
@@ -1222,6 +1223,7 @@ export default function TopUpScreen() {
     if (restartLock.current) return;
     restartLock.current = true;
     setRestartSubmitting(true);
+    setRestartPaymentProcessing(false);
     try {
       // A stored order may already have a Stripe intent, even when its visible status is unpaid.
       const storedOrderId = await readUnresolvedTopUpOrderId();
@@ -1237,8 +1239,14 @@ export default function TopUpScreen() {
         return;
       }
       if (!formOnly) {
-        const abandoned = await abandonTopUpOrder(sendOrder?.id ?? storedOrderId!);
-        if (!abandoned) {
+        const result = await abandonTopUpOrder(sendOrder?.id ?? storedOrderId!);
+        if (result === 'payment_confirmed') {
+          setDraftModal(null);
+          await refreshPaymentStatus();
+          return;
+        }
+        if (result !== 'abandoned') {
+          setRestartPaymentProcessing(result === 'processing');
           setDraftModal('protected');
           return;
         }
@@ -1724,7 +1732,9 @@ export default function TopUpScreen() {
             <Text style={styles.modalSubtitle}>
               {draftModal === 'resume'
                 ? copy.unfinishedDescription
-                : draftModal === 'protected' ? copy.restartUnavailable : copy.restartDescription}
+                : draftModal === 'protected'
+                  ? restartPaymentProcessing ? copy.paymentProcessing : copy.restartUnavailable
+                  : copy.restartDescription}
             </Text>
             <View style={styles.draftModalActions}>
               {draftModal === 'resume' ? (
@@ -1738,7 +1748,10 @@ export default function TopUpScreen() {
                   <PrimaryButton label={t('cancel')} onPress={() => setDraftModal(null)} variant="secondary" disabled={restartSubmitting} />
                 </>
               ) : (
-                <PrimaryButton label={copy.continue} onPress={() => setDraftModal(null)} />
+                <>
+                  <PrimaryButton label={copy.continue} onPress={() => { setDraftModal(null); void refreshPaymentStatus(); }} />
+                  <PrimaryButton label={copy.startAgain} onPress={requestDraftRestart} variant="secondary" />
+                </>
               )}
             </View>
           </View>

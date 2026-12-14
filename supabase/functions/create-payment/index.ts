@@ -131,9 +131,15 @@ Deno.serve(async (req) => {
       }),
       retrieve: (intentId) => retrieveStripePaymentIntent(stripeSecretKey, intentId),
       cancel: (intentId) => cancelStripePaymentIntent(stripeSecretKey, intentId),
+      confirm: (amountCents, intentId) => callRpc(baseUrl, serviceRoleKey, 'confirm_topup_payment', {
+        p_order_id: targetId, p_user_id: authUser.id, p_session_id: null,
+        p_payment_intent_id: intentId, p_amount_cents: amountCents, p_currency: 'usd',
+      }),
     });
-    return jsonResponse(result === 'abandoned' ? 200 : result === 'forbidden' ? 403 : 409,
-      { ok: result === 'abandoned', code: result === 'abandoned' ? 'ORDER_ABANDONED' : 'ORDER_ABANDONMENT_BLOCKED' }, corsHeaders);
+    return jsonResponse(result === 'abandoned' || result === 'payment_confirmed' ? 200 : result === 'forbidden' ? 403 : 409,
+      { ok: result === 'abandoned' || result === 'payment_confirmed',
+        code: result === 'abandoned' ? 'ORDER_ABANDONED' : result === 'payment_confirmed' ? 'ORDER_PAYMENT_CONFIRMED'
+          : result === 'processing' ? 'ORDER_PAYMENT_PROCESSING' : 'ORDER_ABANDONMENT_BLOCKED' }, corsHeaders);
   }
   if (body?.action) {
     return jsonResponse(400, { ok: false, code: 'INVALID_ACTION' }, corsHeaders);
