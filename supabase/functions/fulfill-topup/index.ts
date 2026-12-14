@@ -43,18 +43,17 @@
 
 import {
   executeAutomaticFirstSend,
-  isAutoFulfillmentBetaOrderAuthorized,
   isAutoFulfillmentEnabled,
   type SupplierSendResult,
 } from "../_shared/autoFulfillment.ts";
 import {
   executeReconcileAttempt,
-  isAutoReconcileBetaOrderAuthorized,
   isAutoReconcileEnabled,
   type ReconcileAuditRecord,
   type ReconcileCheckResult,
   type ReconcileOrderState,
 } from "../_shared/autoReconcile.ts";
+import { isAutomationAuthorized } from "../_shared/automationAuthorization.ts";
 import {
   fulfillmentPreparationDecision,
   hasDtOneErrorCode,
@@ -78,6 +77,8 @@ type FulfillTopupRequest = {
 
 type TopUpOrderRow = {
   id: string;
+  created_at?: string | null;
+  paid_at?: string | null;
   product_id: string | null;
   carrier: string;
   product_type: string;
@@ -360,27 +361,6 @@ Deno.serve(async (req) => {
     );
   }
 
-  // Fail closed: empty allowlist authorizes no automatic submissions even when
-  // the flag is enabled. Enforced here independently of the main worker loop.
-  if (
-    mode === "automatic" &&
-    !isAutoFulfillmentBetaOrderAuthorized(
-      targetId,
-      Deno.env.get("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS"),
-    )
-  ) {
-    return jsonResponse(
-      409,
-      errorResponse(
-        targetId,
-        false,
-        "BETA_ORDER_UNAUTHORIZED",
-        "Automatic fulfillment is not authorized for this order.",
-      ),
-      corsHeaders,
-    );
-  }
-
   // Every mode (including dry_run) requires the shared admin secret. This
   // function is only ever meant to be reached via the admin-fulfillment-action
   // wrapper, which verifies the caller is a signed-in allowlisted admin and
@@ -447,6 +427,16 @@ Deno.serve(async (req) => {
 
   if (mode === "reconcile") {
     return runAutomaticStatusReconcile(baseUrl, serviceRoleKey, order, targetId);
+  }
+
+  if (mode === "automatic" && !isAutomationAuthorized({
+    mode: Deno.env.get("BOULIO_AUTO_FULFILLMENT_MODE"),
+    orderId: targetId,
+    allowlist: Deno.env.get("BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS"),
+    cutoff: Deno.env.get("BOULIO_AUTOMATION_GENERAL_CUTOFF"),
+    order,
+  })) {
+    return jsonResponse(409, errorResponse(targetId, false, "BETA_ORDER_UNAUTHORIZED", "Automatic fulfillment is not authorized for this order."), corsHeaders);
   }
 
   const readiness = await prepareFulfillment(
@@ -857,7 +847,13 @@ async function runAutomaticStatusReconcile(
     );
   }
 
-  if (!isAutoReconcileBetaOrderAuthorized(targetId, Deno.env.get("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS"))) {
+  if (!isAutomationAuthorized({
+    mode: Deno.env.get("BOULIO_AUTO_RECONCILE_MODE"),
+    orderId: targetId,
+    allowlist: Deno.env.get("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS"),
+    cutoff: Deno.env.get("BOULIO_AUTOMATION_GENERAL_CUTOFF"),
+    order,
+  })) {
     return jsonResponse(
       409,
       {
@@ -1747,7 +1743,7 @@ async function fetchTopUpOrderById(
   const response = await fetch(
     `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(
       orderId,
-    )}&select=id,product_id,carrier,product_type,product_name,recipient_phone,amount_usd,service_fee_usd,total_usd,status,payment_status,refunded_amount_usd,supplier_status,supplier_reference,updated_at&limit=1`,
+    )}&select=id,created_at,paid_at,product_id,carrier,product_type,product_name,recipient_phone,amount_usd,service_fee_usd,total_usd,status,payment_status,refunded_amount_usd,supplier_status,supplier_reference,updated_at&limit=1`,
     {
       headers: buildServiceHeaders(serviceRoleKey),
     },

@@ -7,6 +7,7 @@
 // uses claim_topup_fulfillment and never recovers an ambiguous claim.
 
 import { fulfillmentPreparationDecision } from "./supplierRecovery.ts";
+import { parseGeneralCutoff } from "./automationAuthorization.ts";
 
 export const AUTO_FULFILLMENT_ENABLED_VALUE = "enabled";
 export const AUTO_FULFILLMENT_DISPATCH_FAILURE = "BOULIO_AUTO_FULFILLMENT dispatch_failed";
@@ -124,10 +125,14 @@ export function shouldProcessAutoFulfillmentIntent(input: {
  */
 export function buildDueBetaIntentQuery(input: {
   betaAllowlist: string | null | undefined;
+  mode?: string | null;
+  cutoff?: string | null;
   limit?: number;
 }): { ok: true; path: string; orderIds: string[] } | { ok: false; reason: "empty_allowlist" } {
-  const orderIds = [...parseAutoFulfillmentBetaOrderIds(input.betaAllowlist)];
-  if (orderIds.length === 0) {
+  const general = input.mode === "general";
+  const cutoff = general ? parseGeneralCutoff(input.cutoff) : null;
+  const orderIds = general ? [] : [...parseAutoFulfillmentBetaOrderIds(input.betaAllowlist)];
+  if ((general && !cutoff) || (!general && ((input.mode && input.mode !== "allowlist") || orderIds.length === 0))) {
     return { ok: false, reason: "empty_allowlist" };
   }
   const limit = Math.max(1, Math.min(input.limit ?? 50, 200));
@@ -137,7 +142,7 @@ export function buildDueBetaIntentQuery(input: {
     orderIds,
     path:
       `/rest/v1/topup_fulfillment_intents` +
-      `?order_id=in.(${inList})` +
+      `?${general ? `created_at=gte.${encodeURIComponent(cutoff!)}` : `order_id=in.(${inList})`}` +
       `&or=(status.eq.pending,status.eq.processing)` +
       `&select=order_id,status,attempts,created_at,claimed_at` +
       `&order=created_at.asc,order_id.asc` +
@@ -239,6 +244,8 @@ export function interpretIntentCompletionResult(payload: unknown): {
 }
 
 export type AutomaticOrderSnapshot = {
+  created_at?: string | null;
+  paid_at?: string | null;
   payment_status: string;
   status: string;
   supplier_status: string;

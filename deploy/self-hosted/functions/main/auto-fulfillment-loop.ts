@@ -1,4 +1,5 @@
 import { logInternal } from './logging.ts'
+import { isAutomationAuthorized } from '../_shared/automationAuthorization.ts'
 import {
   AUTO_FULFILLMENT_STALE_SECONDS,
   AUTO_FULFILLMENT_TICK_MS,
@@ -49,12 +50,14 @@ async function runProductionTick() {
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? ''
   const adminSecret = Deno.env.get('FULFILLMENT_ADMIN_SECRET')?.trim() ?? ''
   const betaAllowlist = Deno.env.get('BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS') ?? ''
+  const mode = Deno.env.get('BOULIO_AUTO_FULFILLMENT_MODE')
+  const cutoff = Deno.env.get('BOULIO_AUTOMATION_GENERAL_CUTOFF')
   if (!baseUrl || !serviceRoleKey || !adminSecret) {
     logInternal('main', 'warning', 'BOULIO_AUTO_FULFILLMENT skipped: fulfillment configuration is incomplete')
     return
   }
 
-  const selected = await selectDueBetaIntent(baseUrl, serviceRoleKey, betaAllowlist)
+  const selected = await selectDueBetaIntent(baseUrl, serviceRoleKey, betaAllowlist, mode, cutoff)
   if (!selected) {
     return
   }
@@ -80,6 +83,11 @@ async function runProductionTick() {
       'ORDER_UNAVAILABLE',
       'Order could not be loaded for automatic fulfillment.',
     )
+    return
+  }
+
+  if (!isAutomationAuthorized({ mode, orderId: claimed.order_id, allowlist: betaAllowlist, cutoff, order })) {
+    await completeIntent(baseUrl, serviceRoleKey, claimed.order_id, claimAttempts, 'cancelled', 'NOT_AUTHORIZED', 'Order is outside the automatic fulfillment activation window.')
     return
   }
 
@@ -134,8 +142,10 @@ async function selectDueBetaIntent(
   baseUrl: string,
   serviceRoleKey: string,
   betaAllowlist: string,
+  mode: string | null,
+  cutoff: string | null,
 ): Promise<IntentRow | null> {
-  const query = buildDueBetaIntentQuery({ betaAllowlist, limit: 50 })
+  const query = buildDueBetaIntentQuery({ betaAllowlist, mode, cutoff, limit: 50 })
   if (!query.ok) {
     return null
   }
@@ -179,7 +189,7 @@ async function claimIntentForOrder(
 
 async function fetchOrder(baseUrl: string, serviceRoleKey: string, orderId: string): Promise<OrderRow | null> {
   const listed = await readJson<OrderRow[]>(
-    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,payment_status,status,supplier_status,supplier_reference,recipient_phone,refunded_amount_usd&limit=1`,
+    `${baseUrl}/rest/v1/topup_orders?id=eq.${encodeURIComponent(orderId)}&select=id,created_at,paid_at,payment_status,status,supplier_status,supplier_reference,recipient_phone,refunded_amount_usd&limit=1`,
     serviceRoleKey,
   )
   return Array.isArray(listed) ? listed[0] ?? null : null

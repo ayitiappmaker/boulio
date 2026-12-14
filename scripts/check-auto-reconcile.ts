@@ -643,8 +643,8 @@ check(
     !loopSource.includes('payment_status=eq.paid&status=eq.processing'),
 );
 check(
-  'fulfill-topup reconcile requires the beta allowlist and loads refund fields',
-  fulfillmentSource.includes('isAutoReconcileBetaOrderAuthorized') &&
+  'fulfill-topup reconcile requires automation authorization and loads refund fields',
+  fulfillmentSource.includes('isAutomationAuthorized') &&
     fulfillmentSource.includes('BETA_ORDER_UNAUTHORIZED') &&
     fulfillmentSource.includes('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS') &&
     fulfillmentSource.includes('refunded_amount_usd') &&
