@@ -2,6 +2,8 @@ import { PostHog } from 'posthog-react-native';
 
 import { customerIdentity, type CustomerKind } from '@/lib/customerAnalytics';
 import { readExpoPublicEnv } from '@/lib/expoPublicEnv';
+import { createActivityTracker, createIdentityEventTracker } from '@/lib/betaAnalyticsPolicy';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export { customerIdentity, customerKindFromSession, payingRelationship, type CustomerKind, type PayingRelationship } from '@/lib/customerAnalytics';
 
@@ -9,6 +11,11 @@ type Carrier = 'digicel' | 'natcom';
 type Flow = 'phone_credit' | 'data_bundle' | 'request_data';
 
 type AnalyticsEvents = {
+  app_launched: { first_install_launch: boolean };
+  app_foregrounded: undefined;
+  account_registered: undefined;
+  account_verified: undefined;
+  application_error: { category: 'render' };
   home_phone_credit_clicked: undefined;
   home_data_bundle_clicked: undefined;
   home_request_data_clicked: undefined;
@@ -39,6 +46,46 @@ type AnalyticsEvents = {
     paying_relationship?: 'first' | 'returning';
   };
 };
+
+const activity = createActivityTracker();
+const firstLaunchKey = 'boulio:analytics:first-launch-recorded';
+const registered = createIdentityEventTracker();
+const verified = createIdentityEventTracker();
+
+export async function trackAppLaunch() {
+  if (!posthogKey || !posthogHost) return;
+  if (!activity.launch()) return;
+  let firstInstallLaunch = false;
+  try {
+    firstInstallLaunch = (await AsyncStorage.getItem(firstLaunchKey)) !== '1';
+    if (firstInstallLaunch) await AsyncStorage.setItem(firstLaunchKey, '1');
+  } catch {
+    // Local persistence errors must not interrupt launch.
+  }
+  trackAnalyticsEvent('app_launched', { first_install_launch: firstInstallLaunch });
+}
+
+export function trackAppStateChange(state: string, now = Date.now()) {
+  if (activity.change(state, now)) trackAnalyticsEvent('app_foregrounded');
+}
+
+export function trackAccountRegistered(userId: string) {
+  if (registered(userId)) {
+    identifyCustomer({ userId, customerKind: 'registered' });
+    trackAnalyticsEvent('account_registered');
+  }
+}
+
+export function trackAccountVerified(userId: string) {
+  if (verified(userId)) {
+    identifyCustomer({ userId, customerKind: 'registered' });
+    trackAnalyticsEvent('account_verified');
+  }
+}
+
+export function reportApplicationError(category: 'render') {
+  trackAnalyticsEvent('application_error', { category });
+}
 
 const posthogKey = readExpoPublicEnv('EXPO_PUBLIC_POSTHOG_KEY');
 const posthogHost = readExpoPublicEnv('EXPO_PUBLIC_POSTHOG_HOST');

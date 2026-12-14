@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Modal,
+  AppState,
   Platform,
   Pressable,
   ScrollView,
@@ -11,7 +12,7 @@ import {
   type ColorValue,
   type TextProps,
 } from 'react-native';
-import { Tabs, usePathname, useRouter } from 'expo-router';
+import { Tabs, usePathname, useRouter, type ErrorBoundaryProps } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,11 +33,20 @@ import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/
 import { hasAuthPayload, noteAuthCallbackUrl } from '@/lib/authCallbackUrl';
 import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
-import { analyticsClient } from '@/lib/analytics';
+import { analyticsClient, customerKindFromSession, identifyCustomer, reportApplicationError, trackAppLaunch, trackAppStateChange } from '@/lib/analytics';
+import { getCurrentSession } from '@/lib/auth';
 import '@/global.css';
 
 const ApplicationText = Text as typeof Text & { defaultProps?: TextProps };
 const inheritedTextStyle = ApplicationText.defaultProps?.style;
+
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  useEffect(() => { reportApplicationError('render'); }, [error]);
+  return <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+    <Text>Something went wrong.</Text>
+    <Pressable accessibilityRole="button" onPress={() => { void retry(); }}><Text>Try again</Text></Pressable>
+  </View>;
+}
 
 export default function RootLayout() {
   const router = useRouter();
@@ -56,6 +66,15 @@ export default function RootLayout() {
 
   useEffect(() => {
     void hydrateLanguage();
+  }, []);
+
+  useEffect(() => {
+    void trackAppLaunch();
+    void getCurrentSession().then((session) => {
+      if (session) identifyCustomer({ userId: session.user.id, customerKind: customerKindFromSession(session.user.is_anonymous) });
+    }).catch(() => undefined);
+    const listener = AppState.addEventListener('change', trackAppStateChange);
+    return () => listener.remove();
   }, []);
 
   useEffect(() => {
