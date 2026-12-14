@@ -125,7 +125,7 @@ const orders = readFileSync(join(root, 'src/lib/topupOrders.ts'), 'utf8');
 const migration = readFileSync(join(root, 'supabase/migrations/20261210_000019_boulio_carrier_mismatch_confirmation.sql'), 'utf8');
 const fulfillment = readFileSync(join(root, 'supabase/functions/fulfill-topup/index.ts'), 'utf8');
 check('selecting a carrier clears confirmation', topup.includes('setSendCarrier(carrier);\n    setSendCarrierManual(true);\n    setSendCarrierConfirmation(null);'));
-check('explicit confirmation is a separate action', topup.includes('setSendCarrierConfirmation(carrierConfirmationBinding(sendPhoneNumber, confirmedSendCarrier))'));
+check('explicit confirmation is a separate action', /setSendCarrierConfirmation\(\s*carrierConfirmationBinding\(sendPhoneNumber, confirmedSendCarrier\)\s*\)/.test(topup));
 check('continue and pay stay disabled until confirmation', topup.includes('!sendCarrierConfirmed') && topup.split('unresolvedSendCarrierMismatch').length >= 5);
 check('order creation receives the confirmation flag', orders.includes('p_carrier_confirmed: input.carrierConfirmed === true'));
 check('confirmation is not stored on the order', !migration.includes('alter table') && !migration.includes('add column') && migration.includes('CARRIER_MISMATCH_UNCONFIRMED'));

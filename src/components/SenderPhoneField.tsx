@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 
 import { Colors, Fonts, Layout, Radius, Spacing } from '@/constants/theme';
@@ -13,6 +13,7 @@ type SenderPhoneFieldProps = {
   nationalNumber: string;
   onCountryChange: (countryCode: SenderCountryCode) => void;
   onNationalNumberChange: (value: string) => void;
+  onFocus?: TextInputProps['onFocus'];
   error?: string | null;
 };
 
@@ -23,6 +24,7 @@ export function SenderPhoneField({
   nationalNumber,
   onCountryChange,
   onNationalNumberChange,
+  onFocus,
   error,
 }: SenderPhoneFieldProps) {
   const [open, setOpen] = useState(false);
@@ -50,6 +52,7 @@ export function SenderPhoneField({
           accessibilityLabel={label}
           value={nationalNumber}
           onChangeText={onNationalNumberChange}
+          onFocus={onFocus}
           placeholder="555 123 4567"
           placeholderTextColor={Colors.light.muted}
           keyboardType="phone-pad"
