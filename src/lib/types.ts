@@ -1,8 +1,8 @@
 export type LotteryGame = 'Pick 3' | 'Pick 4';
 
-export type LotteryState = 'Florida' | 'New York' | 'Georgia' | 'New Jersey' | 'Tennessee';
+export type LotteryState = 'Florida' | 'New York' | 'Georgia' | 'New Jersey' | 'Tennessee' | 'Texas';
 
-export type LotteryDraw = 'Midday' | 'Evening' | 'Night';
+export type LotteryDraw = 'Morning' | 'Midday' | 'Evening' | 'Night';
 
 export type UserMode = 'haiti_user' | 'diaspora_supporter';
 

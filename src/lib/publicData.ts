@@ -18,12 +18,15 @@ export type LotteryResultsFilters = {
   date?: LotteryResultsDateFilter;
 };
 
-export type LotteryResultTrustStatus = 'sample' | 'stale' | 'verified';
+export type LotteryResultTrustStatus = 'sample' | 'stale' | 'source_matched' | 'verified';
 
 export type PublicLotteryResult = LotteryResult & {
   source: string;
   publishedAt: string | null;
   trustStatus: LotteryResultTrustStatus;
+  verificationStatus: 'source_matched' | 'formally_verified' | null;
+  verifiedAt: string | null;
+  correctionVersion: number | null;
 };
 
 export type LotteryResultsFeed = {
@@ -44,6 +47,9 @@ type LotteryResultRow = {
   numbers: string[];
   source: string;
   created_at?: string;
+  verification_status?: 'source_matched' | 'formally_verified' | null;
+  verified_at?: string | null;
+  correction_version?: number | null;
 };
 
 type TopUpProductRow = {
@@ -82,6 +88,8 @@ export async function fetchLotteryResultsFeed(
       ? 'sample'
       : statuses.has('stale')
         ? 'stale'
+        : statuses.has('source_matched')
+          ? 'source_matched'
         : 'verified';
 
   return {
@@ -143,9 +151,9 @@ export function applyLotteryFilters(
   });
 }
 
-export function getDrawDate(now = new Date()): string {
+export function getDrawDate(now = new Date(), timeZone = LOTTERY_DRAW_TIME_ZONE): string {
   const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: LOTTERY_DRAW_TIME_ZONE,
+    timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -163,7 +171,7 @@ async function loadLotteryResults(): Promise<PublicLotteryResult[]> {
   try {
     const { data, error } = await supabase
       .from('lottery_results')
-      .select('id, state, game, draw, result_date, numbers, source, created_at')
+      .select('id, state, game, draw, result_date, numbers, source, created_at, verification_status, verified_at, correction_version')
       .order('result_date', { ascending: false })
       .order('created_at', { ascending: false });
 
@@ -195,7 +203,11 @@ function mapLotteryResultRow(row: LotteryResultRow): PublicLotteryResult {
     winningNumbers: row.numbers.map(String),
     source,
     publishedAt: row.created_at ?? null,
-    trustStatus: getTrustStatus(source, row.result_date, row.created_at),
+    verificationStatus: row.verification_status ?? null,
+    verifiedAt: row.verified_at ?? null,
+    correctionVersion: row.correction_version ?? null,
+    trustStatus: row.verification_status === 'source_matched' ? 'source_matched'
+      : getTrustStatus(source, row.result_date, row.created_at),
   };
 }
 

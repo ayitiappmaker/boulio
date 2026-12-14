@@ -23,8 +23,10 @@ export function ResultCard({ results }: ResultCardProps) {
     return null;
   }
 
-  const daytime = firstResult.draw === 'Midday';
-  const sessionLabel = daytime ? t('lotteryDaytime') : firstResult.draw === 'Night' ? t('nightSession') : t('lotteryEvening');
+  const daytime = firstResult.draw === 'Morning' || firstResult.draw === 'Midday';
+  const sessionLabel = firstResult.draw === 'Morning' ? t('morningSession')
+    : firstResult.draw === 'Midday' ? t('lotteryDaytime')
+      : firstResult.draw === 'Night' ? t('nightSession') : t('lotteryEvening');
 
   return (
     <View style={[styles.card, daytime ? styles.dayCard : styles.eveningCard]}>
