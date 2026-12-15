@@ -8,6 +8,7 @@
     "@react-native-async-storage/async-storage": "2.2.0",
     "@stripe/stripe-react-native": "0.64.0",
     "@supabase/supabase-js": "^2.110.0",
+    "decode-uri-component-fixed": "npm:decode-uri-component@0.5.1",
     "expo": "57.0.34",
     "expo-clipboard": "~57.0.0",
     "expo-constants": "57.0.25",
