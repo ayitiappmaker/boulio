@@ -1,4 +1,4 @@
-import { appendPage, MAX_PAGES, validRequestDate } from './kontakResultsPolicy.mjs';
+import { appendPage, MAX_PAGES, parseAuthorizedStates, STATES, validRequestDate } from './kontakResultsPolicy.mjs';
 
 const HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -50,6 +50,9 @@ export async function handleResultsRequest(request, config, fetchImpl = fetch, n
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: HEADERS });
   if (request.method !== 'GET') return json(405, { mode: 'unavailable' });
   if (config.enabled !== 'true') return json(200, { mode: 'disabled' });
+  const authorized = parseAuthorizedStates(config.authorizedStates);
+  if (authorized === null) return json(503, { mode: 'unavailable' });
+  if (authorized.size === 0) return json(200, { mode: 'disabled' });
   const url = new URL(request.url);
   const params = url.searchParams;
   const date = params.get('date');
@@ -83,7 +86,9 @@ export async function handleResultsRequest(request, config, fetchImpl = fetch, n
         }
         const payload = await readPage(response);
         if (appendPage(accumulated, payload, page, date) === null) {
-          return json(200, { mode: 'kontak', date, results: [...accumulated.values()] });
+          const states = [...authorized].map((code) => STATES[code]);
+          const results = [...accumulated.values()].filter((result) => states.includes(result.state));
+          return json(200, { mode: 'kontak', date, states, results });
         }
       } finally { clearTimeout(timer); }
     }

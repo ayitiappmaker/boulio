@@ -7,6 +7,14 @@ export const SESSIONS = Object.freeze({
 export const MAX_PAGES = 20;
 export const MAX_COMPONENTS = 500;
 
+export function parseAuthorizedStates(value) {
+  if (typeof value !== 'string') return null;
+  if (value.trim() === '') return new Set();
+  const codes = value.split(',').map((part) => part.trim());
+  if (codes.some((code) => !Object.hasOwn(STATES, code))) return null;
+  return new Set(codes);
+}
+
 export function validDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&

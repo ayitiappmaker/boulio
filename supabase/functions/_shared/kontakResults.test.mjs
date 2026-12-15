@@ -4,7 +4,7 @@ import { handleResultsRequest } from './kontakResultsHandler.mjs';
 import { normalizeComponent } from './kontakResultsPolicy.mjs';
 
 const date = '2026-12-12';
-const config = { enabled: 'true', baseUrl: 'https://kontak.example', token: 'a'.repeat(32) };
+const config = { enabled: 'true', authorizedStates: 'FL,NY,GA,NJ,TN,TX', baseUrl: 'https://kontak.example', token: 'a'.repeat(32) };
 const request = (day = date) => new Request(`https://boulio.example/functions/v1/kontak-lottery-results?date=${day}`);
 const component = (state, game, draw_session, winning_digits, extra = {}) => ({
   state, game, draw_date: date, draw_session, winning_digits,
@@ -20,6 +20,26 @@ test('disabled uses no upstream requests', async () => {
   const result = await handleResultsRequest(request(), { ...config, enabled: 'false' }, () => { throw Error('called'); });
   assert.equal(result.status, 200);
   assert.deepEqual(await body(result), { mode: 'disabled' });
+});
+
+test('empty state authorization keeps the existing database path active', async () => {
+  const result = await handleResultsRequest(request(), { ...config, authorizedStates: '' }, () => { throw Error('called'); });
+  assert.deepEqual(await body(result), { mode: 'disabled' });
+});
+
+test('server returns only explicitly authorized states and rejects invalid configuration', async () => {
+  const rows = [component('FL', 'pick3', 'midday', '007'), component('NY', 'pick4', 'evening', '0012'),
+    component('GA', 'pick3', 'night', '023'), component('NJ', 'pick4', 'midday', '0004'),
+    component('TN', 'pick3', 'morning', '005'), component('TX', 'pick4', 'night', '0098')];
+  const result = await handleResultsRequest(request(), { ...config, authorizedStates: 'NJ,TN,TX' }, async () => page(rows));
+  const data = await body(result);
+  assert.deepEqual(data.states, ['New Jersey', 'Tennessee', 'Texas']);
+  assert.deepEqual(data.results.map((item) => item.state), data.states);
+  assert.equal(data.results[0].winningNumbers.join(''), '0004');
+  for (const authorizedStates of ['GA,XX', 'FL,', 'ga']) {
+    const bad = await handleResultsRequest(request(), { ...config, authorizedStates }, () => { throw Error('called'); });
+    assert.equal(bad.status, 503);
+  }
 });
 
 test('six states, supported sessions, leading zeros and independent games', async () => {
@@ -38,11 +58,15 @@ test('six states, supported sessions, leading zeros and independent games', asyn
   assert.equal(response.status, 200);
   const data = await body(response);
   assert.equal(data.results.length, 7);
+  assert.deepEqual(data.states, ['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee', 'Texas']);
   assert.deepEqual(data.results[0].winningNumbers, ['0', '0', '7']);
   assert.equal(data.results[0].trustStatus, 'source_matched');
   assert.equal(data.results[6].trustStatus, 'verified');
   assert.equal(data.results[6].verificationStatus, 'formally_verified');
   assert.notEqual(data.results[0].id, data.results[6].id);
+  assert.equal(data.results[2].draw, 'Night');
+  assert.equal(data.results[2].date, date);
+  assert.equal(data.results[2].source, 'https://lottery.example/results');
 });
 
 test('pagination deduplicates identical entries and exposes newly refreshed results', async () => {
