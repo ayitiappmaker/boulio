@@ -83,11 +83,7 @@ export async function fetchLotteryResultsFeed(
   let results: PublicLotteryResult[];
   try {
     const direct = await loadDirectLotteryResults(drawDate);
-    const existing = direct && (!direct.states.includes('Florida') || !direct.states.includes('New York'))
-      ? (await loadLotteryResults()).filter((result) =>
-          (result.state === 'Florida' || result.state === 'New York') && !direct.states.includes(result.state))
-      : [];
-    results = applyLotteryFilters(direct ? [...direct.results, ...existing] : await loadLotteryResults(), filters) as PublicLotteryResult[];
+    results = applyLotteryFilters(direct ? direct.results : await loadLotteryResults(), filters) as PublicLotteryResult[];
   } catch {
     return { results: [], status: 'unavailable', source: null, updatedAt: null, unavailableReason: 'source' };
   }

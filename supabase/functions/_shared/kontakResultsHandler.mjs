@@ -67,32 +67,34 @@ export async function handleResultsRequest(request, config, fetchImpl = fetch, n
   const accumulated = new Map();
   const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   try {
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error('deadline exceeded');
-      const endpoint = new URL('/api/integrations/boulio/lottery-results', base);
-      endpoint.search = new URLSearchParams({ from: date, to: date, page: String(page) }).toString();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(PAGE_TIMEOUT_MS, remaining));
-      let response;
-      try {
-        response = await fetchImpl(endpoint, {
-          method: 'GET', redirect: 'manual', signal: controller.signal,
-          headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
-        });
-        if (response.status !== 200 || response.type === 'opaqueredirect' ||
-            !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
-          throw new Error('upstream unavailable');
-        }
-        const payload = await readPage(response);
-        if (appendPage(accumulated, payload, page, date) === null) {
-          const states = [...authorized].map((code) => STATES[code]);
-          const results = [...accumulated.values()].filter((result) => states.includes(result.state));
-          return json(200, { mode: 'kontak', date, states, results });
-        }
-      } finally { clearTimeout(timer); }
+    for (const state of authorized) {
+      let complete = false;
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('deadline exceeded');
+        const endpoint = new URL('/api/integrations/boulio/lottery-results', base);
+        endpoint.search = new URLSearchParams({ from: date, to: date, state, page: String(page) }).toString();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Math.min(PAGE_TIMEOUT_MS, remaining));
+        try {
+          const response = await fetchImpl(endpoint, {
+            method: 'GET', redirect: 'manual', signal: controller.signal,
+            headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
+          });
+          if (response.status !== 200 || response.type === 'opaqueredirect' ||
+              !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+            throw new Error('upstream unavailable');
+          }
+          const payload = await readPage(response);
+          if (appendPage(accumulated, payload, page, date, state) === null) {
+            complete = true;
+            break;
+          }
+        } finally { clearTimeout(timer); }
+      }
+      if (!complete) throw new Error('pagination limit exceeded');
     }
-    throw new Error('pagination limit exceeded');
+    return json(200, { mode: 'kontak', date, states: [...authorized].map((code) => STATES[code]), results: [...accumulated.values()] });
   } catch {
     return json(503, { mode: 'unavailable' });
   }

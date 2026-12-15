@@ -65,13 +65,14 @@ export function normalizeComponent(item, requestedDate) {
   };
 }
 
-export function appendPage(accumulator, response, page, requestedDate) {
+export function appendPage(accumulator, response, page, requestedDate, requestedState) {
   if (!response || typeof response !== 'object' || Array.isArray(response) ||
       !Array.isArray(response.results) || response.results.length > 100 ||
       !(response.next_page === null || (Number.isInteger(response.next_page) && response.next_page === page + 1))) {
     throw new Error('incomplete or invalid page');
   }
   for (const item of response.results) {
+    if (requestedState && item?.state !== requestedState) throw new Error('unexpected state');
     const result = normalizeComponent(item, requestedDate);
     const old = accumulator.get(result.id);
     if (old && JSON.stringify(old) !== JSON.stringify(result)) throw new Error('conflicting pages');
