@@ -27,6 +27,7 @@ FUNCTIONS = (
 )
 KONTAK_ENV = {
     "BOULIO_KONTAK_RESULTS_ENABLED",
+    "BOULIO_KONTAK_AUTHORIZED_STATES",
     "KONTAK_RESULTS_BASE_URL",
     "BOULIO_RESULTS_API_KEY",
 }
@@ -138,7 +139,7 @@ def check_static_configuration() -> None:
     if set(allowlist) != set(FUNCTIONS):
         fail("Function environment allowlist does not match the deployed functions")
     if allowlist["kontak-lottery-results"] != KONTAK_ENV:
-        fail("kontak-lottery-results must receive only its three restricted integration settings")
+        fail("kontak-lottery-results must receive only its restricted integration settings")
     for name, forbidden in FORBIDDEN_ENV.items():
         present = allowlist[name]
         leaked = [item for item in (*forbidden, *SHARED_FORBIDDEN) if item in present]

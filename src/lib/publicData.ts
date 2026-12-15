@@ -83,7 +83,7 @@ export async function fetchLotteryResultsFeed(
   let results: PublicLotteryResult[];
   try {
     const direct = await loadDirectLotteryResults(drawDate);
-    results = applyLotteryFilters(direct ?? await loadLotteryResults(), filters) as PublicLotteryResult[];
+    results = applyLotteryFilters(direct ? direct.results : await loadLotteryResults(), filters) as PublicLotteryResult[];
   } catch {
     return { results: [], status: 'unavailable', source: null, updatedAt: null, unavailableReason: 'source' };
   }
@@ -106,7 +106,7 @@ export async function fetchLotteryResultsFeed(
   };
 }
 
-async function loadDirectLotteryResults(drawDate: string): Promise<PublicLotteryResult[] | null> {
+async function loadDirectLotteryResults(drawDate: string): Promise<{ states: LotteryState[]; results: PublicLotteryResult[] } | null> {
   const base = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL').replace(/\/$/, '');
   const anonKey = readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_ANON_KEY');
   if (!base || !anonKey || !/^\d{4}-\d{2}-\d{2}$/.test(drawDate)) {
@@ -126,16 +126,21 @@ async function loadDirectLotteryResults(drawDate: string): Promise<PublicLottery
     payload = await response.json();
   } finally { clearTimeout(timer); }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('invalid result feed');
-  const envelope = payload as { mode?: unknown; date?: unknown; results?: unknown };
+  const envelope = payload as { mode?: unknown; date?: unknown; states?: unknown; results?: unknown };
   if (envelope.mode === 'disabled') return null;
-  if (envelope.mode !== 'kontak' || envelope.date !== drawDate || !Array.isArray(envelope.results) || envelope.results.length > 500) {
+  if (envelope.mode !== 'kontak' || envelope.date !== drawDate || !Array.isArray(envelope.states) ||
+      envelope.states.length === 0 || envelope.states.length > 6 ||
+      envelope.states.some((state) => !['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee', 'Texas'].includes(state)) ||
+      new Set(envelope.states).size !== envelope.states.length ||
+      !Array.isArray(envelope.results) || envelope.results.length > 500) {
     throw new Error('invalid result feed');
   }
+  const states = envelope.states as LotteryState[];
   const seen = new Set<string>();
-  return envelope.results.map((value) => {
+  const results = envelope.results.map((value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid result');
     const result = value as PublicLotteryResult;
-    if (!['Florida', 'New York', 'Georgia', 'New Jersey', 'Tennessee', 'Texas'].includes(result.state) ||
+    if (!states.includes(result.state) ||
         !getDrawsForState(result.state).includes(result.draw) || result.date !== drawDate ||
         !['Pick 3', 'Pick 4'].includes(result.game) ||
         !Array.isArray(result.winningNumbers) ||
@@ -154,6 +159,7 @@ async function loadDirectLotteryResults(drawDate: string): Promise<PublicLottery
     seen.add(identity);
     return result;
   });
+  return { states, results };
 }
 
 export async function fetchActiveTopUpProducts(): Promise<TopUpProduct[]> {

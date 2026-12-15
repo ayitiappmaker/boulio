@@ -1,4 +1,4 @@
-import { appendPage, MAX_PAGES, validRequestDate } from './kontakResultsPolicy.mjs';
+import { appendPage, MAX_PAGES, parseAuthorizedStates, STATES, validRequestDate } from './kontakResultsPolicy.mjs';
 
 const HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -50,6 +50,9 @@ export async function handleResultsRequest(request, config, fetchImpl = fetch, n
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: HEADERS });
   if (request.method !== 'GET') return json(405, { mode: 'unavailable' });
   if (config.enabled !== 'true') return json(200, { mode: 'disabled' });
+  const authorized = parseAuthorizedStates(config.authorizedStates);
+  if (authorized === null) return json(503, { mode: 'unavailable' });
+  if (authorized.size === 0) return json(200, { mode: 'disabled' });
   const url = new URL(request.url);
   const params = url.searchParams;
   const date = params.get('date');
@@ -64,30 +67,34 @@ export async function handleResultsRequest(request, config, fetchImpl = fetch, n
   const accumulated = new Map();
   const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   try {
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error('deadline exceeded');
-      const endpoint = new URL('/api/integrations/boulio/lottery-results', base);
-      endpoint.search = new URLSearchParams({ from: date, to: date, page: String(page) }).toString();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(PAGE_TIMEOUT_MS, remaining));
-      let response;
-      try {
-        response = await fetchImpl(endpoint, {
-          method: 'GET', redirect: 'manual', signal: controller.signal,
-          headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
-        });
-        if (response.status !== 200 || response.type === 'opaqueredirect' ||
-            !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
-          throw new Error('upstream unavailable');
-        }
-        const payload = await readPage(response);
-        if (appendPage(accumulated, payload, page, date) === null) {
-          return json(200, { mode: 'kontak', date, results: [...accumulated.values()] });
-        }
-      } finally { clearTimeout(timer); }
+    for (const state of authorized) {
+      let complete = false;
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('deadline exceeded');
+        const endpoint = new URL('/api/integrations/boulio/lottery-results', base);
+        endpoint.search = new URLSearchParams({ from: date, to: date, state, page: String(page) }).toString();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Math.min(PAGE_TIMEOUT_MS, remaining));
+        try {
+          const response = await fetchImpl(endpoint, {
+            method: 'GET', redirect: 'manual', signal: controller.signal,
+            headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' },
+          });
+          if (response.status !== 200 || response.type === 'opaqueredirect' ||
+              !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+            throw new Error('upstream unavailable');
+          }
+          const payload = await readPage(response);
+          if (appendPage(accumulated, payload, page, date, state) === null) {
+            complete = true;
+            break;
+          }
+        } finally { clearTimeout(timer); }
+      }
+      if (!complete) throw new Error('pagination limit exceeded');
     }
-    throw new Error('pagination limit exceeded');
+    return json(200, { mode: 'kontak', date, states: [...authorized].map((code) => STATES[code]), results: [...accumulated.values()] });
   } catch {
     return json(503, { mode: 'unavailable' });
   }

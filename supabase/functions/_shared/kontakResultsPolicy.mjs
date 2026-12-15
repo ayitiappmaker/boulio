@@ -7,6 +7,14 @@ export const SESSIONS = Object.freeze({
 export const MAX_PAGES = 20;
 export const MAX_COMPONENTS = 500;
 
+export function parseAuthorizedStates(value) {
+  if (typeof value !== 'string') return null;
+  if (value.trim() === '') return new Set();
+  const codes = value.split(',').map((part) => part.trim());
+  if (codes.some((code) => !Object.hasOwn(STATES, code))) return null;
+  return new Set(codes);
+}
+
 export function validDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
@@ -57,13 +65,14 @@ export function normalizeComponent(item, requestedDate) {
   };
 }
 
-export function appendPage(accumulator, response, page, requestedDate) {
+export function appendPage(accumulator, response, page, requestedDate, requestedState) {
   if (!response || typeof response !== 'object' || Array.isArray(response) ||
       !Array.isArray(response.results) || response.results.length > 100 ||
       !(response.next_page === null || (Number.isInteger(response.next_page) && response.next_page === page + 1))) {
     throw new Error('incomplete or invalid page');
   }
   for (const item of response.results) {
+    if (requestedState && item?.state !== requestedState) throw new Error('unexpected state');
     const result = normalizeComponent(item, requestedDate);
     const old = accumulator.get(result.id);
     if (old && JSON.stringify(old) !== JSON.stringify(result)) throw new Error('conflicting pages');
