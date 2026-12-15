@@ -25,6 +25,14 @@
       "environment": "production",
       "autoIncrement": true,
       "channel": "production"
+    },
+    "play-beta": {
+      "extends": "production",
+      "distribution": "store",
+      "channel": "beta",
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {
