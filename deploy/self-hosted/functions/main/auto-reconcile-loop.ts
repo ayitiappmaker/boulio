@@ -1,4 +1,5 @@
 import { logInternal } from './logging.ts'
+import { isAutomationAuthorized } from '../_shared/automationAuthorization.ts'
 import {
   AUTO_RECONCILE_ACTION,
   AUTO_RECONCILE_STOP_CODE,
@@ -36,6 +37,8 @@ async function runProductionTick() {
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? ''
   const adminSecret = Deno.env.get('FULFILLMENT_ADMIN_SECRET')?.trim() ?? ''
   const betaAllowlist = Deno.env.get('BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS') ?? ''
+  const mode = Deno.env.get('BOULIO_AUTO_RECONCILE_MODE')
+  const cutoff = Deno.env.get('BOULIO_AUTOMATION_GENERAL_CUTOFF')
   if (!baseUrl || !serviceRoleKey || !adminSecret) {
     logInternal('main', 'warning', 'BOULIO_AUTO_RECONCILE skipped: fulfillment configuration is incomplete')
     return
@@ -43,7 +46,7 @@ async function runProductionTick() {
 
   const now = Date.now()
   // Empty allowlist means supervised beta authorizes no orders, even when enabled.
-  const probe = buildDueBetaReconcileOrderQuery({ betaAllowlist, limit: 1, now })
+  const probe = buildDueBetaReconcileOrderQuery({ betaAllowlist, mode, cutoff, limit: 1, now })
   if (!probe.ok) {
     return
   }
@@ -51,7 +54,7 @@ async function runProductionTick() {
   const result = await runReconcileTick({
     enabled: true,
     now,
-    load: () => loadCandidates(baseUrl, serviceRoleKey, betaAllowlist, now),
+    load: () => loadCandidates(baseUrl, serviceRoleKey, betaAllowlist, mode, cutoff, now),
     stop: (order, reason) => recordStop(baseUrl, serviceRoleKey, order, reason),
     reconcile: (order) => requestReconcile(baseUrl, serviceRoleKey, adminSecret, order.id),
   })
@@ -64,6 +67,8 @@ async function loadCandidates(
   baseUrl: string,
   serviceRoleKey: string,
   betaAllowlist: string,
+  mode: string | null,
+  cutoff: string | null,
   now: number,
 ) {
   const scanned = await scanReconcileOrders({
@@ -72,7 +77,7 @@ async function loadCandidates(
     scanLimit: SCAN_LIMIT,
     pageSize: PAGE_SIZE,
     dueLimit: PAGE_SIZE,
-    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, betaAllowlist, after, limit, now),
+    fetchPage: (after, limit) => fetchOrderPage(baseUrl, serviceRoleKey, betaAllowlist, mode, cutoff, after, limit, now),
     fetchAudits: (orders) => fetchOrderAudits(baseUrl, serviceRoleKey, orders),
   })
   scanCursor = scanned.cursor
@@ -83,16 +88,18 @@ async function fetchOrderPage(
   baseUrl: string,
   serviceRoleKey: string,
   betaAllowlist: string,
+  mode: string | null,
+  cutoff: string | null,
   after: ReconcileScanCursor,
   limit: number,
   now: number,
 ) {
-  const query = buildDueBetaReconcileOrderQuery({ betaAllowlist, after, limit, now })
+  const query = buildDueBetaReconcileOrderQuery({ betaAllowlist, mode, cutoff, after, limit, now })
   if (!query.ok) {
     return []
   }
   const listed = await readJson<ReconcileCandidate[]>(`${baseUrl}${query.path}`, serviceRoleKey)
-  return Array.isArray(listed) ? listed : []
+  return Array.isArray(listed) ? listed.filter((order) => isAutomationAuthorized({ mode, orderId: order.id, allowlist: betaAllowlist, cutoff, order })) : []
 }
 
 async function fetchOrderAudits(baseUrl: string, serviceRoleKey: string, orders: ReconcileCandidate[]) {

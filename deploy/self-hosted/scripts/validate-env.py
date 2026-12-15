@@ -231,6 +231,13 @@ def main() -> None:
     reconcile_beta_ids = values.get("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS", "")
     if any(part and len(part.strip()) < 8 for part in reconcile_beta_ids.replace(",", " ").split()):
         raise SystemExit("BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS entries look too short.")
+    for name in ("BOULIO_AUTO_FULFILLMENT_MODE", "BOULIO_AUTO_RECONCILE_MODE"):
+        if values.get(name, "allowlist") not in {"allowlist", "general"}:
+            raise SystemExit(f"{name} must be allowlist or general.")
+    if "general" in (values.get("BOULIO_AUTO_FULFILLMENT_MODE"), values.get("BOULIO_AUTO_RECONCILE_MODE")):
+        cutoff = values.get("BOULIO_AUTOMATION_GENERAL_CUTOFF", "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z", cutoff):
+            raise SystemExit("BOULIO_AUTOMATION_GENERAL_CUTOFF must be an explicit UTC timestamp in general mode.")
 
     stripe_values = [values.get("STRIPE_SECRET_KEY", ""), values.get("STRIPE_WEBHOOK_SECRET", "")]
     if any(stripe_values) and not all(stripe_values):

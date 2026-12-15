@@ -339,8 +339,8 @@ check(
 );
 check('automatic submission reuses the first-send claim and does not recover', fulfillmentSource.includes('executeAutomaticFirstSend') && fulfillmentSource.includes('claim_topup_fulfillment') && !automaticSource.includes('recover_topup_fulfillment'));
 check(
-  'fulfill-topup automatic mode independently enforces the beta allowlist and fails closed',
-  fulfillmentSource.includes('isAutoFulfillmentBetaOrderAuthorized') &&
+  'fulfill-topup automatic mode independently enforces automation authorization and fails closed',
+  fulfillmentSource.includes('isAutomationAuthorized') &&
     fulfillmentSource.includes('BOULIO_AUTO_FULFILLMENT_BETA_ORDER_IDS') &&
     fulfillmentSource.includes('BETA_ORDER_UNAUTHORIZED') &&
     fulfillmentSource.includes('mode === "automatic"') &&

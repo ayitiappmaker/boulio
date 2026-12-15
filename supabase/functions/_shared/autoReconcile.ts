@@ -3,6 +3,7 @@
 // claim a supplier submission. The lookup itself stays in fulfill-topup.
 
 import { AUTO_FULFILLMENT_STALE_SECONDS } from "./autoFulfillment.ts";
+import { parseGeneralCutoff } from "./automationAuthorization.ts";
 import { reconciliationUpdate } from "./supplierRecovery.ts";
 
 /** Same threshold used to reclaim stale fulfillment claims / intents. */
@@ -46,6 +47,8 @@ export function isAutoReconcileBetaOrderAuthorized(
 
 export type ReconcileOrderState = {
   id: string;
+  created_at?: string | null;
+  paid_at?: string | null;
   payment_status: string;
   refunded_amount_usd?: number | string | null;
   status: string;
@@ -283,13 +286,17 @@ export type ReconcileScanCursor = { createdAt: string; id: string } | null;
  */
 export function buildDueBetaReconcileOrderQuery(input: {
   betaAllowlist: string | null | undefined;
+  mode?: string | null;
+  cutoff?: string | null;
   after?: ReconcileScanCursor;
   limit?: number;
   now?: number;
   staleAfterSeconds?: number;
 }): { ok: true; path: string } | { ok: false; reason: "empty_allowlist" } {
-  const orderIds = [...parseAutoReconcileBetaOrderIds(input.betaAllowlist)];
-  if (orderIds.length === 0) {
+  const general = input.mode === "general";
+  const cutoff = general ? parseGeneralCutoff(input.cutoff) : null;
+  const orderIds = general ? [] : [...parseAutoReconcileBetaOrderIds(input.betaAllowlist)];
+  if ((general && !cutoff) || (!general && ((input.mode && input.mode !== "allowlist") || orderIds.length === 0))) {
     return { ok: false, reason: "empty_allowlist" };
   }
   const limit = Math.max(1, Math.min(input.limit ?? 50, 50));
@@ -303,12 +310,13 @@ export function buildDueBetaReconcileOrderQuery(input: {
     ok: true,
     path:
       `/rest/v1/topup_orders` +
-      `?id=in.(${orderIds.join(",")})` +
+      `?${general ? `created_at=gte.${encodeURIComponent(cutoff!)}` : `id=in.(${orderIds.join(",")})`}` +
+      (general ? `&paid_at=gte.${encodeURIComponent(cutoff!)}` : "") +
       `&or=(payment_status.eq.paid,payment_status.eq.refunded)` +
       `&status=eq.processing` +
       `&or=(supplier_status.eq.pending,and(supplier_status.eq.processing,updated_at.lt.${encodeURIComponent(staleCutoff)}))` +
       `&supplier_reference=not.is.null` +
-      `&select=id,payment_status,refunded_amount_usd,status,supplier_status,supplier_reference,created_at,updated_at` +
+      `&select=id,payment_status,refunded_amount_usd,status,supplier_status,supplier_reference,created_at,paid_at,updated_at` +
       `&order=created_at.asc,id.asc` +
       `&limit=${limit}` +
       cursor,

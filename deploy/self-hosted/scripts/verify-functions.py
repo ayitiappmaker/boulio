@@ -149,6 +149,9 @@ def check_static_configuration() -> None:
     for name in ("fulfill-topup", "admin-fulfillment-action"):
         if "BOULIO_AUTO_FULFILLMENT" not in allowlist[name]:
             fail(f"{name} allowlist does not receive BOULIO_AUTO_FULFILLMENT")
+    for name in ("BOULIO_AUTO_FULFILLMENT_MODE", "BOULIO_AUTO_RECONCILE_MODE", "BOULIO_AUTOMATION_GENERAL_CUTOFF"):
+        if name not in allowlist["fulfill-topup"]:
+            fail(f"fulfill-topup allowlist does not receive {name}")
     if "BOULIO_AUTO_FULFILLMENT" in allowlist["stripe-webhook"]:
         fail("stripe-webhook must not receive BOULIO_AUTO_FULFILLMENT; intents enqueue in confirm RPC")
     if "FULFILLMENT_ADMIN_SECRET" in allowlist["stripe-webhook"]:
@@ -174,6 +177,9 @@ def check_static_configuration() -> None:
         fail("Compose does not default BOULIO_AUTO_RECONCILE to disabled")
     if "BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS: ${BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS:-}" not in compose:
         fail("Compose does not supply BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS")
+    for name in ("BOULIO_AUTO_FULFILLMENT_MODE", "BOULIO_AUTO_RECONCILE_MODE", "BOULIO_AUTOMATION_GENERAL_CUTOFF"):
+        if f"{name}: ${{{name}:-" not in compose:
+            fail(f"Compose does not supply {name}")
     for name in FUNCTIONS:
         mount = f"../../supabase/functions/{name}:/home/deno/functions/{name}:ro"
         if mount not in compose:
