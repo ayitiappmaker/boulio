@@ -6,8 +6,9 @@ import { SymbolView } from 'expo-symbols';
 import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
-import { COMMUNITY_DEMO_ENABLED, communityCategories, communityCategoryIcons, filterCommunityProfiles, getCommunityProfiles,
-  type CommunityCategory, type CommunityProfile } from '@/lib/communityDiscovery';
+import { COMMUNITY_DEMO_ENABLED, changeCommunityCategory, communityCategories, communityCategoryIcons,
+  communitySubcategories, filterCommunityProfiles, getCommunityProfiles,
+  type CommunityCategory, type CommunityProfile, type CommunitySubcategory } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
 
 export default function CommunityScreen() {
@@ -15,21 +16,36 @@ export default function CommunityScreen() {
 }
 
 function DiscoveryScreen() {
-  const { width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const language = useLanguage();
   const copy = communityCopy[language];
   const [city, setCity] = useState('all');
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
   const [category, setCategory] = useState<CommunityCategory>('all');
+  const [subcategory, setSubcategory] = useState<CommunitySubcategory>('all');
+  const [draftCategory, setDraftCategory] = useState<CommunityCategory>('all');
+  const [draftSubcategory, setDraftSubcategory] = useState<CommunitySubcategory>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedProfile, setSelectedProfile] = useState<CommunityProfile | null>(null);
   const profiles = useMemo(() => getCommunityProfiles().map((profile) => localizeCommunityProfile(profile, language)), [language]);
   const cities = useMemo(() => ['all', ...new Set(profiles.map((profile) => profile.city))], [profiles]);
-  const visibleProfiles = useMemo(() => filterCommunityProfiles(profiles, { city, category, search }),
-    [profiles, city, category, search]);
-  const categoryColumns = width < 360 ? 2 : 3;
-  const categoryWidth = (Math.min(width - Spacing.lg * 2, Layout.contentMaxWidth)
-    - Spacing.xs * (categoryColumns - 1)) / categoryColumns;
+  const visibleProfiles = useMemo(() => filterCommunityProfiles(profiles, { city, category, subcategory, search }),
+    [profiles, city, category, subcategory, search]);
+  const selectedFilter = subcategory !== 'all' ? copy.subcategories[subcategory]
+    : category !== 'all' ? copy.categories[category] : null;
+
+  function openFilters() {
+    setDraftCategory(category);
+    setDraftSubcategory(subcategory);
+    setFiltersOpen(true);
+  }
+
+  function chooseCategory(nextCategory: CommunityCategory) {
+    const next = changeCommunityCategory(nextCategory);
+    setDraftCategory(next.category);
+    setDraftSubcategory(next.subcategory);
+  }
 
   return (
     <View style={styles.shell}>
@@ -51,29 +67,23 @@ function DiscoveryScreen() {
               <SymbolView name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }}
                 size={18} tintColor={Colors.light.textSecondary} style={styles.controlIcon} />
             </Pressable>
-            <View style={styles.searchBox}>
-              <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-                size={20} tintColor={Colors.light.textSecondary} style={styles.controlIcon} />
-              <TextInput value={search} onChangeText={setSearch} placeholder={copy.search}
-                placeholderTextColor={Colors.light.textTertiary} accessibilityLabel={copy.search}
-                autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.searchInput} />
+            <View style={styles.searchRow}>
+              <View style={styles.searchBox}>
+                <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                  size={20} tintColor={Colors.light.textSecondary} style={styles.controlIcon} />
+                <TextInput value={search} onChangeText={setSearch} placeholder={copy.search}
+                  placeholderTextColor={Colors.light.textTertiary} accessibilityLabel={copy.search}
+                  autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.searchInput} />
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel={copy.filters} onPress={openFilters}
+                style={[styles.filterButton, selectedFilter && styles.filterButtonActive]}>
+                <SymbolView name={{ ios: 'slider.horizontal.3', android: 'tune', web: 'tune' }} size={20}
+                  tintColor={selectedFilter ? Colors.light.background : Colors.light.primary} style={styles.controlIcon} />
+                <Text style={[styles.filterButtonText, selectedFilter && styles.filterButtonTextActive]}>{copy.filters}</Text>
+              </Pressable>
             </View>
           </View>
-
-          <View style={styles.categoryGrid}>
-            {communityCategories.map((item) => (
-              <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: category === item }}
-                accessibilityLabel={copy.categories[item]} onPress={() => setCategory(item)}
-                style={[styles.categoryTile, { width: categoryWidth }, category === item && styles.categoryTileActive]}>
-                <SymbolView name={communityCategoryIcons[item]} size={23}
-                  tintColor={category === item ? Colors.light.background : Colors.light.primary}
-                  style={styles.categoryIcon} />
-                <Text style={[styles.categoryText, category === item && styles.categoryTextActive]}>
-                  {copy.categories[item]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          {selectedFilter ? <Text style={styles.selectedFilter}>{copy.filters}: {selectedFilter}</Text> : null}
 
           {visibleProfiles.length ? (
             <View style={styles.list}>
@@ -88,7 +98,7 @@ function DiscoveryScreen() {
                 size={32} tintColor={Colors.light.primary} style={styles.emptyIcon} />
               <Text style={styles.emptyTitle}>{copy.emptyTitle}</Text>
               <Text style={styles.emptyDetail}>{copy.emptyDetail}</Text>
-              <Pressable accessibilityRole="button" onPress={() => { setCity('all'); setCategory('all'); setSearch(''); }}
+              <Pressable accessibilityRole="button" onPress={() => { setCity('all'); setCategory('all'); setSubcategory('all'); setSearch(''); }}
                 style={styles.clearButton}>
                 <Text style={styles.clearText}>{copy.clearFilters}</Text>
               </Pressable>
@@ -96,6 +106,54 @@ function DiscoveryScreen() {
           )}
         </View>
       </ScrollView>
+
+      <Modal visible={filtersOpen} transparent animationType="slide" onRequestClose={() => setFiltersOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable accessibilityRole="button" accessibilityLabel={copy.close}
+            onPress={() => setFiltersOpen(false)} style={StyleSheet.absoluteFill} />
+          <View style={[styles.sheet, { maxHeight: height * 0.82 }]}>
+            <View style={styles.sheetHeader}>
+              <Text accessibilityRole="header" style={styles.modalTitle}>{copy.filters}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={copy.close}
+                onPress={() => setFiltersOpen(false)} style={styles.sheetClose}>
+                <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }} size={22}
+                  tintColor={Colors.light.textSecondary} style={styles.sheetCloseIcon} />
+              </Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetContent}>
+              <Text style={styles.sheetSectionTitle}>{copy.categoryLabel}</Text>
+              {communityCategories.map((item) => (
+                <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: draftCategory === item }}
+                  accessibilityLabel={copy.categories[item]} onPress={() => chooseCategory(item)} style={styles.filterOption}>
+                  <SymbolView name={communityCategoryIcons[item]} size={21} tintColor={Colors.light.primary} style={styles.optionIcon} />
+                  <Text style={styles.filterOptionText}>{copy.categories[item]}</Text>
+                  {draftCategory === item ? <Text style={styles.optionCheck}>✓</Text> : null}
+                </Pressable>
+              ))}
+              {draftCategory !== 'all' ? (
+                <>
+                  <Text style={styles.sheetSectionTitle}>{copy.subcategoryLabel}</Text>
+                  {(['all', ...communitySubcategories[draftCategory]] as CommunitySubcategory[]).map((item) => (
+                    <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: draftSubcategory === item }}
+                      accessibilityLabel={copy.subcategories[item]} onPress={() => setDraftSubcategory(item)}
+                      style={styles.filterOption}>
+                      <Text style={styles.filterOptionText}>{copy.subcategories[item]}</Text>
+                      {draftSubcategory === item ? <Text style={styles.optionCheck}>✓</Text> : null}
+                    </Pressable>
+                  ))}
+                </>
+              ) : null}
+            </ScrollView>
+            <View style={styles.sheetActions}>
+              <Pressable accessibilityRole="button" onPress={() => { setDraftCategory('all'); setDraftSubcategory('all'); }}
+                style={styles.resetButton}><Text style={styles.resetText}>{copy.reset}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => {
+                setCategory(draftCategory); setSubcategory(draftSubcategory); setFiltersOpen(false);
+              }} style={styles.showButton}><Text style={styles.showText}>{copy.showResults}</Text></Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={cityPickerOpen} transparent animationType="fade" onRequestClose={() => setCityPickerOpen(false)}>
         <View style={styles.modalBackdrop}>
@@ -151,19 +209,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md, borderRadius: Radius.control, backgroundColor: Colors.light.surfaceMuted },
   cityText: { flex: 1, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 21, color: Colors.light.text },
   controlIcon: { width: 20, height: 20, flexShrink: 0 },
-  searchBox: { minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
+  searchRow: { flexDirection: 'row', gap: Spacing.xs, alignItems: 'center' },
+  searchBox: { flex: 1, minWidth: 0, minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
     paddingHorizontal: Spacing.md, borderRadius: Radius.control, backgroundColor: Colors.light.surfaceMuted },
   searchInput: { flex: 1, minWidth: 0, paddingVertical: Spacing.sm, fontFamily: Fonts.regular,
     fontSize: 15, lineHeight: 21, color: Colors.light.text },
-  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: Spacing.xs },
-  categoryTile: { minHeight: 90, alignItems: 'center', justifyContent: 'center', gap: 4,
-    paddingHorizontal: 4, paddingVertical: Spacing.sm, borderRadius: Radius.control,
-    backgroundColor: Colors.light.primarySoft },
-  categoryTileActive: { backgroundColor: Colors.light.primary },
-  categoryIcon: { width: 23, height: 23 },
-  categoryText: { fontFamily: Fonts.medium, fontSize: 12, lineHeight: 16, color: Colors.light.primary,
-    textAlign: 'center', flexShrink: 1 },
-  categoryTextActive: { color: Colors.light.background },
+  filterButton: { minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 4, paddingHorizontal: Spacing.sm, borderRadius: Radius.control, backgroundColor: Colors.light.primarySoft },
+  filterButtonActive: { backgroundColor: Colors.light.primary },
+  filterButtonText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.light.primary },
+  filterButtonTextActive: { color: Colors.light.background },
+  selectedFilter: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 19, color: Colors.light.primary },
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15, 23, 42, 0.3)' },
+  sheet: { width: '100%', backgroundColor: Colors.light.surface, borderTopLeftRadius: Radius.lg,
+    borderTopRightRadius: Radius.lg, paddingTop: Spacing.md, paddingBottom: Spacing.xl },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg, paddingBottom: Spacing.xs },
+  sheetClose: { width: Layout.minTouchTarget, height: Layout.minTouchTarget,
+    alignItems: 'center', justifyContent: 'center' },
+  sheetCloseIcon: { width: 22, height: 22 },
+  sheetContent: { paddingHorizontal: Spacing.lg, paddingBottom: Spacing.md },
+  sheetSectionTitle: { fontFamily: Fonts.semiBold, fontSize: 15, lineHeight: 22,
+    color: Colors.light.text, marginTop: Spacing.sm, marginBottom: Spacing.xs },
+  filterOption: { minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    borderBottomWidth: 1, borderColor: Colors.light.border },
+  optionIcon: { width: 21, height: 21 },
+  filterOptionText: { flex: 1, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 21, color: Colors.light.text },
+  optionCheck: { fontFamily: Fonts.semiBold, fontSize: 18, color: Colors.light.primary },
+  sheetActions: { flexDirection: 'row', gap: Spacing.sm, paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm, borderTopWidth: 1, borderColor: Colors.light.border },
+  resetButton: { minHeight: Layout.minTouchTarget, minWidth: 82, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: Colors.light.primary, borderRadius: Radius.control, paddingHorizontal: Spacing.sm },
+  resetText: { fontFamily: Fonts.medium, fontSize: 14, color: Colors.light.primary },
+  showButton: { flex: 1, minHeight: Layout.minTouchTarget, alignItems: 'center', justifyContent: 'center',
+    borderRadius: Radius.control, backgroundColor: Colors.light.primary, paddingHorizontal: Spacing.sm },
+  showText: { fontFamily: Fonts.semiBold, fontSize: 14, color: Colors.light.background },
   list: { gap: Spacing.sm },
   empty: { alignItems: 'center', padding: Spacing.xl, gap: Spacing.xs, borderWidth: 1,
     borderColor: Colors.light.border, borderRadius: Radius.lg },

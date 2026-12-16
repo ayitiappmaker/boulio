@@ -1,5 +1,5 @@
 import type { LanguageCode } from '@/lib/i18n';
-import type { CommunityCategory, CommunityProfile } from '@/lib/communityDiscovery';
+import type { CommunityCategory, CommunityProfile, CommunitySubcategory } from '@/lib/communityDiscovery';
 
 type DemoDetail = Pick<CommunityProfile, 'name' | 'subcategory' | 'description'>;
 type CommunityCopy = {
@@ -9,6 +9,12 @@ type CommunityCopy = {
   allCities: string;
   search: string;
   categories: Record<CommunityCategory, string>;
+  subcategories: Record<CommunitySubcategory, string>;
+  filters: string;
+  categoryLabel: string;
+  subcategoryLabel: string;
+  reset: string;
+  showResults: string;
   demoNotice: string;
   demoBadge: string;
   emptyTitle: string;
@@ -28,6 +34,13 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     featured: 'Pwofil kominote a',
     categories: { all: 'Tout', food: 'Manje ak traiteur', barbers: 'Babye', beauty: 'Bote',
       automotive: 'Otomobil', professional: 'Sèvis pwofesyonèl', other: 'Lòt sèvis' },
+    filters: 'Filtè', categoryLabel: 'Kategori', subcategoryLabel: 'Soukategori',
+    reset: 'Reyajiste', showResults: 'Montre rezilta yo',
+    subcategories: { all: 'Tout', restaurants: 'Restoran', home_cooks: 'Kizinye lakay', catering: 'Traiteur',
+      bakeries: 'Boulanjri', haircuts: 'Koupe cheve', beard_care: 'Swen bab', braiding: 'Tresi',
+      nails: 'Zong', makeup: 'Makiyaj', auto_repair: 'Reparasyon machin', detailing: 'Netwayaj machin',
+      tax_accounting: 'Taks ak kontablite', legal: 'Sèvis legal', consulting: 'Konsèy',
+      cleaning: 'Netwayaj', handyman: 'Travay kay', childcare: 'Gad timoun' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Taks ak kontablite', description: 'Sèvis preparasyon taks ak kontablite.' },
       'demo-barber': { name: 'Babye endepandan', subcategory: 'Koupe cheve', description: 'Koupe cheve ak swen bab.' },
@@ -44,6 +57,13 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     featured: 'Community profiles',
     categories: { all: 'All', food: 'Food & Catering', barbers: 'Barbers', beauty: 'Beauty',
       automotive: 'Automotive', professional: 'Professional Services', other: 'Other Services' },
+    filters: 'Filters', categoryLabel: 'Category', subcategoryLabel: 'Subcategory',
+    reset: 'Reset', showResults: 'Show results',
+    subcategories: { all: 'All', restaurants: 'Restaurants', home_cooks: 'Home cooks', catering: 'Catering',
+      bakeries: 'Bakeries', haircuts: 'Haircuts', beard_care: 'Beard care', braiding: 'Braiding',
+      nails: 'Nails', makeup: 'Makeup', auto_repair: 'Auto repair', detailing: 'Car detailing',
+      tax_accounting: 'Tax & accounting', legal: 'Legal services', consulting: 'Consulting',
+      cleaning: 'Cleaning', handyman: 'Handyman', childcare: 'Childcare' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Tax & accounting', description: 'Tax preparation and accounting services.' },
       'demo-barber': { name: 'Independent barber', subcategory: 'Haircuts', description: 'Haircuts and beard care.' },
@@ -60,6 +80,13 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     featured: 'Profils de la communauté',
     categories: { all: 'Tout', food: 'Cuisine et traiteur', barbers: 'Barbiers', beauty: 'Beauté',
       automotive: 'Automobile', professional: 'Services professionnels', other: 'Autres services' },
+    filters: 'Filtres', categoryLabel: 'Catégorie', subcategoryLabel: 'Sous-catégorie',
+    reset: 'Réinitialiser', showResults: 'Afficher les résultats',
+    subcategories: { all: 'Tout', restaurants: 'Restaurants', home_cooks: 'Cuisine à domicile', catering: 'Traiteur',
+      bakeries: 'Boulangeries', haircuts: 'Coupes de cheveux', beard_care: 'Soin de la barbe', braiding: 'Tresses',
+      nails: 'Ongles', makeup: 'Maquillage', auto_repair: 'Réparation auto', detailing: 'Nettoyage auto',
+      tax_accounting: 'Fiscalité et comptabilité', legal: 'Services juridiques', consulting: 'Conseil',
+      cleaning: 'Nettoyage', handyman: 'Bricolage', childcare: 'Garde d’enfants' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Fiscalité et comptabilité', description: 'Préparation des impôts et comptabilité.' },
       'demo-barber': { name: 'Barbier indépendant', subcategory: 'Coupes de cheveux', description: 'Coupes de cheveux et entretien de la barbe.' },
@@ -76,6 +103,13 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     featured: 'Perfiles de la comunidad',
     categories: { all: 'Todos', food: 'Comida y catering', barbers: 'Barberos', beauty: 'Belleza',
       automotive: 'Automotriz', professional: 'Servicios profesionales', other: 'Otros servicios' },
+    filters: 'Filtros', categoryLabel: 'Categoría', subcategoryLabel: 'Subcategoría',
+    reset: 'Restablecer', showResults: 'Mostrar resultados',
+    subcategories: { all: 'Todos', restaurants: 'Restaurantes', home_cooks: 'Cocineros caseros', catering: 'Catering',
+      bakeries: 'Panaderías', haircuts: 'Cortes de pelo', beard_care: 'Cuidado de barba', braiding: 'Trenzas',
+      nails: 'Uñas', makeup: 'Maquillaje', auto_repair: 'Reparación de autos', detailing: 'Limpieza de autos',
+      tax_accounting: 'Impuestos y contabilidad', legal: 'Servicios legales', consulting: 'Consultoría',
+      cleaning: 'Limpieza', handyman: 'Reparaciones del hogar', childcare: 'Cuidado infantil' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Impuestos y contabilidad', description: 'Preparación de impuestos y contabilidad.' },
       'demo-barber': { name: 'Barbero independiente', subcategory: 'Cortes de pelo', description: 'Cortes de pelo y cuidado de barba.' },
@@ -92,6 +126,13 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     featured: 'Perfis da comunidade',
     categories: { all: 'Todos', food: 'Comida e buffet', barbers: 'Barbeiros', beauty: 'Beleza',
       automotive: 'Automotivo', professional: 'Serviços profissionais', other: 'Outros serviços' },
+    filters: 'Filtros', categoryLabel: 'Categoria', subcategoryLabel: 'Subcategoria',
+    reset: 'Redefinir', showResults: 'Mostrar resultados',
+    subcategories: { all: 'Todos', restaurants: 'Restaurantes', home_cooks: 'Cozinheiros caseiros', catering: 'Buffet',
+      bakeries: 'Padarias', haircuts: 'Cortes de cabelo', beard_care: 'Cuidados com a barba', braiding: 'Tranças',
+      nails: 'Unhas', makeup: 'Maquiagem', auto_repair: 'Reparo automotivo', detailing: 'Estética automotiva',
+      tax_accounting: 'Impostos e contabilidade', legal: 'Serviços jurídicos', consulting: 'Consultoria',
+      cleaning: 'Limpeza', handyman: 'Reparos domésticos', childcare: 'Cuidados infantis' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Impostos e contabilidade', description: 'Preparação de impostos e contabilidade.' },
       'demo-barber': { name: 'Barbeiro independente', subcategory: 'Cortes de cabelo', description: 'Cortes de cabelo e cuidados com a barba.' },
