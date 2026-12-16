@@ -35,6 +35,7 @@ import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import { analyticsClient, prepareAnalyticsIdentity, reportApplicationError, trackAnalyticsEvent, trackAppLaunch, trackAppStateChange } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
+import { COMMUNITY_DEMO_ENABLED } from '@/lib/communityDiscovery';
 import '@/global.css';
 
 const ApplicationText = Text as typeof Text & { defaultProps?: TextProps };
@@ -242,6 +243,21 @@ export default function RootLayout() {
             }}
           />
           <Tabs.Screen
+            name="community"
+            options={{
+              href: COMMUNITY_DEMO_ENABLED ? undefined : null,
+              title: t('community'),
+              tabBarLabel: ({ color, focused }) => (
+                <Text style={[styles.tabLabel, styles.communityTabLabel, focused && styles.tabLabelActive, { color }]}>
+                  {t('community')}
+                </Text>
+              ),
+              tabBarIcon: ({ color }) => (
+                <TabIcon color={color} name={{ ios: 'person.3', android: 'groups', web: 'groups' }} />
+              ),
+            }}
+          />
+          <Tabs.Screen
             name="account"
             options={{
               title: t('account'),
@@ -314,7 +330,7 @@ function TabIcon({
   name,
   color,
 }: {
-  name: { ios: 'house' | 'iphone' | 'list.number' | 'person.circle'; android: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle'; web: 'home' | 'smartphone' | 'format_list_numbered' | 'account_circle' };
+  name: { ios: 'house' | 'iphone' | 'list.number' | 'person.3' | 'person.circle'; android: 'home' | 'smartphone' | 'format_list_numbered' | 'groups' | 'account_circle'; web: 'home' | 'smartphone' | 'format_list_numbered' | 'groups' | 'account_circle' };
   color: ColorValue;
 }) {
   return <SymbolView name={name} size={25} tintColor={color} style={styles.tabIcon} />;
@@ -382,6 +398,10 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     fontFamily: Fonts.medium,
     fontWeight: '500',
+  },
+  communityTabLabel: {
+    fontSize: 10,
+    letterSpacing: -0.2,
   },
   modalBackdrop: {
     flex: 1,

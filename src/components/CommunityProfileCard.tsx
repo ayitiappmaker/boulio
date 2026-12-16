@@ -1,0 +1,84 @@
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
+
+import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import type { CommunityProfile } from '@/lib/communityDiscovery';
+
+export function CommunityProfileCard({ profile, category, demoLabel, onPress }: {
+  profile: CommunityProfile;
+  category: string;
+  demoLabel: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${profile.name}. ${category}. ${profile.city}, ${profile.state}${profile.publicationStatus === 'demo' ? `. ${demoLabel}` : ''}`}
+      onPress={onPress}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+      <View style={styles.photo}>
+        {profile.photoUri ? (
+          <Image source={{ uri: profile.photoUri }} style={styles.photoImage} accessibilityLabel={profile.name} />
+        ) : (
+          <SymbolView name={{ ios: 'person.crop.square', android: 'person', web: 'person' }}
+            size={30} tintColor={Colors.light.primary} style={styles.photoIcon} />
+        )}
+      </View>
+      <View style={styles.content}>
+        <View style={styles.titleRow}>
+          <Text style={styles.name}>{profile.name}</Text>
+          {profile.publicationStatus === 'demo' ? <Text style={styles.demoBadge}>{demoLabel}</Text> : null}
+        </View>
+        <Text style={styles.category}>{category} · {profile.subcategory}</Text>
+        <Text style={styles.description}>{profile.description}</Text>
+        <Text style={styles.location}>{profile.city}, {profile.state}</Text>
+      </View>
+      <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
+        size={18} tintColor={Colors.light.textSecondary} style={styles.chevron} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    minHeight: 112,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.light.surface,
+  },
+  photo: {
+    width: 72,
+    height: 72,
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderRadius: Radius.md,
+    backgroundColor: Colors.light.primarySoft,
+  },
+  photoImage: { width: '100%', height: '100%' },
+  photoIcon: { width: 30, height: 30 },
+  content: { flex: 1, minWidth: 0, gap: 3 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: Spacing.xs },
+  name: { fontFamily: Fonts.semiBold, fontSize: 16, lineHeight: 22, color: Colors.light.text },
+  demoBadge: {
+    fontFamily: Fonts.medium,
+    fontSize: 11,
+    lineHeight: 16,
+    color: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.round,
+  },
+  category: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 18, color: Colors.light.primary },
+  description: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Colors.light.textSecondary },
+  location: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, color: Colors.light.textSecondary },
+  chevron: { width: 18, height: 18, flexShrink: 0 },
+  pressed: { opacity: 0.72 },
+});

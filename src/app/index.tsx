@@ -4,17 +4,21 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
+import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
+import { communityCopy } from '@/lib/communityCopy';
+import { COMMUNITY_DEMO_ENABLED, getCommunityProfiles, getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
 import { type LanguageCode, t, useLanguage } from '@/lib/i18n';
 import { maskPhoneNumber } from '@/lib/maskPhoneNumber';
 import { fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
 
-type HomeDestination = 'airtime' | 'results';
+type HomeDestination = 'airtime' | 'results' | 'community';
 
 const serviceIcons = {
   airtime: { ios: 'iphone', android: 'smartphone', web: 'smartphone' },
   results: { ios: 'list.number', android: 'format_list_numbered', web: 'format_list_numbered' },
+  community: { ios: 'person.3', android: 'groups', web: 'groups' },
 } as const;
 
 const homeCopy: Record<
@@ -49,6 +53,11 @@ const homeCopy: Record<
         description: 'Gade nimewo ki soti yo.',
         hint: 'Ouvri rezilta bolèt yo',
       },
+      community: {
+        title: 'Kominote',
+        description: 'Dekouvri manje, sèvis ak moun nan zòn ou.',
+        hint: 'Ouvri kominote a',
+      },
     },
   },
   en: {
@@ -69,6 +78,11 @@ const homeCopy: Record<
         title: 'Lottery results',
         description: 'See the latest draw results.',
         hint: 'Open lottery results',
+      },
+      community: {
+        title: 'Community',
+        description: 'Discover local food, services and people.',
+        hint: 'Open Community',
       },
     },
   },
@@ -91,6 +105,11 @@ const homeCopy: Record<
         description: 'Consultez les derniers résultats des tirages.',
         hint: 'Ouvrir les résultats de loterie',
       },
+      community: {
+        title: 'Communauté',
+        description: 'Découvrez les plats, services et personnes près de chez vous.',
+        hint: 'Ouvrir la communauté',
+      },
     },
   },
   es: {
@@ -111,6 +130,11 @@ const homeCopy: Record<
         title: 'Resultados de lotería',
         description: 'Consulta los últimos resultados de los sorteos.',
         hint: 'Abrir los resultados de lotería',
+      },
+      community: {
+        title: 'Comunidad',
+        description: 'Descubre comida, servicios y personas cerca de ti.',
+        hint: 'Abrir la comunidad',
       },
     },
   },
@@ -133,6 +157,11 @@ const homeCopy: Record<
         description: 'Veja os resultados mais recentes dos sorteios.',
         hint: 'Abrir os resultados da loteria',
       },
+      community: {
+        title: 'Comunidade',
+        description: 'Descubra comida, serviços e pessoas perto de você.',
+        hint: 'Abrir a comunidade',
+      },
     },
   },
 };
@@ -148,6 +177,8 @@ export default function HomeScreen() {
   const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
   const visibleRecipients = savedRecipients;
   const hasSavedRecipients = !savedRecipientsLoading && !savedRecipientsError && visibleRecipients.length > 0;
+  const destinations: HomeDestination[] = COMMUNITY_DEMO_ENABLED ? ['airtime', 'results', 'community'] : ['airtime', 'results'];
+  const featuredProfiles = getPublishedFeaturedProfiles(getCommunityProfiles());
 
   useFocusEffect(
     useCallback(() => {
@@ -270,7 +301,7 @@ export default function HomeScreen() {
         ) : null}
 
         <View style={[styles.destinationList, twoColumns && styles.destinationListWide]}>
-          {(['airtime', 'results'] as const).map((destination) => (
+          {destinations.map((destination) => (
             <DestinationCard
               key={destination}
               {...copy.destinations[destination]}
@@ -282,12 +313,25 @@ export default function HomeScreen() {
                   router.push({ pathname: '/topup', params: { mode: 'airtime' } });
                   return;
                 }
-
+                if (destination === 'community') {
+                  router.push('/community');
+                  return;
+                }
                 router.push('/results');
               }}
             />
           ))}
         </View>
+        {COMMUNITY_DEMO_ENABLED && featuredProfiles.length > 0 ? (
+          <View style={styles.featuredSection}>
+            <Text style={styles.savedTitle}>{communityCopy[language].featured}</Text>
+            {featuredProfiles.map((profile) => (
+              <CommunityProfileCard key={profile.id} profile={profile}
+                category={communityCopy[language].categories[profile.category]}
+                demoLabel={communityCopy[language].demoBadge} onPress={() => router.push('/community')} />
+            ))}
+          </View>
+        ) : null}
       </View>
     </ScrollView>
   );
@@ -304,7 +348,7 @@ function DestinationCard({
   title: string;
   description: string;
   hint: string;
-  icon: { ios: 'iphone' | 'list.number'; android: 'smartphone' | 'format_list_numbered'; web: 'smartphone' | 'format_list_numbered' };
+  icon: { ios: 'iphone' | 'list.number' | 'person.3'; android: 'smartphone' | 'format_list_numbered' | 'groups'; web: 'smartphone' | 'format_list_numbered' | 'groups' };
   wide: boolean;
   onPress: () => void;
 }) {
@@ -371,6 +415,7 @@ const styles = StyleSheet.create({
   savedSection: {
     gap: Spacing.md,
   },
+  featuredSection: { gap: Spacing.sm },
   savedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
