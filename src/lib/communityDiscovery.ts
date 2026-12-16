@@ -18,18 +18,28 @@ export const communityCategories: CommunityCategory[] = [
   'all', 'food', 'barbers', 'beauty', 'automotive', 'professional', 'other',
 ];
 
+export const communityCategoryIcons = {
+  all: { ios: 'square.grid.2x2', android: 'apps', web: 'apps' },
+  food: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
+  barbers: { ios: 'scissors', android: 'content_cut', web: 'content_cut' },
+  beauty: { ios: 'sparkles', android: 'spa', web: 'spa' },
+  automotive: { ios: 'car.side', android: 'directions_car', web: 'directions_car' },
+  professional: { ios: 'briefcase', android: 'work', web: 'work' },
+  other: { ios: 'wrench.adjustable', android: 'handyman', web: 'handyman' },
+} as const satisfies Record<CommunityCategory, { ios: string; android: string; web: string }>;
+
 // Development-only examples. Never expose these as published sellers.
 const developmentProfiles: CommunityProfile[] = [
   { id: 'demo-ramsha', name: 'Ramsha Corp', category: 'professional', subcategory: 'Tax & accounting',
-    description: 'Tax preparation and accounting services.', city: 'Newark', state: 'NJ', publicationStatus: 'demo' },
+    description: 'Tax preparation and accounting services.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
   { id: 'demo-barber', name: 'Independent barber', category: 'barbers', subcategory: 'Haircuts',
-    description: 'Haircuts and beard care.', city: 'Brooklyn', state: 'NY', publicationStatus: 'demo' },
+    description: 'Haircuts and beard care.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
   { id: 'demo-cook', name: 'Home cook', category: 'food', subcategory: 'Home cooking',
-    description: 'Home-style meals for local pickup.', city: 'Miami', state: 'FL', publicationStatus: 'demo' },
+    description: 'Home-style meals for local pickup.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
   { id: 'demo-mechanic', name: 'Independent mechanic', category: 'automotive', subcategory: 'Auto repair',
-    description: 'Routine car maintenance and repairs.', city: 'Houston', state: 'TX', publicationStatus: 'demo' },
+    description: 'Routine car maintenance and repairs.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
   { id: 'demo-braider', name: 'Hair braider', category: 'beauty', subcategory: 'Braiding',
-    description: 'Hair braiding by appointment.', city: 'Atlanta', state: 'GA', publicationStatus: 'demo' },
+    description: 'Hair braiding by appointment.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
 ];
 
 export function getCommunityProfiles(isDevelopment = COMMUNITY_DEMO_ENABLED): CommunityProfile[] {

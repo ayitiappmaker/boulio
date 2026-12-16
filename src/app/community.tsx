@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Redirect } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
 import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
-import { COMMUNITY_DEMO_ENABLED, communityCategories, filterCommunityProfiles, getCommunityProfiles,
+import { COMMUNITY_DEMO_ENABLED, communityCategories, communityCategoryIcons, filterCommunityProfiles, getCommunityProfiles,
   type CommunityCategory, type CommunityProfile } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
 
@@ -15,6 +15,7 @@ export default function CommunityScreen() {
 }
 
 function DiscoveryScreen() {
+  const { width } = useWindowDimensions();
   const language = useLanguage();
   const copy = communityCopy[language];
   const [city, setCity] = useState('all');
@@ -26,6 +27,9 @@ function DiscoveryScreen() {
   const cities = useMemo(() => ['all', ...new Set(profiles.map((profile) => profile.city))], [profiles]);
   const visibleProfiles = useMemo(() => filterCommunityProfiles(profiles, { city, category, search }),
     [profiles, city, category, search]);
+  const categoryColumns = width < 360 ? 2 : 3;
+  const categoryWidth = (Math.min(width - Spacing.lg * 2, Layout.contentMaxWidth)
+    - Spacing.xs * (categoryColumns - 1)) / categoryColumns;
 
   return (
     <View style={styles.shell}>
@@ -56,15 +60,20 @@ function DiscoveryScreen() {
             </View>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
+          <View style={styles.categoryGrid}>
             {communityCategories.map((item) => (
               <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: category === item }}
-                onPress={() => setCategory(item)}
-                style={[styles.categoryChip, category === item && styles.categoryChipActive]}>
-                <Text style={[styles.categoryText, category === item && styles.categoryTextActive]}>{copy.categories[item]}</Text>
+                accessibilityLabel={copy.categories[item]} onPress={() => setCategory(item)}
+                style={[styles.categoryTile, { width: categoryWidth }, category === item && styles.categoryTileActive]}>
+                <SymbolView name={communityCategoryIcons[item]} size={23}
+                  tintColor={category === item ? Colors.light.background : Colors.light.primary}
+                  style={styles.categoryIcon} />
+                <Text style={[styles.categoryText, category === item && styles.categoryTextActive]}>
+                  {copy.categories[item]}
+                </Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </View>
 
           {visibleProfiles.length ? (
             <View style={styles.list}>
@@ -146,11 +155,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md, borderRadius: Radius.control, backgroundColor: Colors.light.surfaceMuted },
   searchInput: { flex: 1, minWidth: 0, paddingVertical: Spacing.sm, fontFamily: Fonts.regular,
     fontSize: 15, lineHeight: 21, color: Colors.light.text },
-  categoryRow: { gap: Spacing.xs, paddingRight: Spacing.lg },
-  categoryChip: { minHeight: Layout.minTouchTarget, justifyContent: 'center', paddingHorizontal: Spacing.md,
-    borderRadius: Radius.round, backgroundColor: Colors.light.primarySoft },
-  categoryChipActive: { backgroundColor: Colors.light.primary },
-  categoryText: { fontFamily: Fonts.medium, fontSize: 14, lineHeight: 20, color: Colors.light.primary },
+  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: Spacing.xs },
+  categoryTile: { minHeight: 90, alignItems: 'center', justifyContent: 'center', gap: 4,
+    paddingHorizontal: 4, paddingVertical: Spacing.sm, borderRadius: Radius.control,
+    backgroundColor: Colors.light.primarySoft },
+  categoryTileActive: { backgroundColor: Colors.light.primary },
+  categoryIcon: { width: 23, height: 23 },
+  categoryText: { fontFamily: Fonts.medium, fontSize: 12, lineHeight: 16, color: Colors.light.primary,
+    textAlign: 'center', flexShrink: 1 },
   categoryTextActive: { color: Colors.light.background },
   list: { gap: Spacing.sm },
   empty: { alignItems: 'center', padding: Spacing.xl, gap: Spacing.xs, borderWidth: 1,
