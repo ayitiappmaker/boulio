@@ -168,52 +168,48 @@ real businesses before broader activation.
 
 ## Current Development Checkpoint
 
-Repository: ayitiappmaker/boulio
-Workspace: ~/Projects/boulio-b2b
-Branch: feat/b2b-commercial-registration
-Baseline: 16ad983
-Last merged PR: #82
-Current phase: B2B-02
+Updated: December 17, 2026
 
-Existing local implementation:
-- supabase/functions/commercial-registration/
-- supabase/migrations/20261217_000028_boulio_commercial_registration.sql
+Current phase: B2B-02 — Implementation complete; PR pending.
 
-Known blocker:
-The existing local sandbox mounts Edge Functions
-from ~/Projects/boulio instead of the B2B workspace.
-The commercial-registration function is missing
-from the running container.
+### Completed and validated
 
-Migration 000028 application remains unverified.
+- Self-service reseller and operator registration.
+- Automatic commercial account activation.
+- Mandatory email verification workflow.
+- Commercial login and logout.
+- Backend and browser account isolation.
+- Registration failure recovery.
+- Password recovery and login with new password.
+- Website-aligned commercial header and footer.
+- Registration congratulations and email instruction screen.
+- Local website login navigation.
 
-Next action:
-Correct the sandbox function mount and resume
-targeted commercial registration validation.
+### Implemented
 
-## Operating Methodology
+- Commercial email confirmation redesign.
+- Commercial password recovery redesign.
+- Commercial password success screen.
+- Commercial callback routing.
+- Five-language commercial interface.
+- Password visibility controls.
 
-Observe -> Prioritize -> Build -> Test ->
-Measure -> Decide -> Repeat.
+### Known limitations and deferred work
 
-- One phase at a time.
-- One execution step at a time.
-- Define acceptance criteria before implementation.
-- Reuse existing infrastructure.
-- Avoid unnecessary audits and regression tests.
-- Do not reopen completed work without evidence.
-- Use KEEP / IMPROVE / KILL / DEFER decisions.
-- Independently review pull requests.
-- No merge or deployment without owner approval.
-- No unauthorized live financial transactions.
-- Update this roadmap after each completed phase.
+- Cross-device commercial authentication context.
+- Explicit negative test for unverified login.
+- Redesigned callback screens and routing not independently retested.
+- Remaining authentication error message improvements.
+- Two pre-existing admin fulfillment TypeScript errors.
+- Production commercial portal URL and website configuration.
 
-## Roadmap Recovery Note
+### Next action
 
-This roadmap was reconstructed and approved on
-December 17, 2026, after the previous conversation
-became unavailable.
+Commit B2B-02 changes and prepare the pull request.
 
-Phase identifiers are newly established.
-Planned phases do not imply that all functionality
-must be built from scratch.
+After approval and merge, proceed to B2B-03 — Commercial Dashboard.
+
+### Scope restrictions
+
+No live credit funding, commercial sales, subscriptions,
+agent management or production deployment in B2B-02.
