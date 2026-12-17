@@ -26,6 +26,13 @@ import {
   useFonts,
 } from '@expo-google-fonts/inter';
 
+import {
+  Outfit_400Regular,
+  Outfit_500Medium,
+  Outfit_600SemiBold,
+  Outfit_700Bold,
+} from '@expo-google-fonts/outfit';
+
 import { AppStripeProvider } from '@/components/AppStripeProvider';
 import { BrandLogo } from '@/components/BrandLogo';
 import { SymbolView } from 'expo-symbols';
@@ -35,6 +42,10 @@ import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import { analyticsClient, prepareAnalyticsIdentity, reportApplicationError, trackAnalyticsEvent, trackAppLaunch, trackAppStateChange } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
+import {
+  useCommercialCallbackPresentation,
+} from '@/lib/commercialCallbackPresentation';
+
 import { COMMUNITY_DEMO_ENABLED } from '@/lib/communityDiscovery';
 import '@/global.css';
 
@@ -54,7 +65,17 @@ export default function RootLayout() {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const hideTabs = pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
+  const commercialCallback =
+    useCommercialCallbackPresentation();
+
+  const isBusinessRoute =
+    pathname === '/business' ||
+    pathname.startsWith('/business/') ||
+    (
+      pathname === '/auth/callback' &&
+      commercialCallback
+    );
+  const hideTabs = pathname === '/business' || pathname.startsWith('/business/') || pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const [analyticsIdentityReady, setAnalyticsIdentityReady] = useState(false);
@@ -64,6 +85,10 @@ export default function RootLayout() {
     Inter_600SemiBold,
     Inter_700Bold,
     Inter_800ExtraBold,
+    Outfit_400Regular,
+    Outfit_500Medium,
+    Outfit_600SemiBold,
+    Outfit_700Bold,
   });
 
   useEffect(() => {
@@ -151,21 +176,57 @@ export default function RootLayout() {
     <AppStripeProvider>
       <PostHogProvider client={analyticsClient} autocapture={false}>
       <View style={styles.shell}>
-        <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <View style={[
+            styles.header,
+            { paddingTop: insets.top + 8 },
+            isBusinessRoute && {
+              flexDirection: 'row-reverse',
+              minHeight: 78,
+              width: '90%',
+              maxWidth: 1200,
+              alignSelf: 'center',
+              borderBottomWidth: 0,
+            },
+          ]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
             onPress={() => setLanguagePickerOpen(true)}
-            style={styles.languageButton}>
+            style={[
+                styles.languageButton,
+                isBusinessRoute && {
+                  flex: 0,
+                  flexShrink: 0,
+                  minWidth: 120,
+                  justifyContent: 'flex-end',
+                },
+              ]}>
             <Text numberOfLines={1} style={styles.languageText}>
               {compactHeader ? compactLanguageLabel : currentLanguage.label}
             </Text>
             <Text style={styles.languageChevron}>⌄</Text>
           </Pressable>
-          <View style={styles.brandSlot}>
-            <BrandLogo />
+          <View style={[
+              styles.brandSlot,
+              isBusinessRoute && {
+                alignItems: 'flex-start',
+              },
+            ]}>
+            {isBusinessRoute ? (
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel="Boulio home"
+                  onPress={() => {
+                    void Linking.openURL('https://boulio.app');
+                  }}
+                >
+                  <BrandLogo />
+                </Pressable>
+              ) : (
+                <BrandLogo />
+              )}
           </View>
-          <View style={styles.headerBalance} />
+          {!isBusinessRoute && <View style={styles.headerBalance} />}
         </View>
 
         <Tabs
@@ -273,6 +334,9 @@ export default function RootLayout() {
           <Tabs.Screen name="checkout-success" options={{ href: null }} />
           <Tabs.Screen name="notifications" options={{ href: null }} />
           <Tabs.Screen name="login" options={{ href: null }} />
+            <Tabs.Screen name="business/index" options={{ href: null }} />
+            <Tabs.Screen name="business/login" options={{ href: null }} />
+            <Tabs.Screen name="business/register" options={{ href: null }} />
           <Tabs.Screen name="auth/callback" options={{ href: null }} />
           <Tabs.Screen name="[...requestPath]" options={{ href: null }} />
         </Tabs>
