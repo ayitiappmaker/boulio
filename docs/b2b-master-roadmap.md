@@ -39,7 +39,7 @@ Status: MERGED
 - Baseline commit: 16ad983.
 
 ### B2B-02 — Commercial Registration
-Status: IN PROGRESS
+Status: COMPLETE
 
 - Separate commercial registration workflows.
 - Shared authentication.
@@ -59,7 +59,7 @@ Acceptance criteria:
 - Registration failures leave no incomplete accounts.
 
 ### B2B-03 — Commercial Dashboard
-Status: PLANNED
+Status: IMPLEMENTED — PR PENDING
 
 Simple role-based dashboards with:
 - Overview.
@@ -170,46 +170,63 @@ real businesses before broader activation.
 
 Updated: December 17, 2026
 
-Current phase: B2B-02 — Implementation complete; PR pending.
+Current phase: B2B-03 — Implementation complete; PR pending.
 
-### Completed and validated
+### Completed phases
 
-- Self-service reseller and operator registration.
-- Automatic commercial account activation.
-- Mandatory email verification workflow.
-- Commercial login and logout.
-- Backend and browser account isolation.
-- Registration failure recovery.
-- Password recovery and login with new password.
-- Website-aligned commercial header and footer.
-- Registration congratulations and email instruction screen.
-- Local website login navigation.
+- B2B-00 — Initial assessment.
+- B2B-01 — Commercial foundation.
+- B2B-02 — Commercial onboarding (PR #84 merged).
 
-### Implemented
+### B2B-03 implemented
 
-- Commercial email confirmation redesign.
-- Commercial password recovery redesign.
-- Commercial password success screen.
-- Commercial callback routing.
-- Five-language commercial interface.
-- Password visibility controls.
+- Responsive commercial dashboard.
+- Authenticated membership role retrieval.
+- Reseller and operator-specific navigation.
+- Persistent desktop sidebar.
+- Compact available credit card.
+- Revenue, gross profit, profit margin and transaction metrics.
+- Sales and delivery performance empty states.
+- Recent transaction table.
+- Operator reporting interface.
+- Owner-authorized active agent count.
+- Calendar-based reporting date range.
+- Six reporting presets.
+- Custom date validation.
+- Five-language interface.
+
+### Validation
+
+- Reseller desktop dashboard visually accepted.
+- Operator desktop dashboard visually accepted.
+- Persistent sidebar and compact charts confirmed.
+- Operator active agent count retrieved successfully.
+- Default reporting date range confirmed.
+- No dashboard TypeScript errors.
+- Git diff validation passed for tracked changes.
 
 ### Known limitations and deferred work
 
-- Cross-device commercial authentication context.
-- Explicit negative test for unverified login.
-- Redesigned callback screens and routing not independently retested.
-- Remaining authentication error message improvements.
+- Financial balances, revenue and profit queries.
+- Actual chart data and transaction history.
+- Authoritative reporting timezone.
+- Comprehensive date range interaction testing.
+- Mobile dashboard acceptance.
+- Independent agent-level permission testing.
+- Cross-device authentication context.
+- Remaining commercial authentication error improvements.
 - Two pre-existing admin fulfillment TypeScript errors.
-- Production commercial portal URL and website configuration.
+- Separate public website navigation commit and production URL.
 
 ### Next action
 
-Commit B2B-02 changes and prepare the pull request.
+Commit B2B-03 and create the pull request.
 
-After approval and merge, proceed to B2B-03 — Commercial Dashboard.
+After approval and merge, proceed to:
+
+B2B-04 — Commercial Catalog and Sell.
 
 ### Scope restrictions
 
-No live credit funding, commercial sales, subscriptions,
-agent management or production deployment in B2B-02.
+No live credit funding or commercial sales until
+financial integrity controls are implemented and validated.

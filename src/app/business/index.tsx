@@ -15,6 +15,10 @@ import {
 } from '@/components/business/businessTheme';
 import { useCommercialCopy } from '@/lib/commercialI18n';
 import { BusinessLayout } from '@/components/business/BusinessLayout';
+import {
+  BusinessDashboard,
+} from '@/components/business/BusinessDashboard';
+
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Radius, Spacing } from '@/constants/theme';
 import { getCurrentSession, signOut } from '@/lib/auth';
@@ -88,6 +92,20 @@ export default function BusinessPortalScreen() {
   const account = accounts.find(
     (item) => item.id === selectedId
   );
+
+  if (!loading && !error && account) {
+    return (
+      <BusinessDashboard
+        account={account}
+        onSignOut={() => void handleSignOut()}
+        onSwitchBusiness={
+          accounts.length > 1
+            ? () => setSelectedId(null)
+            : undefined
+        }
+      />
+    );
+  }
 
   return (
     <BusinessLayout contentContainerStyle={styles.container}>

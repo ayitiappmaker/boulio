@@ -3,6 +3,9 @@ import { getCurrentSession } from '@/lib/auth';
 
 export type CommercialAccountType = 'retailer' | 'operator';
 
+export type CommercialMembershipRole = 'owner' | 'agent';
+
+
 export type CommercialRegistration = {
   request_id: string;
   account_type: CommercialAccountType;
@@ -17,6 +20,7 @@ export type CommercialAccount = {
   business_name: string;
   status: 'active';
   currency: string;
+  membership_role: CommercialMembershipRole;
 };
 
 export function createRegistrationRequestId(): string {
@@ -88,5 +92,73 @@ export async function getCommercialAccounts():
     throw new Error('COMMERCIAL_ACCOUNTS_UNAVAILABLE');
   }
 
-  return (data ?? []) as CommercialAccount[];
+  const { data: memberships, error: membershipError } =
+    await supabase
+      .from('commercial_memberships')
+      .select('account_id, role')
+      .eq('user_id', session.user.id)
+      .eq('status', 'active');
+
+  if (membershipError) {
+    throw new Error('COMMERCIAL_MEMBERSHIPS_UNAVAILABLE');
+  }
+
+  const roles = new Map<string, CommercialMembershipRole>();
+
+  for (const membership of memberships ?? []) {
+    if (
+      membership.role === 'owner' ||
+      membership.role === 'agent'
+    ) {
+      roles.set(membership.account_id, membership.role);
+    }
+  }
+
+  return (data ?? []).flatMap((account) => {
+    const role = roles.get(account.id);
+
+    if (!role) return [];
+
+    return [{
+      ...account,
+      membership_role: role,
+    } as CommercialAccount];
+  });
+}
+
+
+export async function getActiveAgentCount(
+  accountId: string
+): Promise<number> {
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
+  const session = await getCurrentSession();
+
+  if (!session) {
+    throw new Error('AUTHENTICATION_REQUIRED');
+  }
+
+  const { data: allowed, error: accessError } =
+    await supabase.rpc('commercial_has_access', {
+      p_account_id: accountId,
+      p_owner_only: true,
+    });
+
+  if (accessError || allowed !== true) {
+    throw new Error('COMMERCIAL_ACCESS_DENIED');
+  }
+
+  const { count, error } = await supabase
+    .from('commercial_agents')
+    .select('id', { count: 'exact', head: true })
+    .eq('operator_account_id', accountId)
+    .eq('status', 'active');
+
+  if (error || count === null) {
+    throw new Error('AGENT_COUNT_UNAVAILABLE');
+  }
+
+  return count;
 }
