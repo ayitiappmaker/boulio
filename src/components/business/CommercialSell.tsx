@@ -15,6 +15,9 @@ import {
   createSaleRequestId,
   executeCommercialSale,
   loadPendingSale,
+  restoreCommercialSale,
+  acknowledgeRecoveredSale,
+  type CommercialRecoveredSale,
   usdToCents,
   type CommercialSaleRequest,
   type CommercialSaleResult,
@@ -160,10 +163,18 @@ function SellWorkspace({
   const [submittedService, setSubmittedService] =
     useState<'airtime' | 'data' | null>(null);
 
+  const [recoveredSale, setRecoveredSale] =
+    useState<CommercialRecoveredSale | null>(null);
+
+  const [recoveryVersion, setRecoveryVersion] = useState(0);
+
   const submissionLock = useRef(false);
 
   useEffect(() => {
     let active = true;
+
+    setStorageReady(false);
+    setStorageError(false);
 
     async function restoreSale() {
       try {
@@ -173,7 +184,7 @@ function SellWorkspace({
           throw new Error('AUTHENTICATION_REQUIRED');
         }
 
-        const pending = await loadPendingSale(
+        const restored = await restoreCommercialSale(
           session.user.id,
           account.id
         );
@@ -181,11 +192,23 @@ function SellWorkspace({
         if (!active) return;
 
         setSaleUserId(session.user.id);
-        setPendingSale(pending);
+        setPendingSale(restored.localRequest);
+        setRecoveredSale(restored.recoveredSale);
+        setSaleResult(restored.recoveredSale);
+        setSaleError(
+          restored.outstanding && !restored.recoveredSale
+            ? 'uncertain'
+            : null
+        );
+
         setStorageReady(true);
 
-        if (pending) {
-          setSaleError('uncertain');
+        if (restored.recoveredSale) {
+          try {
+            await onRefreshWallet();
+          } catch {
+            // Wallet refresh cannot change the sale outcome.
+          }
         }
       } catch {
         if (active) {
@@ -199,7 +222,7 @@ function SellWorkspace({
     return () => {
       active = false;
     };
-  }, [account.id]);
+  }, [account.id, recoveryVersion]);
 
   useEffect(() => {
     let active = true;
@@ -343,6 +366,7 @@ function SellWorkspace({
     sellingCents >= purchaseCents;
 
   const saleLocked =
+    !storageReady ||
     submitting ||
     !!pendingSale ||
     !!saleResult ||
@@ -442,27 +466,48 @@ function SellWorkspace({
     }
   };
 
-  const startNewSale = () => {
+  const startNewSale = async () => {
     if (
       submissionLock.current ||
-      pendingSale ||
       storageError ||
+      !storageReady ||
       !saleResult ||
-      saleResult.reconciliation_required
+      saleResult.reconciliation_required ||
+      !saleUserId
     ) {
       return;
     }
 
-    setSubmittedBenefit(null);
-    setSubmittedService(null);
-    setSubmittedSale(null);
-    setSaleResult(null);
-    setSaleError(null);
-    setPhone('');
-    setCarrier(null);
-    setCarrierConfirmation(null);
-    setAmount('');
-    invalidate();
+    submissionLock.current = true;
+    setStorageReady(false);
+
+    try {
+      if (pendingSale) {
+        await acknowledgeRecoveredSale(
+          saleUserId,
+          pendingSale
+        );
+      }
+
+      setPendingSale(null);
+      setRecoveredSale(null);
+      setSubmittedBenefit(null);
+      setSubmittedService(null);
+      setSubmittedSale(null);
+      setSaleResult(null);
+      setSaleError(null);
+      setPhone('');
+      setCarrier(null);
+      setCarrierConfirmation(null);
+      setAmount('');
+      invalidate();
+
+      setRecoveryVersion(value => value + 1);
+    } catch {
+      setStorageError(true);
+    } finally {
+      submissionLock.current = false;
+    }
   };
 
   const selectProduct = (
@@ -867,7 +912,9 @@ function SellWorkspace({
                       : t.salePending}
               </Text>
 
-              {(pendingSale || saleResult?.reconciliation_required) && (
+              {(saleResult
+                ? saleResult.reconciliation_required
+                : !!pendingSale) && (
                 <Text style={s.warningText}>
                   {t.contactSaleSupport}
                 </Text>
@@ -933,7 +980,45 @@ function SellWorkspace({
                   </View>
                 )}
 
-              {pendingSale && (
+              {recoveredSale && (
+                <View style={s.section}>
+                  <Text style={s.receiptBenefit}>
+                    {recoveredSale.product_name}
+                  </Text>
+                  <Text style={s.muted}>
+                    {recoveredSale.carrier}
+                  </Text>
+
+                  {[
+                    [
+                      t.sellingPrice,
+                      money(recoveredSale.selling_cents / 100),
+                    ],
+                    [
+                      t.creditDeduction,
+                      money(recoveredSale.purchase_cents / 100),
+                    ],
+                    [
+                      t.grossProfit,
+                      money(
+                        (recoveredSale.selling_cents -
+                          recoveredSale.purchase_cents) / 100
+                      ),
+                    ],
+                  ].filter(() =>
+                    recoveredSale.status === 'completed'
+                  ).map(([label, value]) => (
+                    <View key={label} style={s.detail}>
+                      <Text style={s.muted}>{label}</Text>
+                      <Text style={s.label}>{value}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {pendingSale &&
+                (!recoveredSale ||
+                  recoveredSale.request_id === pendingSale.request_id) && (
                 <Text style={s.muted}>
                   {pendingSale.recipient_phone}
                   {' · '}
@@ -974,7 +1059,7 @@ function SellWorkspace({
 
             {saleResult &&
               !saleResult.reconciliation_required &&
-              !pendingSale &&
+              storageReady &&
               !storageError && (
                 <Pressable
                   accessibilityRole="button"
