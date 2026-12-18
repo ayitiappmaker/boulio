@@ -9,7 +9,16 @@ import {
   Platform,
 } from 'react-native';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getCurrentSession } from '@/lib/auth';
+import {
+  createSaleRequestId,
+  executeCommercialSale,
+  loadPendingSale,
+  usdToCents,
+  type CommercialSaleRequest,
+  type CommercialSaleResult,
+} from '@/lib/commercialSale';
 import { useCommercialSellCopy } from '@/lib/commercialSellI18n';
 
 import {
@@ -38,8 +47,15 @@ import {
   type CarrierConfirmation,
 } from '@/lib/carrierDetection';
 
+import {
+  formatCommercialCredit,
+  type CommercialWalletBalance,
+} from '@/lib/commercialFunding';
+
 type Props = {
   account: CommercialAccount;
+  wallet: CommercialWalletBalance | null;
+  onRefreshWallet: () => Promise<void>;
 };
 
 const money = (value: number) =>
@@ -63,16 +79,22 @@ function benefitLabel(
   }).join(' · ');
 }
 
-export function CommercialSell({ account }: Props) {
+export function CommercialSell({
+  account, wallet, onRefreshWallet,
+}: Props) {
   return (
     <SellWorkspace
       key={`${account.id}:${account.membership_role}`}
       account={account}
+      wallet={wallet}
+      onRefreshWallet={onRefreshWallet}
     />
   );
 }
 
-function SellWorkspace({ account }: Props) {
+function SellWorkspace({
+  account, wallet, onRefreshWallet,
+}: Props) {
   const t = useCommercialSellCopy();
 
   const [focusedField, setFocusedField] =
@@ -112,6 +134,72 @@ function SellWorkspace({ account }: Props) {
     useState<string | null>(null);
 
   const [confirmed, setConfirmed] = useState(false);
+
+  const [saleUserId, setSaleUserId] =
+    useState<string | null>(null);
+
+  const [storageReady, setStorageReady] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [pendingSale, setPendingSale] =
+    useState<CommercialSaleRequest | null>(null);
+
+  const [saleResult, setSaleResult] =
+    useState<CommercialSaleResult | null>(null);
+
+  const [saleError, setSaleError] =
+    useState<'disabled' | 'uncertain' | null>(null);
+
+  const [submittedSale, setSubmittedSale] =
+    useState<CommercialSaleRequest | null>(null);
+
+  const [submittedBenefit, setSubmittedBenefit] =
+    useState<string | null>(null);
+
+  const [submittedService, setSubmittedService] =
+    useState<'airtime' | 'data' | null>(null);
+
+  const submissionLock = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+
+    async function restoreSale() {
+      try {
+        const session = await getCurrentSession();
+
+        if (!session) {
+          throw new Error('AUTHENTICATION_REQUIRED');
+        }
+
+        const pending = await loadPendingSale(
+          session.user.id,
+          account.id
+        );
+
+        if (!active) return;
+
+        setSaleUserId(session.user.id);
+        setPendingSale(pending);
+        setStorageReady(true);
+
+        if (pending) {
+          setSaleError('uncertain');
+        }
+      } catch {
+        if (active) {
+          setStorageError(true);
+        }
+      }
+    }
+
+    void restoreSale();
+
+    return () => {
+      active = false;
+    };
+  }, [account.id]);
 
   useEffect(() => {
     let active = true;
@@ -155,6 +243,7 @@ function SellWorkspace({ account }: Props) {
   };
 
   const changePhone = (value: string) => {
+    if (saleLocked || submissionLock.current) return;
     let digits = value.replace(/[^0-9]/g, '');
 
     if (digits.length === 11 && digits.startsWith('509')) {
@@ -215,9 +304,171 @@ function SellWorkspace({ account }: Props) {
     !!carrier &&
     !!selected;
 
+  let purchaseCents: number | null = null;
+  let sellingCents: number | null = null;
+
+  if (selected) {
+    try {
+      purchaseCents = usdToCents(selected.purchase_price_usd);
+      sellingCents = usdToCents(selected.selling_price_usd);
+    } catch {
+      purchaseCents = null;
+      sellingCents = null;
+    }
+  }
+
+  const validWallet =
+    wallet?.account_id === account.id &&
+    wallet.membership_role === account.membership_role;
+
+  const sufficientCredit =
+    validWallet &&
+    purchaseCents !== null &&
+    wallet.available_cents >= purchaseCents;
+
+  const canSend =
+    account.membership_role === 'owner' &&
+    confirmed &&
+    canConfirm &&
+    storageReady &&
+    !storageError &&
+    !!saleUserId &&
+    !pendingSale &&
+    !saleResult &&
+    !saleError &&
+    !submitting &&
+    sufficientCredit &&
+    purchaseCents !== null &&
+    sellingCents !== null &&
+    sellingCents >= purchaseCents;
+
+  const saleLocked =
+    submitting ||
+    !!pendingSale ||
+    !!saleResult ||
+    !!saleError ||
+    storageError;
+
+  const sendSale = async () => {
+    if (
+      submissionLock.current ||
+      !canSend ||
+      !saleUserId ||
+      !selected ||
+      !carrier ||
+      purchaseCents === null ||
+      sellingCents === null
+    ) {
+      return;
+    }
+
+    submissionLock.current = true;
+    setSubmitting(true);
+
+    let request: CommercialSaleRequest | null = null;
+
+    try {
+      request = {
+        account_id: account.id,
+        request_id: createSaleRequestId(),
+        product_id: selected.product_id,
+        recipient_phone: fullPhone,
+        confirmed_carrier: carrier,
+        recipient_confirmed: true,
+        expected_purchase_cents: purchaseCents,
+        expected_selling_cents: sellingCents,
+      };
+
+      setSubmittedBenefit(benefitLabel(selected, t));
+      setSubmittedService(selected.product_type);
+      setSubmittedSale(request);
+      setPendingSale(request);
+
+      const result = await executeCommercialSale(
+        saleUserId,
+        request
+      );
+
+      setSaleResult(result);
+
+      if (!result.reconciliation_required) {
+        try {
+          const remaining = await loadPendingSale(
+            saleUserId,
+            account.id
+          );
+
+          setPendingSale(remaining);
+        } catch {
+          setStorageError(true);
+        }
+      }
+    } catch (error) {
+      const disabled =
+        error instanceof Error &&
+        error.message === 'COMMERCIAL_SALES_NOT_ENABLED';
+
+      setSaleError(disabled ? 'disabled' : 'uncertain');
+
+      try {
+        const outstanding = await loadPendingSale(
+          saleUserId,
+          account.id
+        );
+
+        if (disabled && !outstanding) {
+          // Verified rejection before execution.
+          setPendingSale(null);
+          setConfirmed(false);
+        } else {
+          // Preserve uncertain outcomes and existing requests.
+          setPendingSale(outstanding ?? request);
+          setSaleError('uncertain');
+        }
+      } catch {
+        setStorageError(true);
+        setPendingSale(request);
+        setSaleError('uncertain');
+      }
+    } finally {
+      try {
+        await onRefreshWallet();
+      } catch {
+        // Wallet refresh cannot change the sale outcome.
+      }
+
+      setSubmitting(false);
+      submissionLock.current = false;
+    }
+  };
+
+  const startNewSale = () => {
+    if (
+      submissionLock.current ||
+      pendingSale ||
+      storageError ||
+      !saleResult ||
+      saleResult.reconciliation_required
+    ) {
+      return;
+    }
+
+    setSubmittedBenefit(null);
+    setSubmittedService(null);
+    setSubmittedSale(null);
+    setSaleResult(null);
+    setSaleError(null);
+    setPhone('');
+    setCarrier(null);
+    setCarrierConfirmation(null);
+    setAmount('');
+    invalidate();
+  };
+
   const selectProduct = (
     product: CommercialCatalogProduct
   ) => {
+    if (saleLocked || submissionLock.current) return;
     setHighlightedIndex(-1);
     setSuggestionsDismissed(false);
     setAmount(product.selling_price_usd.toFixed(2));
@@ -226,13 +477,24 @@ function SellWorkspace({ account }: Props) {
   };
 
   const confirm = () => {
-    if (canConfirm) setConfirmed(true);
+    if (
+      canConfirm &&
+      !saleLocked &&
+      !submissionLock.current
+    ) {
+      setConfirmed(true);
+    }
   };
 
   const handleAmountKey = (event: {
     nativeEvent: { key: string };
     preventDefault?: () => void;
   }) => {
+    if (saleLocked || submissionLock.current) {
+      event.preventDefault?.();
+      return;
+    }
+
     const key = event.nativeEvent.key;
 
     if (key === 'Escape') {
@@ -294,21 +556,42 @@ function SellWorkspace({ account }: Props) {
 
         <View>
           <Text style={s.muted}>{t.availableCredit}</Text>
-          <Text style={s.credit}>— USD</Text>
+          <Text style={s.credit}>
+            {wallet?.account_id === account.id &&
+             wallet.membership_role === account.membership_role
+              ? formatCommercialCredit(wallet.available_cents)
+              : '—'} USD
+          </Text>
         </View>
       </View>
 
       <View style={[
         s.columns,
         wide && s.columnsWide,
+        (!!saleResult || !!pendingSale || !!saleError) &&
+          !submitting && s.receiptLayout,
       ]}>
       <View style={[
         s.card,
         wide && s.formColumn,
+        (!!saleResult || !!pendingSale || !!saleError) &&
+          !submitting && s.hiddenForm,
       ]}>
         <Text style={s.reviewTitle}>
           {t.newTransaction}
         </Text>
+
+        <View
+          pointerEvents={saleLocked ? 'none' : 'auto'}
+          accessibilityElementsHidden={saleLocked}
+          importantForAccessibility={
+            saleLocked ? 'no-hide-descendants' : 'auto'
+          }
+          style={[
+            s.section,
+            saleLocked && s.disabled,
+          ]}
+        >
 
         {loading && (
           <ActivityIndicator color={C.primary} />
@@ -356,6 +639,7 @@ function SellWorkspace({ account }: Props) {
                 ? `${phone.slice(0, 4)} ${phone.slice(4)}`
                 : phone
             }
+            editable={!saleLocked}
             onChangeText={changePhone}
             placeholder="XXXX XXXX"
             keyboardType="phone-pad"
@@ -384,6 +668,7 @@ function SellWorkspace({ account }: Props) {
                 carrier === item && s.selectedOption,
               ]}
               onPress={() => {
+                if (saleLocked || submissionLock.current) return;
                 setCarrier(item);
                 setCarrierConfirmation(null);
                 invalidate();
@@ -417,6 +702,7 @@ function SellWorkspace({ account }: Props) {
               accessibilityRole="button"
               style={B.secondaryButton}
               onPress={() => {
+                if (saleLocked || submissionLock.current) return;
                 setCarrierConfirmation(
                   carrierConfirmationBinding(
                     fullPhone,
@@ -448,6 +734,7 @@ function SellWorkspace({ account }: Props) {
                 productType === item && s.selectedOption,
               ]}
               onPress={() => {
+                if (saleLocked || submissionLock.current) return;
                 setProductType(item);
                 invalidate();
               }}
@@ -479,11 +766,13 @@ function SellWorkspace({ account }: Props) {
             ]}
             onFocus={() => setFocusedField('amount')}
             onBlur={() => setFocusedField(null)}
+            editable={!saleLocked}
             value={amount}
             placeholder="0.00"
             keyboardType="decimal-pad"
             accessibilityLabel={t.sellingAmount}
             onChangeText={value => {
+              if (saleLocked || submissionLock.current) return;
               setAmount(value);
               invalidate();
             }}
@@ -500,7 +789,7 @@ function SellWorkspace({ account }: Props) {
           />
         </View>
 
-        {!confirmed && (
+        {!confirmed && !saleLocked && (
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: !canConfirm }}
@@ -517,24 +806,199 @@ function SellWorkspace({ account }: Props) {
           </Pressable>
         )}
 
+        </View>
       </View>
 
       <View style={[
         s.card,
         wide && s.summaryColumn,
+        (!!saleResult || !!pendingSale || !!saleError) &&
+          !submitting && s.receiptColumn,
       ]}>
         <Text style={s.reviewTitle}>
           {t.transactionSummary}
         </Text>
 
-        {!selected &&
+        {!storageReady && !storageError && (
+          <ActivityIndicator color={C.primary} />
+        )}
+
+        {submitting && (
+          <View style={s.section}>
+            <ActivityIndicator color={C.primary} />
+            <Text style={s.label}>{t.sending}</Text>
+          </View>
+        )}
+
+        {!submitting && storageError && (
+          <Text style={s.error}>
+            {t.saleStorageUnavailable}
+          </Text>
+        )}
+
+        {!submitting && (saleResult || saleError || pendingSale) && (
+          <View style={s.section}>
+            <View style={[
+              s.warningCard,
+              saleResult?.status === 'completed' &&
+                s.successCard,
+              saleResult?.status === 'failed' &&
+                s.failedCard,
+            ]}>
+              {saleResult?.status === 'completed' && (
+                <View style={s.successIcon}>
+                  <Text style={s.successCheck}>✓</Text>
+                </View>
+              )}
+
+              <Text style={[
+                s.label,
+                saleResult?.status === 'completed' &&
+                  s.successTitle,
+                saleResult?.status === 'failed' &&
+                  s.error,
+              ]}>
+                {saleResult?.status === 'completed'
+                  ? t.saleCompleted
+                  : saleResult?.status === 'failed'
+                    ? t.saleFailed
+                    : saleError === 'disabled'
+                      ? t.salesDisabled
+                      : t.salePending}
+              </Text>
+
+              {(pendingSale || saleResult?.reconciliation_required) && (
+                <Text style={s.warningText}>
+                  {t.contactSaleSupport}
+                </Text>
+              )}
+
+              {saleResult?.status === 'completed' &&
+                submittedSale && (
+                  <View style={s.section}>
+                    {submittedBenefit && (
+                      <Text style={s.receiptBenefit}>
+                        {submittedBenefit}
+                      </Text>
+                    )}
+
+                    <Text style={s.successRecipient}>
+                      {submittedSale.recipient_phone.replace(
+                        /^\\+509(\\d{4})(\\d{4})$/,
+                        '+509 $1 $2'
+                      )}
+                    </Text>
+
+                    <Text style={s.successRecipient}>
+                      {submittedSale.confirmed_carrier}
+                      {submittedService &&
+                        ` · ${submittedService === 'airtime'
+                          ? t.airtime : t.data}`}
+                    </Text>
+
+                    {[
+                      [
+                        t.sellingPrice,
+                        money(
+                          submittedSale.expected_selling_cents / 100
+                        ),
+                      ],
+                      [
+                        t.creditDeduction,
+                        money(
+                          submittedSale.expected_purchase_cents / 100
+                        ),
+                      ],
+                      [
+                        t.grossProfit,
+                        money(
+                          (
+                            submittedSale.expected_selling_cents -
+                            submittedSale.expected_purchase_cents
+                          ) / 100
+                        ),
+                      ],
+                    ].map(([label, value]) => (
+                      <View key={label} style={s.detail}>
+                        <Text style={s.muted}>{label}</Text>
+                        <Text style={[
+                          s.label,
+                          label === t.grossProfit &&
+                            s.profitValue,
+                        ]}>
+                          {value}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+
+              {pendingSale && (
+                <Text style={s.muted}>
+                  {pendingSale.recipient_phone}
+                  {' · '}
+                  {pendingSale.confirmed_carrier}
+                </Text>
+              )}
+
+              {(saleResult || pendingSale) && (
+                <View style={s.section}>
+                  <Text style={s.muted}>
+                    {t.transactionReference}
+                  </Text>
+                  <Text selectable style={s.label}>
+                    {saleResult?.transaction_id ??
+                      pendingSale?.request_id}
+                  </Text>
+                </View>
+              )}
+            </View>
+
+            {saleError === 'disabled' &&
+              !pendingSale &&
+              !storageError && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={B.secondaryButton}
+                  onPress={() => {
+                    if (submissionLock.current) return;
+                    setSaleError(null);
+                    setConfirmed(false);
+                  }}
+                >
+                  <Text style={B.secondaryButtonText}>
+                    {t.edit}
+                  </Text>
+                </Pressable>
+              )}
+
+            {saleResult &&
+              !saleResult.reconciliation_required &&
+              !pendingSale &&
+              !storageError && (
+                <Pressable
+                  accessibilityRole="button"
+                  style={B.primaryButton}
+                  onPress={startNewSale}
+                >
+                  <Text style={B.primaryButtonText}>
+                    {t.startNewTransaction}
+                  </Text>
+                </Pressable>
+              )}
+          </View>
+        )}
+
+        {!saleLocked &&
+          !selected &&
           !result?.suggestions.length && (
           <Text style={s.muted}>
             {t.emptySummary}
           </Text>
         )}
 
-        {!selected &&
+        {!saleLocked &&
+          !selected &&
           !suggestionsDismissed &&
           result &&
           result.suggestions.length > 0 && (
@@ -599,7 +1063,8 @@ function SellWorkspace({ account }: Props) {
             </View>
           )}
 
-        {selected && (
+        {saleResult?.status !== 'completed' &&
+          selected && (
           <View style={s.benefitCard}>
             <Text style={s.muted}>{t.recipientReceives}</Text>
             <Text style={s.benefitValue}>
@@ -608,7 +1073,7 @@ function SellWorkspace({ account }: Props) {
           </View>
         )}
 
-        {confirmed && selected && canConfirm && (
+        {confirmed && selected && canConfirm && !saleLocked && (
           <View style={s.section}>
             <Text style={s.reviewTitle}>
               {t.transactionDetails}
@@ -655,13 +1120,14 @@ function SellWorkspace({ account }: Props) {
             </Pressable>
 
             <Pressable
-              disabled
+              disabled={!canSend}
               accessibilityRole="button"
-              accessibilityState={{ disabled: true }}
+              accessibilityState={{ disabled: !canSend }}
+              onPress={() => void sendSale()}
               style={[
                 B.primaryButton,
                 s.actionButton,
-                s.disabled,
+                !canSend && s.disabled,
               ]}
             >
               <Text style={B.primaryButtonText}>{t.send}</Text>
@@ -670,7 +1136,11 @@ function SellWorkspace({ account }: Props) {
             </View>
 
             <Text style={s.muted}>
-              {t.sendUnavailable}
+              {account.membership_role !== 'owner'
+                ? t.sendUnavailable
+                : validWallet && !sufficientCredit
+                  ? t.insufficientCredit
+                  : t.confirmSaleDetails}
             </Text>
           </View>
         )}
@@ -790,6 +1260,64 @@ const s = StyleSheet.create({
     fontFamily: F.regular,
     fontSize: 16,
     color: C.ink,
+  },
+  receiptLayout: {
+    flexDirection: 'column',
+    width: '100%',
+    alignItems: 'center',
+  },
+  receiptColumn: {
+    flexGrow: 0,
+    flexShrink: 0,
+    flexBasis: 'auto',
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+  },
+  hiddenForm: {
+    display: 'none',
+  },
+  receiptBenefit: {
+    fontFamily: F.semiBold,
+    fontSize: 36,
+    color: C.primary,
+    textAlign: 'center',
+  },
+  successCard: {
+    backgroundColor: '#F0F8F4',
+    borderColor: '#B7D9C8',
+    padding: 20,
+    gap: 16,
+  },
+  successIcon: {
+    alignSelf: 'center',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: C.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  successCheck: {
+    color: C.white,
+    fontSize: 32,
+    fontWeight: '600',
+  },
+  successTitle: {
+    fontFamily: F.semiBold,
+    fontSize: 22,
+    color: C.primary,
+    textAlign: 'center',
+  },
+  successRecipient: {
+    fontFamily: F.medium,
+    fontSize: 16,
+    color: C.ink,
+    textAlign: 'center',
+  },
+  failedCard: {
+    backgroundColor: '#FFF4F4',
+    borderColor: '#E8B4B4',
   },
   warningCard: {
     borderWidth: 1,

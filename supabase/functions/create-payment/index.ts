@@ -26,7 +26,12 @@ import {
 } from '../_shared/paymentIntegrity.ts';
 import { abandonTopupOrder, type AbandonmentClaim } from '../_shared/topupAbandonment.ts';
 
-type PaymentTargetType = 'topup_order' | 'data_request';
+import { prepareCommercialFundingPayment } from '../_shared/commercialFundingPayment.ts';
+
+type PaymentTargetType =
+  | 'topup_order'
+  | 'data_request'
+  | 'commercial_funding';
 
 type CreatePaymentRequest = {
   target_type?: PaymentTargetType;
@@ -103,7 +108,11 @@ Deno.serve(async (req) => {
 
   // The public beta payment route supports owned top-up orders only. Data
   // request lookup and review remain available without enabling their checkout.
-  if (targetType && targetType !== 'topup_order') {
+  if (
+    targetType &&
+    targetType !== 'topup_order' &&
+    targetType !== 'commercial_funding'
+  ) {
     return jsonResponse(403, { ok: false, code: 'PAYMENT_TARGET_DISABLED', message: 'This payment target is unavailable.' }, corsHeaders);
   }
 
@@ -143,6 +152,31 @@ Deno.serve(async (req) => {
   }
   if (body?.action) {
     return jsonResponse(400, { ok: false, code: 'INVALID_ACTION' }, corsHeaders);
+  }
+
+  if (targetType === 'commercial_funding') {
+    if (!authUser) {
+      return jsonResponse(
+        401,
+        { ok: false, code: 'UNAUTHENTICATED' },
+        corsHeaders
+      );
+    }
+
+    const result = await prepareCommercialFundingPayment({
+      baseUrl,
+      serviceRoleKey,
+      stripeSecretKey,
+      environment: stripeEnvironment,
+      fundingId: targetId,
+      userId: authUser.id,
+    });
+
+    return jsonResponse(
+      result.httpStatus,
+      result.body,
+      corsHeaders
+    );
   }
 
   if (targetType === 'topup_order') {

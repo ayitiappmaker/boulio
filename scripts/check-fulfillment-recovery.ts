@@ -64,10 +64,21 @@ check(
 );
 check('dry run does not treat a failed order as a first send', !fulfillmentPreparationDecision(paidFailed, 'dry_run').ready);
 check(
-  'unpaid orders stay blocked',
-  !fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid' }, 'check_status').ready &&
-    !fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid' }, 'live_manual').ready &&
+  'unpaid orders cannot initiate supplier fulfillment',
+  !fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid' }, 'live_manual').ready &&
+    !fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid' }, 'automatic').ready &&
     !fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid', status: 'pending_payment', supplier_status: 'not_sent', supplier_reference: null }, 'dry_run').ready
+);
+
+check(
+  'existing supplier references permit unpaid or refunded status reconciliation',
+  fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid' }, 'check_status').ready &&
+    fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'refunded' }, 'check_status').ready
+);
+
+check(
+  'status reconciliation requires an existing supplier reference',
+  !fulfillmentPreparationDecision({ ...paidFailed, payment_status: 'unpaid', supplier_reference: null }, 'check_status').ready
 );
 check(
   'completed supplier delivery stays blocked',

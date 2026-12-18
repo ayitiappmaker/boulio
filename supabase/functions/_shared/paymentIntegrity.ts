@@ -267,7 +267,10 @@ export function evaluateTopupPaymentIntentSucceeded(input: {
     return rejected(200, 'PAYMENT_REJECTED', 'Payment currency does not match the order.');
   }
 
-  if (!matchingCents(input.amount, input.expectedCents) || !matchingCents(input.amountReceived, input.expectedCents)) {
+  if (
+    !matchingCents(input.amount ?? null, input.expectedCents ?? null) ||
+    !matchingCents(input.amountReceived ?? null, input.expectedCents ?? null)
+  ) {
     return rejected(200, 'PAYMENT_REJECTED', 'Payment amount does not match the order.');
   }
 

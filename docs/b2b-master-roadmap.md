@@ -59,7 +59,7 @@ Acceptance criteria:
 - Registration failures leave no incomplete accounts.
 
 ### B2B-03 — Commercial Dashboard
-Status: IMPLEMENTED — PR PENDING
+Status: MERGED — PR #85
 
 Simple role-based dashboards with:
 - Overview.
@@ -69,7 +69,7 @@ Simple role-based dashboards with:
 - Relevant sales metrics.
 
 ### B2B-04 — Commercial Catalog and Sell
-Status: IMPLEMENTATION COMPLETE — PENDING PR MERGE
+Status: MERGED — PR #86
 
 #### Supplier discovery — COMPLETE
 
@@ -165,7 +165,7 @@ Status: IMPLEMENTATION COMPLETE — PENDING PR MERGE
 
 #### Remaining dependencies
 
-- B2B-05 credit ledger and financial integrity controls.
+- B2B-05 credit ledger and financial integrity controls: sandbox complete.
 - Approved commercial pricing configuration.
 - Production supplier catalog and pricing verification.
 - Trusted production catalog environment configuration.
@@ -182,20 +182,69 @@ Status: IMPLEMENTATION COMPLETE — PENDING PR MERGE
 - Financial execution belongs to B2B-05.
 
 ### B2B-05 — Credit and Financial Controls
-Status: PLANNED
+Status: SANDBOX IMPLEMENTATION COMPLETE — PR PENDING
 
-- Commercial balances.
-- Credit deductions.
-- Atomic financial operations.
-- Insufficient balance protection.
-- Duplicate transaction protection.
-- Financial audit records.
+#### Implementation delivered
 
-Credit integrity must be validated before
-commercial sales are enabled.
+- Business and agent wallet foundations.
+- Immutable ledger and atomic financial operations.
+- Available, reserved and deficit credit accounting.
+- Stripe funding, confirmation, cancellation and recovery.
+- Refund, dispute and deficit protection.
+- Server-authoritative commercial pricing.
+- Immutable transaction and financial snapshots.
+- Atomic credit reservation, capture and release.
+- Duplicate transaction and overspending protection.
+- Fixed-value DT One preproduction execution.
+- Supplier outcome verification and settlement.
+- Restricted operator reconciliation endpoint.
+- Persistent pending-sale protection.
+- Carrier and recipient confirmation.
+- Responsive transaction confirmation interface.
+
+#### Sandbox validation — December 18, 2026
+
+- Four successful sandbox funding payments totaling $200.
+- Financial integrity and reservation concurrency validated.
+- Unauthorized and duplicate execution protection tested.
+- Successful end-to-end DT One preproduction transaction.
+- Supplier transaction ID: 2240996210.
+- Delivered product: Digicel Haiti 100 HTG.
+- Supplier cost: $0.71.
+- Commercial purchase price: $1.71.
+- Commercial selling price: $3.71.
+- Boulio simulated gross margin: $1.00.
+- Operator simulated gross margin: $2.00.
+- Final available credit: $198.29.
+- Reserved credit: $0.00.
+- Deficit credit: $0.00.
+- Desktop and mobile success confirmation validated.
+- Processing and failure confirmations validated visually.
+- Failed confirmation reset behavior validated.
+- Temporary visual preview fixtures removed.
+- No new TypeScript errors.
+- Migrations 000038 through 000064 applied in sandbox.
+
+These results represent sandbox activity, not actual revenue.
+
+#### Production readiness — REQUIRED BEFORE ACTIVATION
+
+- Authenticated transaction status recovery across devices.
+- Cross-device duplicate submission protection.
+- Financial concurrency across funding, disputes and sales.
+- Production Stripe refund and dispute event compatibility.
+- Production supplier credentials, stable IP and catalog verification.
+- Independent carrier verification.
+- Production execution and database safeguards.
+- Minimum operator controls and audited recovery procedures.
+- Resolve or disposition existing regression findings.
+- Reconcile outstanding sandbox funding requests.
+
+Sandbox execution and recovery flags remain disabled.
+Production commercial sales are not approved.
 
 ### B2B-06 — Operator and Agent Management
-Status: PLANNED
+Status: DEFERRED UNTIL COMMERCIAL BETA EVIDENCE
 
 - Agent registration.
 - Agent permissions.
@@ -215,7 +264,21 @@ Status: PLANNED
 - Commercial earnings visibility.
 
 ### B2B-08 — Platform Administration
-Status: PLANNED
+Status: MINIMUM OPERATIONAL CONTROLS REQUIRED FOR BETA
+
+Full administration dashboard development is deferred.
+
+Minimum beta controls:
+
+- Commercial account lookup and suspension.
+- Wallet balance and financial history inspection.
+- Funding verification.
+- Failed and uncertain transaction recovery.
+- Refund and dispute oversight.
+- Supplier cost and transaction profitability visibility.
+- Audited operator actions and emergency execution shutdown.
+
+Full administration scope remains planned:
 
 - DT One supplier balance.
 - Operator balances.
@@ -225,7 +288,7 @@ Status: PLANNED
 - Commercial account controls.
 
 ### B2B-09 — Business Directory
-Status: PLANNED
+Status: DEFERRED UNTIL COMMERCIAL BETA EVIDENCE
 
 - US-based business profiles.
 - Commercial profile management.
@@ -264,15 +327,19 @@ real businesses before broader activation.
 
 ## Current Development Checkpoint
 
-Updated: December 17, 2026
+Updated: December 18, 2026
 
-Current phase: B2B-04 — Implementation complete; PR pending.
+Current phase: B2B-05 — Sandbox implementation complete; PR pending.
 
 ### Completed phases
 
 - B2B-00 — Initial assessment.
 - B2B-01 — Commercial foundation.
 - B2B-02 — Commercial onboarding (PR #84 merged).
+
+- B2B-03 — Commercial dashboard.
+- B2B-04 — Commercial catalog and selling interface.
+- B2B-05 — Sandbox credit funding and transaction execution.
 
 ### B2B-03 implemented
 
@@ -316,16 +383,42 @@ Current phase: B2B-04 — Implementation complete; PR pending.
 
 ### Next action
 
-Commit B2B-04 and create the pull request.
+Prepare and review the B2B-05 pull request.
 
-After approval and merge, proceed to:
+After approval, prioritize production readiness and minimum
+operational controls required for supervised commercial beta.
 
-B2B-05 — Credit and Financial Controls.
+### Validated commercial revenue loop
 
-The next bottleneck is enabling safe commercial credit
-funding and transaction execution.
+Add credit → Select product → Confirm sale → Reserve credit
+→ Deliver airtime → Capture credit → Record transaction and margin.
+
+The complete loop has been demonstrated in sandbox.
+
+### Supervised commercial beta
+
+- Recruit 3–5 real business owners.
+- Use capped initial funding.
+- Monitor transactions and balances daily.
+- Measure delivery success, financial accuracy and profitability.
+- Maintain an emergency execution shutdown mechanism.
+- Expand only after evidence supports expansion.
+
+### Deferred development
+
+- Full transaction history and receipt retrieval.
+- Agent management and credit distribution.
+- Advanced administration and reporting.
+- Business directory, advertising and lending.
+- Ranged-product execution.
 
 ### Scope restrictions
 
-No live credit funding or commercial sales until
-financial integrity controls are implemented and validated.
+No production commercial funding or sales until launch-critical
+financial and operational safeguards are validated and approved.
+
+Prioritize real commercial beta evidence over additional features.
+
+Observe → Prioritize → Build → Test → Measure → Decide → Repeat.
+
+Use explicit KEEP / IMPROVE / KILL decisions.
