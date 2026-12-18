@@ -318,3 +318,203 @@ export async function executeCommercialSale(
     activeSubmissions.delete(key);
   }
 }
+
+
+export type CommercialRecoveredSale = CommercialSaleResult & {
+  account_id: string;
+  request_id: string;
+  product_id: string;
+  product_name: string;
+  carrier: 'Digicel' | 'Natcom';
+  product_type: 'airtime' | 'data';
+  recipient_benefits: unknown[];
+  purchase_cents: number;
+  selling_cents: number;
+  created_at: string;
+};
+
+function validateRecoveredSale(
+  value: unknown,
+  accountId: string,
+  requestId?: string
+): CommercialRecoveredSale | null {
+  if (value === null) return null;
+
+  if (!value || typeof value !== 'object') {
+    throw new Error('INVALID_RECOVERED_SALE');
+  }
+
+  const r = value as CommercialRecoveredSale;
+
+  if (
+    r.account_id !== accountId ||
+    typeof r.transaction_id !== 'string' ||
+    !UUID.test(r.transaction_id) ||
+    typeof r.request_id !== 'string' ||
+    !UUID.test(r.request_id) ||
+    (requestId !== undefined && r.request_id !== requestId) ||
+    typeof r.product_id !== 'string' ||
+    !UUID.test(r.product_id) ||
+    typeof r.product_name !== 'string' ||
+    !['Digicel', 'Natcom'].includes(r.carrier) ||
+    !['airtime', 'data'].includes(r.product_type) ||
+    !Array.isArray(r.recipient_benefits) ||
+    !Number.isSafeInteger(r.purchase_cents) ||
+    !Number.isSafeInteger(r.selling_cents) ||
+    r.purchase_cents <= 0 ||
+    r.selling_cents < r.purchase_cents ||
+    !['reserved', 'processing', 'unresolved',
+      'completed', 'failed'].includes(r.status) ||
+    typeof r.created_at !== 'string' ||
+    !Number.isFinite(Date.parse(r.created_at))
+  ) {
+    throw new Error('INVALID_RECOVERED_SALE');
+  }
+
+  const terminal =
+    r.status === 'completed' || r.status === 'failed';
+
+  if (r.reconciliation_required !== !terminal) {
+    throw new Error('INCONSISTENT_SALE_RESPONSE');
+  }
+
+  return { ...r, ok: true };
+}
+
+export async function getPendingServerSale(
+  accountId: string
+): Promise<CommercialRecoveredSale | null> {
+  if (!supabase || !UUID.test(accountId)) {
+    throw new Error('SALE_RECOVERY_UNAVAILABLE');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'commercial_get_pending_sale',
+    { p_account_id: accountId }
+  );
+
+  if (error) throw new Error('SALE_RECOVERY_UNAVAILABLE');
+
+  const result = validateRecoveredSale(data, accountId);
+
+  if (result && !result.reconciliation_required) {
+    throw new Error('INVALID_PENDING_SERVER_SALE');
+  }
+
+  return result;
+}
+
+export async function getServerSaleStatus(
+  accountId: string,
+  requestId: string
+): Promise<CommercialRecoveredSale | null> {
+  if (!supabase || !UUID.test(accountId) || !UUID.test(requestId)) {
+    throw new Error('SALE_RECOVERY_UNAVAILABLE');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'commercial_get_sale_status',
+    {
+      p_account_id: accountId,
+      p_request_id: requestId,
+    }
+  );
+
+  if (error) throw new Error('SALE_RECOVERY_UNAVAILABLE');
+
+  return validateRecoveredSale(data, accountId, requestId);
+}
+
+
+export type CommercialSaleRestoration = {
+  localRequest: CommercialSaleRequest | null;
+  recoveredSale: CommercialRecoveredSale | null;
+  outstanding: boolean;
+};
+
+export async function restoreCommercialSale(
+  userId: string,
+  accountId: string
+): Promise<CommercialSaleRestoration> {
+  const session = await getCurrentSession();
+
+  if (!session || session.user.id !== userId) {
+    throw new Error('AUTHENTICATION_REQUIRED');
+  }
+
+  const localRequest = await loadPendingSale(userId, accountId);
+
+  const localResult = localRequest
+    ? await getServerSaleStatus(
+        accountId,
+        localRequest.request_id
+      )
+    : null;
+
+  if (localRequest && localResult) {
+    if (
+      localResult.product_id !== localRequest.product_id ||
+      localResult.carrier !== localRequest.confirmed_carrier ||
+      localResult.purchase_cents !==
+        localRequest.expected_purchase_cents ||
+      localResult.selling_cents !==
+        localRequest.expected_selling_cents
+    ) {
+      throw new Error('SALE_RECOVERY_SNAPSHOT_CONFLICT');
+    }
+  }
+
+  const serverPending = await getPendingServerSale(accountId);
+
+  if (
+    localRequest &&
+    serverPending &&
+    serverPending.request_id !== localRequest.request_id &&
+    (!localResult || localResult.reconciliation_required)
+  ) {
+    throw new Error('SALE_RECOVERY_REQUEST_CONFLICT');
+  }
+
+  return {
+    localRequest,
+    recoveredSale: serverPending ?? localResult,
+    outstanding: Boolean(
+      (localRequest && !localResult) ||
+      serverPending ||
+      localResult?.reconciliation_required
+    ),
+  };
+}
+
+export async function acknowledgeRecoveredSale(
+  userId: string,
+  request: CommercialSaleRequest
+): Promise<void> {
+  const session = await getCurrentSession();
+
+  if (!session || session.user.id !== userId) {
+    throw new Error('AUTHENTICATION_REQUIRED');
+  }
+
+  const result = await getServerSaleStatus(
+    request.account_id,
+    request.request_id
+  );
+
+  if (
+    !result ||
+    result.reconciliation_required ||
+    result.product_id !== request.product_id ||
+    result.carrier !== request.confirmed_carrier ||
+    result.purchase_cents !== request.expected_purchase_cents ||
+    result.selling_cents !== request.expected_selling_cents
+  ) {
+    throw new Error('SALE_RECOVERY_UNCONFIRMED');
+  }
+
+  await clearTerminalSale(userId, request, result);
+
+  if (await loadPendingSale(userId, request.account_id)) {
+    throw new Error('SALE_STORAGE_CONFLICT');
+  }
+}
