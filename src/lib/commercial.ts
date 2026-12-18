@@ -1,3 +1,4 @@
+import { validateCommercialCatalog } from './commercialCatalogValidation';
 import { supabase } from '@/lib/supabase';
 import { getCurrentSession } from '@/lib/auth';
 
@@ -161,4 +162,65 @@ export async function getActiveAgentCount(
   }
 
   return count;
+}
+
+export type CommercialRecipientBenefit = {
+  type: string;
+  unit: string;
+  unit_type: string;
+  amount: {
+    base: number;
+    promotion_bonus: number;
+    total_excluding_tax: number;
+    total_including_tax: number;
+  };
+};
+
+export type CommercialCatalogProduct = {
+  product_id: string;
+  carrier: 'Digicel' | 'Natcom';
+  product_type: 'airtime' | 'data';
+  product_name: string;
+  recipient_benefits: CommercialRecipientBenefit[];
+  purchase_price_usd: number;
+  selling_price_usd: number;
+  gross_profit_usd: number;
+  gross_margin_percent: number;
+  operator_gross_profit_usd?: number;
+};
+
+export type CommercialCatalog = {
+  account_id: string;
+  membership_role: CommercialMembershipRole;
+  currency: 'USD';
+  products: CommercialCatalogProduct[];
+};
+
+export async function getCommercialCatalog(
+  accountId: string
+): Promise<CommercialCatalog> {
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
+  const session = await getCurrentSession();
+
+  if (!session) {
+    throw new Error('AUTHENTICATION_REQUIRED');
+  }
+
+  const { data, error } = await supabase.rpc(
+    'commercial_get_catalog',
+    { p_account_id: accountId }
+  );
+
+  if (error) {
+    throw new Error('COMMERCIAL_CATALOG_UNAVAILABLE');
+  }
+
+  if (!validateCommercialCatalog(data, accountId)) {
+    throw new Error('INVALID_COMMERCIAL_CATALOG');
+  }
+
+  return data;
 }

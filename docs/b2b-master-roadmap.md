@@ -69,21 +69,117 @@ Simple role-based dashboards with:
 - Relevant sales metrics.
 
 ### B2B-04 — Commercial Catalog and Sell
-Status: PLANNED
+Status: IMPLEMENTATION COMPLETE — PENDING PR MERGE
 
-- Full authorized commercial catalog.
-- Recipient phone number.
-- Mobile operator identification.
-- Manual amount entry.
-- Automatic exact or closest catalog product matching.
-- Recipient value displayed in HTG for Haiti.
-- Actual supplier product values.
-- Clear selling price and credit deduction.
-- Explicit Send action.
-- No unnecessary checkout steps.
+#### Supplier discovery — COMPLETE
 
-Closest-match pricing and tie-breaking rules
-require approval before implementation.
+- DT One preproduction catalog access verified.
+- 66 products discovered: 31 Digicel and 35 Natcom.
+- 60 fixed airtime products, 4 fixed bundles and 2 ranged products.
+- Supplier purchase costs and recipient benefits available.
+- Production catalog and pricing remain unverified.
+
+#### Commercial pricing architecture — APPROVED
+
+- Preserve the existing consumer catalog and checkout.
+- Maintain a private commercial supplier catalog.
+- Supplier costs and Boulio margins remain confidential.
+- Boulio controls wholesale prices.
+- Resellers control their customer selling prices.
+- Operators control agent and customer pricing.
+- Operators control visibility of their own profits to agents.
+- Agents use operator-authorized selling prices.
+- No fixed markup or commission percentage is assumed.
+- Unauthorized pricing fields must never reach the client.
+
+#### Selling workflow — APPROVED
+
+- Enter recipient phone number.
+- Detect carrier using existing carrier detection.
+- Require explicit carrier selection when unresolved.
+- Enter customer selling price in USD.
+- Automatically select an unambiguous exact product match.
+- Display nearby eligible products sorted by price difference.
+- Require explicit selection for ambiguous exact matches.
+- Selecting a product adjusts the entered amount.
+- Display actual supplier-provided recipient benefits.
+- Confirm transaction details before a separate Send action.
+- Enter confirms but never sends.
+- Changing transaction inputs invalidates confirmation.
+- Send remains disabled until financial controls are validated.
+
+#### Implementation sequence — COMPLETE
+
+- B2B-04.12: Private supplier catalog foundation.
+- B2B-04.13: Authorized commercial pricing.
+- B2B-04.14: Commercial catalog access.
+- B2B-04.15: Exact and closest product matching.
+- B2B-04.16: Selling interface.
+- B2B-04.17: Interface refinement and localization.
+- B2B-04.18: Catalog security hardening.
+- B2B-04.19: Consolidated final validation.
+- B2B-04.20: Sandbox pricing cleanup.
+
+#### Implementation delivered
+
+- Migrations 000030 through 000037.
+- Private supplier catalog containing 64 fixed products.
+- Configurable wholesale and account pricing.
+- Role-authorized catalog access for owners and agents.
+- Strict backend benefit sanitization.
+- Frontend runtime catalog and financial validation.
+- Exact, ambiguous and closest-price product matching.
+- Responsive two-column commercial selling interface.
+- Fixed +509 prefix and carrier mismatch safeguards.
+- Keyboard selection and transaction confirmation.
+- Haitian Creole, English, French, Spanish and Portuguese localization.
+- Recipient benefits, selling price, credit deduction and gross profit preview.
+- Separate Send action remains disabled.
+
+#### Validation evidence — December 18, 2026
+
+- Wholesale pricing: 8/8 checks passed.
+- Account pricing: 10/10 checks passed.
+- Pricing access restrictions: 4/4 checks passed.
+- Owner and agent authorization: 13/13 checks passed.
+- Product matching: 12/12 checks passed.
+- Benefit sanitization: 9/9 checks passed.
+- Authenticated catalog security: 5/5 checks passed.
+- Frontend catalog validation: 23/23 checks passed.
+- Total automated validation: 84/84 checks passed.
+- Supplier benefit compatibility: 64/64 products.
+- Browser selling workflow and final interaction checks passed.
+- No new TypeScript errors.
+- Two pre-existing admin fulfillment TypeScript errors remain.
+- Tracked diff whitespace validation passed.
+
+#### Sandbox cleanup — COMPLETE
+
+- Removed seven temporary account pricing rules.
+- Removed one temporary wholesale pricing rule.
+- Preserved all 64 imported supplier products.
+- All imported products inactive.
+- No permanent commercial pricing configured.
+- Commercial catalog access remains sandbox-only.
+- No production deployment or live financial transactions.
+
+#### Remaining dependencies
+
+- B2B-05 credit ledger and financial integrity controls.
+- Approved commercial pricing configuration.
+- Production supplier catalog and pricing verification.
+- Trusted production catalog environment configuration.
+- Transaction execution and immutable price snapshots.
+- Ranged-product execution deferred.
+
+#### Scope boundaries
+
+- Fixed-value products first.
+- Preserve ranged-product discovery; defer ranged execution.
+- No confidential supplier pricing in public metadata.
+- No live transactions or credit deductions.
+- No changes to consumer checkout.
+- Financial execution belongs to B2B-05.
 
 ### B2B-05 — Credit and Financial Controls
 Status: PLANNED
@@ -170,7 +266,7 @@ real businesses before broader activation.
 
 Updated: December 17, 2026
 
-Current phase: B2B-03 — Implementation complete; PR pending.
+Current phase: B2B-04 — Implementation complete; PR pending.
 
 ### Completed phases
 
@@ -220,11 +316,14 @@ Current phase: B2B-03 — Implementation complete; PR pending.
 
 ### Next action
 
-Commit B2B-03 and create the pull request.
+Commit B2B-04 and create the pull request.
 
 After approval and merge, proceed to:
 
-B2B-04 — Commercial Catalog and Sell.
+B2B-05 — Credit and Financial Controls.
+
+The next bottleneck is enabling safe commercial credit
+funding and transaction execution.
 
 ### Scope restrictions
 

@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import { BusinessLayout } from './BusinessLayout';
+import { CommercialSell } from './CommercialSell';
 import { SymbolView } from 'expo-symbols';
 import {
   BusinessColors as C,
@@ -353,6 +354,9 @@ export function BusinessDashboard({
   onSignOut,
   onSwitchBusiness,
 }: Props) {
+  const [activeSection, setActiveSection] =
+    useState<'overview' | 'sell'>('overview');
+
   const language = useLanguage();
   const copy = useCommercialCopy();
   const d = labels[language as keyof typeof labels] ?? labels.ht;
@@ -527,7 +531,18 @@ export function BusinessDashboard({
             s.navigation,
             compact && s.navigationCompact,
           ]}>
-            <View style={s.activeNav}>
+            <Pressable
+              onPress={() => setActiveSection('overview')}
+              accessibilityRole="button"
+              accessibilityState={{
+                selected: activeSection === 'overview',
+              }}
+              style={
+                activeSection === 'overview'
+                  ? s.activeNav
+                  : s.navItem
+              }
+            >
               <SymbolView
                 name={{
                   ios: 'square.grid.2x2',
@@ -535,20 +550,43 @@ export function BusinessDashboard({
                   web: 'dashboard',
                 }}
                 size={20}
-                tintColor={C.primary}
+                tintColor={
+                  activeSection === 'overview'
+                    ? C.primary
+                    : C.muted
+                }
               />
-              <Text style={s.activeNavText}>
+              <Text style={
+                activeSection === 'overview'
+                  ? s.activeNavText
+                  : s.navText
+              }>
                 {d.overview}
               </Text>
-            </View>
+            </Pressable>
 
             {navigation.map(item => (
               <Pressable
                 key={item.label}
-                disabled
+                disabled={item.label !== d.sell}
+                onPress={() => {
+                  if (item.label === d.sell) {
+                    setActiveSection('sell');
+                  }
+                }}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: true }}
-                style={s.navItem}
+                accessibilityState={{
+                  disabled: item.label !== d.sell,
+                  selected:
+                    item.label === d.sell &&
+                    activeSection === 'sell',
+                }}
+                style={
+                  item.label === d.sell &&
+                  activeSection === 'sell'
+                    ? s.activeNav
+                    : s.navItem
+                }
               >
                 <SymbolView
                   name={{
@@ -557,9 +595,19 @@ export function BusinessDashboard({
                     web: item.web,
                   }}
                   size={20}
-                  tintColor={C.muted}
+                  tintColor={
+                    item.label === d.sell &&
+                    activeSection === 'sell'
+                      ? C.primary
+                      : C.muted
+                  }
                 />
-                <Text style={s.navText}>
+                <Text style={
+                  item.label === d.sell &&
+                  activeSection === 'sell'
+                    ? s.activeNavText
+                    : s.navText
+                }>
                   {item.label}
                 </Text>
               </Pressable>
@@ -605,6 +653,10 @@ export function BusinessDashboard({
           compact && s.contentCompact,
         ]}>
 
+          {activeSection === 'sell' ? (
+            <CommercialSell account={account} />
+          ) : (
+            <>
           <View style={s.heading}>
             <Text style={s.title}>
               {d.welcome}, {account.business_name}
@@ -960,6 +1012,8 @@ export function BusinessDashboard({
             </View>
           )}
 
+        </>
+          )}
         </View>
       </View>
     </BusinessLayout>
