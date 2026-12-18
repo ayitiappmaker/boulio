@@ -163,6 +163,87 @@ Deno.serve(async (req) => {
   const eventObject = event.data?.object ?? {};
   const metadata = normalizeMetadata(eventObject.metadata);
 
+  if (event.type.startsWith('charge.dispute.')) {
+    return await handleCommercialFundingDispute(
+      baseUrl,
+      serviceRoleKey,
+      eventObject,
+      metadata,
+      event.id ?? null,
+      typeof event.created === 'number' ? event.created : null,
+      stripeEnvironment
+    );
+  }
+
+
+  // Commercial funding must never fall through to consumer
+  // order or data-request payment handlers.
+  if (
+    metadata.target_type === 'commercial_funding' &&
+    event.type !== 'charge.refunded' &&
+    event.type !== 'refund.created' &&
+    event.type !== 'refund.updated'
+  ) {
+    if (
+      stripeEnvironment !== 'test' ||
+      metadata.environment !== 'test'
+    ) {
+      return jsonResponse(
+        400,
+        { ok: false, code: 'COMMERCIAL_FUNDING_MODE_MISMATCH' },
+        corsHeaders
+      );
+    }
+
+    if (event.type === 'payment_intent.succeeded') {
+      return await handleCommercialFundingSucceeded(
+        baseUrl,
+        serviceRoleKey,
+        eventObject,
+        metadata
+      );
+    }
+
+    if (event.type === 'payment_intent.canceled') {
+      return await handleCommercialFundingCanceled(
+        baseUrl,
+        serviceRoleKey,
+        eventObject,
+        metadata
+      );
+    }
+
+    if (event.type === 'payment_intent.payment_failed') {
+      return jsonResponse(
+        200,
+        { ok: true, code: 'FUNDING_NOT_CREDITED' },
+        corsHeaders
+      );
+    }
+
+    if (
+      event.type.startsWith('refund.') ||
+      event.type === 'charge.refunded' ||
+      event.type.startsWith('charge.dispute.')
+    ) {
+      return jsonResponse(
+        503,
+        {
+          ok: false,
+          code: 'COMMERCIAL_REVERSAL_RECONCILIATION_REQUIRED'
+        },
+        corsHeaders
+      );
+    }
+
+    return jsonResponse(
+      200,
+      { ok: true, code: 'COMMERCIAL_EVENT_IGNORED' },
+      corsHeaders
+    );
+  }
+
+
   if (event.type === 'charge.refunded' || event.type === 'refund.updated' || event.type === 'refund.created') {
     return await handleStripeRefundEvent(
       baseUrl,
@@ -494,10 +575,57 @@ async function handleStripeRefundEvent(
     return jsonResponse(mapped.status, mapped.body, corsHeaders);
   }
 
+  const commercialLookup =
+    await fetchCommercialFundingByPaymentIntent(
+      baseUrl,
+      serviceRoleKey,
+      paymentIntentId,
+      eventObject.livemode
+    );
+
+  if (!commercialLookup.ok) {
+    return jsonResponse(
+      503,
+      { ok: false, code: 'COMMERCIAL_FUNDING_LOOKUP_UNAVAILABLE' },
+      corsHeaders
+    );
+  }
+
+  const commercialFunding = commercialLookup.funding;
+
+  if (
+    !commercialFunding &&
+    metadata.target_type === 'commercial_funding'
+  ) {
+    return jsonResponse(
+      503,
+      { ok: false, code: 'COMMERCIAL_FUNDING_UNRESOLVED' },
+      corsHeaders
+    );
+  }
+
+  if (
+    commercialFunding &&
+    (
+      (metadata.target_type &&
+       metadata.target_type !== 'commercial_funding') ||
+      (metadata.target_id &&
+       metadata.target_id !== commercialFunding.id)
+    )
+  ) {
+    return jsonResponse(
+      503,
+      { ok: false, code: 'REFUND_TARGET_CONFLICT' },
+      corsHeaders
+    );
+  }
+
   const metadataTargetId = metadata.target_id?.trim() ?? '';
   const metadataTargetType = metadata.target_type as PaymentTargetType | undefined;
   const orderLookup =
-    metadataTargetType === 'topup_order' && metadataTargetId
+    commercialFunding
+      ? { ok: true as const, order: null }
+      : metadataTargetType === 'topup_order' && metadataTargetId
       ? await fetchTopUpOrderById(baseUrl, serviceRoleKey, metadataTargetId)
       : await fetchTopUpOrderByPaymentIntent(baseUrl, serviceRoleKey, paymentIntentId);
 
@@ -570,6 +698,79 @@ async function handleStripeRefundEvent(
       code: entries.code,
       message: 'Unresolved refund event evidence.',
     }, corsHeaders);
+  }
+
+  if (commercialFunding) {
+    if (
+      commercialFunding.stripe_environment !== 'test' ||
+      eventObject.livemode !== false ||
+      eventObject.currency !== 'usd'
+    ) {
+      return jsonResponse(
+        503,
+        { ok: false, code: 'COMMERCIAL_REFUND_EVIDENCE_MISMATCH' },
+        corsHeaders
+      );
+    }
+
+    if (
+      eventType !== 'charge.refunded' &&
+      eventObject.status !== 'succeeded'
+    ) {
+      return jsonResponse(
+        503,
+        { ok: false, code: 'COMMERCIAL_REFUND_STATUS_UNRESOLVED' },
+        corsHeaders
+      );
+    }
+
+    for (const entry of entries.entries) {
+      if (
+        entry.paymentIntentId !== paymentIntentId ||
+        entry.currency !== 'usd' ||
+        !Number.isSafeInteger(entry.amountCents) ||
+        entry.amountCents <= 0
+      ) {
+        return jsonResponse(
+          503,
+          { ok: false, code: 'INVALID_COMMERCIAL_REFUND_EVIDENCE' },
+          corsHeaders
+        );
+      }
+
+      const applied = await callRpc<string>(
+        baseUrl,
+        serviceRoleKey,
+        'commercial_apply_funding_refund',
+        {
+          p_funding_id: commercialFunding.id,
+          p_refund_id: entry.stripeRefundId,
+          p_event_id: entry.stripeEventId,
+          p_payment_intent_id: entry.paymentIntentId,
+          p_amount_cents: entry.amountCents,
+          p_currency: 'usd',
+          p_environment: 'test',
+        }
+      );
+
+      if (
+        !applied.ok ||
+        typeof applied.data !== 'string' ||
+        !/^[0-9a-f-]{36}$/i.test(applied.data)
+      ) {
+        return jsonResponse(
+          503,
+          { ok: false, code: 'COMMERCIAL_REFUND_RETRY_REQUIRED' },
+          corsHeaders
+        );
+      }
+    }
+
+    return jsonResponse(
+      200,
+      { ok: true, code: 'COMMERCIAL_REFUND_RECONCILED' },
+      corsHeaders
+    );
   }
 
   let lastDecision = decideRefundRpcOutcome({ rpcOk: false, data: null, orderId: order?.id ?? null });
@@ -784,4 +985,501 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
       ...JSON_HEADERS,
     },
   });
+}
+
+
+async function handleCommercialFundingSucceeded(
+  baseUrl: string,
+  serviceRoleKey: string,
+  eventObject: StripeEventObject,
+  metadata: Record<string, string>
+) {
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  const fundingId = metadata.target_id?.trim() ?? '';
+  const accountId = metadata.account_id?.trim() ?? '';
+  const userId = metadata.user_id?.trim() ?? '';
+  const intentId = eventObject.id?.trim() ?? '';
+  const amount = eventObject.amount;
+  const amountReceived = eventObject.amount_received;
+
+  if (
+    eventObject.status !== 'succeeded' ||
+    eventObject.livemode !== false ||
+    eventObject.currency !== 'usd' ||
+    typeof amount !== 'number' ||
+    !Number.isSafeInteger(amount) ||
+    amount <= 0 ||
+    amountReceived !== amount ||
+    !uuidPattern.test(fundingId) ||
+    !uuidPattern.test(accountId) ||
+    !uuidPattern.test(userId) ||
+    !/^pi_[A-Za-z0-9]+$/.test(intentId)
+  ) {
+    return jsonResponse(
+      400,
+      { ok: false, code: 'INVALID_FUNDING_PAYMENT_EVIDENCE' },
+      corsHeaders
+    );
+  }
+
+  const confirmed = await callRpc<string>(
+    baseUrl,
+    serviceRoleKey,
+    'commercial_confirm_funding',
+    {
+      p_funding_id: fundingId,
+      p_user_id: userId,
+      p_account_id: accountId,
+      p_payment_intent_id: intentId,
+      p_amount_cents: amountReceived,
+      p_currency: 'usd',
+      p_environment: 'test',
+    }
+  );
+
+  if (
+    !confirmed.ok ||
+    typeof confirmed.data !== 'string' ||
+    !uuidPattern.test(confirmed.data)
+  ) {
+    return jsonResponse(
+      503,
+      { ok: false, code: 'FUNDING_CONFIRMATION_UNAVAILABLE' },
+      corsHeaders
+    );
+  }
+
+  return jsonResponse(
+    200,
+    { ok: true, code: 'FUNDING_CREDIT_CONFIRMED' },
+    corsHeaders
+  );
+}
+
+
+async function fetchCommercialFundingByPaymentIntent(
+  baseUrl: string,
+  serviceRoleKey: string,
+  paymentIntentId: string,
+  livemode: boolean | undefined
+): Promise<
+  | {
+      ok: true;
+      funding: {
+        id: string;
+        stripe_environment: string;
+      } | null;
+    }
+  | { ok: false }
+> {
+  if (typeof livemode !== 'boolean') {
+    return { ok: false };
+  }
+
+  // Commercial funding is not enabled in live mode.
+  if (livemode) {
+    return { ok: true, funding: null };
+  }
+
+  try {
+    const query = new URLSearchParams({
+      stripe_payment_intent_id: `eq.${paymentIntentId}`,
+      stripe_environment: 'eq.test',
+      select: 'id,stripe_environment',
+      limit: '2',
+    });
+
+    const response = await fetch(
+      `${baseUrl}/rest/v1/commercial_credit_fundings?${query}`,
+      { headers: buildServiceHeaders(serviceRoleKey) }
+    );
+
+    if (!response.ok) {
+      return { ok: false };
+    }
+
+    const rows = await response.json();
+
+    if (!Array.isArray(rows) || rows.length > 1) {
+      return { ok: false };
+    }
+
+    return {
+      ok: true,
+      funding: rows[0] ?? null,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+
+async function handleCommercialFundingDispute(
+  baseUrl: string,
+  serviceRoleKey: string,
+  eventObject: StripeEventObject,
+  metadata: Record<string, string>,
+  eventId: string | null,
+  eventCreated: number | null,
+  environment: 'test' | 'live'
+) {
+  const respond = (status: number, code: string) =>
+    jsonResponse(
+      status,
+      { ok: status >= 200 && status < 300, code },
+      corsHeaders
+    );
+
+  // Commercial funding remains disabled in live mode.
+  if (environment !== 'test') {
+    return metadata.target_type === 'commercial_funding'
+      ? respond(503, 'COMMERCIAL_FUNDING_NOT_ENABLED')
+      : respond(200, 'IGNORED');
+  }
+
+  const disputeId = eventObject.id?.trim() ?? '';
+  let paymentIntentId =
+    normalizePaymentIntentId(eventObject.payment_intent);
+
+  // Some dispute events identify only the affected charge.
+  // Resolve that charge using Stripe's read-only API.
+  if (!paymentIntentId) {
+    const chargeId = normalizeChargeId(eventObject);
+    const stripeSecretKey =
+      Deno.env.get('STRIPE_SECRET_KEY')?.trim() ?? '';
+
+    if (
+      !chargeId ||
+      !/^ch_[A-Za-z0-9]+$/.test(chargeId) ||
+      !stripeSecretKey.startsWith('sk_test_')
+    ) {
+      return respond(503, 'DISPUTE_PAYMENT_IDENTITY_UNRESOLVED');
+    }
+
+    try {
+      const response = await fetch(
+        'https://api.stripe.com/v1/charges/' +
+          encodeURIComponent(chargeId),
+        {
+          headers: {
+            Authorization: `Bearer ${stripeSecretKey}`,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        return respond(503, 'DISPUTE_CHARGE_LOOKUP_UNAVAILABLE');
+      }
+
+      const charge = await response.json();
+
+      if (
+        charge.id !== chargeId ||
+        charge.livemode !== false
+      ) {
+        return respond(503, 'DISPUTE_CHARGE_MISMATCH');
+      }
+
+      paymentIntentId =
+        normalizePaymentIntentId(charge.payment_intent);
+
+    } catch {
+      return respond(503, 'DISPUTE_CHARGE_LOOKUP_UNAVAILABLE');
+    }
+  }
+
+  if (
+    !paymentIntentId ||
+    !/^pi_[A-Za-z0-9]+$/.test(paymentIntentId)
+  ) {
+    return respond(503, 'DISPUTE_PAYMENT_IDENTITY_UNRESOLVED');
+  }
+
+  const lookup =
+    await fetchCommercialFundingByPaymentIntent(
+      baseUrl,
+      serviceRoleKey,
+      paymentIntentId,
+      false
+    );
+
+  if (!lookup.ok) {
+    return respond(503, 'COMMERCIAL_FUNDING_LOOKUP_UNAVAILABLE');
+  }
+
+  const funding = lookup.funding;
+
+  if (!funding) {
+    // Check whether this is an existing consumer payment.
+    const consumer = await fetchTopUpOrderByPaymentIntent(
+      baseUrl,
+      serviceRoleKey,
+      paymentIntentId
+    );
+
+    if (!consumer.ok) {
+      return respond(503, 'DISPUTE_TARGET_LOOKUP_UNAVAILABLE');
+    }
+
+    if (
+      consumer.order &&
+      metadata.target_type !== 'commercial_funding'
+    ) {
+      return respond(200, 'IGNORED');
+    }
+
+    return respond(503, 'DISPUTE_FUNDING_UNRESOLVED');
+  }
+
+  if (
+    (metadata.target_type &&
+      metadata.target_type !== 'commercial_funding') ||
+    (metadata.target_id &&
+      metadata.target_id !== funding.id)
+  ) {
+    return respond(503, 'DISPUTE_TARGET_CONFLICT');
+  }
+
+  const amount = eventObject.amount;
+
+  if (
+    !/^dp_[A-Za-z0-9]+$/.test(disputeId) ||
+    !eventId ||
+    eventCreated === null ||
+    !Number.isSafeInteger(eventCreated) ||
+    eventCreated <= 0 ||
+    eventObject.currency !== 'usd' ||
+    typeof amount !== 'number' ||
+    !Number.isSafeInteger(amount) ||
+    amount <= 0 ||
+    funding.stripe_environment !== 'test'
+  ) {
+    return respond(503, 'INVALID_COMMERCIAL_DISPUTE_EVIDENCE');
+  }
+
+  // Retrieve current Stripe evidence before applying an outcome.
+  // This prevents stale webhook snapshots from reversing a
+  // dispute that has already been resolved.
+
+  const stripeSecretKey =
+    Deno.env.get('STRIPE_SECRET_KEY')?.trim() ?? '';
+
+  if (!stripeSecretKey.startsWith('sk_test_')) {
+    return respond(503, 'DISPUTE_VERIFICATION_UNAVAILABLE');
+  }
+
+  let currentDispute;
+
+  try {
+    const response = await fetch(
+      'https://api.stripe.com/v1/disputes/' +
+        encodeURIComponent(disputeId),
+      {
+        headers: {
+          Authorization: `Bearer ${stripeSecretKey}`,
+        },
+      }
+    );
+
+    if (!response.ok) {
+      return respond(503, 'DISPUTE_VERIFICATION_UNAVAILABLE');
+    }
+
+    currentDispute = await response.json();
+
+  } catch {
+    return respond(503, 'DISPUTE_VERIFICATION_UNAVAILABLE');
+  }
+
+  if (
+    currentDispute.id !== disputeId ||
+    currentDispute.livemode !== false ||
+    currentDispute.currency !== 'usd' ||
+    currentDispute.amount !== amount ||
+    normalizePaymentIntentId(currentDispute.payment_intent)
+      !== paymentIntentId
+  ) {
+    return respond(503, 'DISPUTE_VERIFICATION_MISMATCH');
+  }
+
+  let status: 'open' | 'won' | 'lost';
+
+  switch (currentDispute.status) {
+    case 'won':
+      status = 'won';
+      break;
+
+    case 'lost':
+      status = 'lost';
+      break;
+
+    case 'needs_response':
+    case 'under_review':
+    case 'warning_needs_response':
+    case 'warning_under_review':
+      status = 'open';
+      break;
+
+    default:
+      return respond(503, 'DISPUTE_STATUS_REQUIRES_REVIEW');
+  }
+
+  const reconciled = await callRpc<string>(
+    baseUrl,
+    serviceRoleKey,
+    'commercial_reconcile_funding_dispute',
+    {
+      p_funding_id: funding.id,
+      p_dispute_id: disputeId,
+      p_event_id: eventId,
+      p_event_created: eventCreated,
+      p_payment_intent_id: paymentIntentId,
+      p_amount_cents: amount,
+      p_currency: 'usd',
+      p_environment: 'test',
+      p_status: status,
+    }
+  );
+
+  if (
+    !reconciled.ok ||
+    typeof reconciled.data !== 'string' ||
+    !/^[0-9a-f-]{36}$/i.test(reconciled.data)
+  ) {
+    return respond(503, 'DISPUTE_RECONCILIATION_UNAVAILABLE');
+  }
+
+  // A returned dispute ID does not prove reconciliation.
+  // Verify the persisted outcome before acknowledging Stripe.
+
+  try {
+    const query = new URLSearchParams({
+      id: `eq.${reconciled.data}`,
+      funding_id: `eq.${funding.id}`,
+      select: 'status,reconciliation_status',
+      limit: '1',
+    });
+
+    const response = await fetch(
+      `${baseUrl}/rest/v1/commercial_funding_disputes?${query}`,
+      { headers: buildServiceHeaders(serviceRoleKey) }
+    );
+
+    if (!response.ok) {
+      return respond(503, 'DISPUTE_RECONCILIATION_UNAVAILABLE');
+    }
+
+    const rows = await response.json();
+    const saved = rows[0];
+
+    if (!saved || saved.status !== status) {
+      return respond(503, 'DISPUTE_RECONCILIATION_UNAVAILABLE');
+    }
+
+    if (status === 'open') {
+      return respond(200, 'COMMERCIAL_DISPUTE_RESTRICTED');
+    }
+
+    if (saved.reconciliation_status !== 'reconciled') {
+      return respond(503, 'COMMERCIAL_DISPUTE_REVIEW_REQUIRED');
+    }
+
+    return respond(200, 'COMMERCIAL_DISPUTE_RECONCILED');
+
+  } catch {
+    return respond(503, 'DISPUTE_RECONCILIATION_UNAVAILABLE');
+  }
+}
+
+
+async function handleCommercialFundingCanceled(
+  baseUrl: string,
+  serviceRoleKey: string,
+  eventObject: StripeEventObject,
+  metadata: Record<string, string>
+) {
+  const uuidPattern =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  const fundingId = metadata.target_id?.trim() ?? '';
+  const accountId = metadata.account_id?.trim() ?? '';
+  const userId = metadata.user_id?.trim() ?? '';
+  const intentId = eventObject.id?.trim() ?? '';
+  const amount = eventObject.amount;
+
+  if (
+    eventObject.status !== 'canceled' ||
+    eventObject.livemode !== false ||
+    eventObject.currency !== 'usd' ||
+    eventObject.amount_received !== 0 ||
+    typeof amount !== 'number' ||
+    !Number.isSafeInteger(amount) ||
+    amount < 2500 ||
+    amount > 50000 ||
+    !uuidPattern.test(fundingId) ||
+    !uuidPattern.test(accountId) ||
+    !uuidPattern.test(userId) ||
+    !/^pi_[A-Za-z0-9]+$/.test(intentId) ||
+    metadata.target_type !== 'commercial_funding' ||
+    metadata.environment !== 'test'
+  ) {
+    return jsonResponse(
+      400,
+      {
+        ok: false,
+        code: 'INVALID_FUNDING_CANCELLATION_EVIDENCE'
+      },
+      corsHeaders
+    );
+  }
+
+  try {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/rpc/commercial_cancel_funding`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          p_funding_id: fundingId,
+          p_account_id: accountId,
+          p_user_id: userId,
+          p_payment_intent_id: intentId,
+          p_amount_cents: amount,
+          p_currency: 'USD',
+          p_environment: 'test',
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error('CANCELLATION_RPC_FAILED');
+    }
+
+    const result = await response.json();
+
+    if (result !== fundingId) {
+      throw new Error('INVALID_CANCELLATION_RESPONSE');
+    }
+
+    return jsonResponse(
+      200,
+      { ok: true, code: 'FUNDING_CANCELED' },
+      corsHeaders
+    );
+  } catch {
+    return jsonResponse(
+      503,
+      {
+        ok: false,
+        code: 'FUNDING_CANCELLATION_RECONCILIATION_REQUIRED'
+      },
+      corsHeaders
+    );
+  }
 }

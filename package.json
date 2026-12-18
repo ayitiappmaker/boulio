@@ -7,6 +7,8 @@
     "@expo-google-fonts/outfit": "^0.4.3",
     "@expo/ui": "57.0.26",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@stripe/react-stripe-js": "^8.0.1",
+    "@stripe/stripe-js": "^10.5.1",
     "@stripe/stripe-react-native": "0.64.0",
     "@supabase/supabase-js": "^2.110.0",
     "decode-uri-component-fixed": "npm:decode-uri-component@0.5.1",

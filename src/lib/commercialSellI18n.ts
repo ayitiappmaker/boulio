@@ -1,6 +1,17 @@
 import { useLanguage } from './i18n';
 
 const en = {
+  sending: "Sending...",
+  saleCompleted: "Top-up delivered successfully.",
+  saleFailed: "Top-up failed.",
+  salePending: "Transaction pending verification. Do not send again.",
+  salesDisabled: "Sales are temporarily unavailable.",
+  insufficientCredit: "Insufficient credit.",
+  transactionReference: "Transaction reference",
+  startNewTransaction: "New transaction",
+  confirmSaleDetails: "Confirm the recipient, operator and prices before sending.",
+  contactSaleSupport: "Contact support to verify this transaction.",
+  saleStorageUnavailable: "Transaction storage unavailable. Sending is blocked.",
   sellTopup: 'Sell top-up',
   availableCredit: 'Available credit',
   newTransaction: 'New transaction',
@@ -43,6 +54,17 @@ const en = {
 type SellCopy = typeof en;
 
 const ht: SellCopy = {
+  sending: "Ap voye...",
+  saleCompleted: "Rechaj la rive avèk siksè.",
+  saleFailed: "Rechaj la echwe.",
+  salePending: "Tranzaksyon an ap tann verifikasyon. Pa voye ankò.",
+  salesDisabled: "Lavant yo pa disponib pou kounye a.",
+  insufficientCredit: "Kredi ensifizan.",
+  transactionReference: "Referans tranzaksyon",
+  startNewTransaction: "Nouvo tranzaksyon",
+  confirmSaleDetails: "Konfime benefisyè a, operatè a ak pri yo anvan ou voye.",
+  contactSaleSupport: "Kontakte sipò pou verifye tranzaksyon sa a.",
+  saleStorageUnavailable: "Depo tranzaksyon pa disponib. Ou pa ka voye.",
   sellTopup: 'Vann rechaj',
   availableCredit: 'Kredi disponib',
   newTransaction: 'Nouvo tranzaksyon',
@@ -83,6 +105,17 @@ const ht: SellCopy = {
 };
 
 const fr: SellCopy = {
+  sending: "Envoi en cours...",
+  saleCompleted: "Recharge livrée avec succès.",
+  saleFailed: "Échec de la recharge.",
+  salePending: "Transaction en attente de vérification. Ne renvoyez pas.",
+  salesDisabled: "Les ventes sont temporairement indisponibles.",
+  insufficientCredit: "Crédit insuffisant.",
+  transactionReference: "Référence de transaction",
+  startNewTransaction: "Nouvelle transaction",
+  confirmSaleDetails: "Confirmez le bénéficiaire, l’opérateur et les prix avant l’envoi.",
+  contactSaleSupport: "Contactez le support pour vérifier cette transaction.",
+  saleStorageUnavailable: "Stockage indisponible. Envoi bloqué.",
   sellTopup: 'Vendre une recharge',
   availableCredit: 'Crédit disponible',
   newTransaction: 'Nouvelle transaction',
@@ -123,6 +156,17 @@ const fr: SellCopy = {
 };
 
 const es: SellCopy = {
+  sending: "Enviando...",
+  saleCompleted: "Recarga entregada correctamente.",
+  saleFailed: "La recarga ha fallado.",
+  salePending: "Transacción pendiente de verificación. No vuelva a enviar.",
+  salesDisabled: "Las ventas no están disponibles temporalmente.",
+  insufficientCredit: "Crédito insuficiente.",
+  transactionReference: "Referencia de transacción",
+  startNewTransaction: "Nueva transacción",
+  confirmSaleDetails: "Confirme el destinatario, operador y precios antes de enviar.",
+  contactSaleSupport: "Contacte con soporte para verificar esta transacción.",
+  saleStorageUnavailable: "Almacenamiento no disponible. Envío bloqueado.",
   sellTopup: 'Vender recarga',
   availableCredit: 'Crédito disponible',
   newTransaction: 'Nueva transacción',
@@ -163,6 +207,17 @@ const es: SellCopy = {
 };
 
 const pt: SellCopy = {
+  sending: "Enviando...",
+  saleCompleted: "Recarga entregue com sucesso.",
+  saleFailed: "Falha na recarga.",
+  salePending: "Transação pendente de verificação. Não envie novamente.",
+  salesDisabled: "As vendas estão temporariamente indisponíveis.",
+  insufficientCredit: "Crédito insuficiente.",
+  transactionReference: "Referência da transação",
+  startNewTransaction: "Nova transação",
+  confirmSaleDetails: "Confirme o destinatário, a operadora e os preços antes de enviar.",
+  contactSaleSupport: "Entre em contato com o suporte para verificar esta transação.",
+  saleStorageUnavailable: "Armazenamento indisponível. Envio bloqueado.",
   sellTopup: 'Vender recarga',
   availableCredit: 'Crédito disponível',
   newTransaction: 'Nova transação',

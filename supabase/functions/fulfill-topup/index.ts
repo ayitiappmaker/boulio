@@ -1,3 +1,17 @@
+import {
+  getDtoneConfig,
+  callDtOne,
+  callDtOneStatusLookup,
+  buildBasicAuthHeader,
+  parseJsonRecord,
+  parseJsonValue,
+  normalizeUrlBase,
+  normalizeUrlPath,
+  buildUrl,
+  buildUrlWithQuery,
+  type DtOneConfigOk,
+} from "../_shared/dtoneClient.ts";
+
 // Supabase Edge Function: fulfill-topup
 //
 // Dry-run fulfillment prep only plus a locked-down manual live path.
@@ -209,14 +223,7 @@ type CheckStatusSuccessResponse = {
   message: string;
 };
 
-type DtOneConfigOk = {
-  ok: true;
-  baseUrl: string;
-  username: string;
-  password: string;
-  transactionsPath: string;
-  transactionLookupPath: string;
-};
+
 
 type LiveManualFailureDetails = {
   dtone_status?: number;
@@ -1895,193 +1902,25 @@ function errorResponse(
   };
 }
 
-function getDtoneConfig() {
-  const baseUrl = normalizeUrlBase(Deno.env.get("DTONE_API_BASE_URL"));
-  const username = Deno.env.get("DTONE_API_USERNAME")?.trim();
-  const password = Deno.env.get("DTONE_API_PASSWORD")?.trim();
-  const transactionsPath = normalizeUrlPath(
-    Deno.env.get("DTONE_TRANSACTIONS_PATH"),
-    "/transactions",
-  );
-  const transactionLookupPath = normalizeUrlPath(
-    Deno.env.get("DTONE_TRANSACTION_LOOKUP_PATH"),
-    "/transactions",
-  );
 
-  if (!baseUrl || !username || !password) {
-    return {
-      ok: false as const,
-      message: "DT One live fulfillment is not configured.",
-    };
-  }
 
-  return {
-    ok: true as const,
-    baseUrl,
-    username,
-    password,
-    transactionsPath,
-    transactionLookupPath,
-  };
-}
 
-async function callDtOne(
-  payload: PreparedFulfillment["payloadPreview"],
-  config: DtOneConfigOk,
-) {
-  const controller = new AbortController();
-  const endpoint = buildUrl(config.baseUrl, config.transactionsPath);
-  const timeoutId = setTimeout(
-    () => controller.abort("DT One request timed out after 20 seconds."),
-    20_000,
-  );
 
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: buildBasicAuthHeader(config.username, config.password),
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
 
-    const rawText = await response.text().catch(() => "");
-    const parsedBody = parseJsonRecord(rawText);
 
-    return {
-      httpStatus: response.status,
-      ok: response.ok,
-      body: parsedBody,
-      rawText,
-      endpoint,
-    };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
 
-async function callDtOneStatusLookup(
-  lookupReference: string,
-  config: DtOneConfigOk,
-) {
-  const controller = new AbortController();
-  const endpoint = buildUrlWithQuery(
-    config.baseUrl,
-    config.transactionLookupPath,
-    `external_id=${encodeURIComponent(lookupReference)}`,
-  );
-  const timeoutId = setTimeout(
-    () => controller.abort("DT One request timed out after 20 seconds."),
-    20_000,
-  );
 
-  try {
-    const response = await fetch(endpoint, {
-      method: "GET",
-      headers: {
-        Authorization: buildBasicAuthHeader(config.username, config.password),
-        Accept: "application/json",
-      },
-      signal: controller.signal,
-    });
 
-    const rawText = await response.text().catch(() => "");
-    const parsedBody = parseJsonValue(rawText);
-    const totalHeader = response.headers.get("x-total");
-    let totalCount: number | null = null;
-    let totalHeaderInvalid = false;
-    if (totalHeader !== null && totalHeader.trim() !== "") {
-      if (/^\d+$/.test(totalHeader.trim())) {
-        totalCount = Number(totalHeader.trim());
-      } else {
-        totalHeaderInvalid = true;
-      }
-    }
 
-    return {
-      httpStatus: response.status,
-      ok: response.ok,
-      body: parsedBody,
-      rawText,
-      endpoint,
-      totalCount,
-      totalHeaderInvalid,
-    };
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
 
-function buildBasicAuthHeader(username: string, password: string) {
-  const encoded = btoa(`${username}:${password}`);
-  return `Basic ${encoded}`;
-}
 
-function parseJsonRecord(value: string): Record<string, unknown> | null {
-  if (!value.trim()) {
-    return null;
-  }
 
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null;
-    }
 
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
 
-function parseJsonValue(value: string): unknown | null {
-  if (!value.trim()) {
-    return null;
-  }
 
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    return null;
-  }
-}
 
-function normalizeUrlBase(value: string | undefined | null) {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return "";
-  }
 
-  try {
-    const url = new URL(trimmed);
-    url.search = "";
-    url.hash = "";
-    return url.toString().replace(/\/+$/, "");
-  } catch {
-    return trimmed.replace(/\/+$/, "");
-  }
-}
 
-function normalizeUrlPath(
-  value: string | undefined | null,
-  fallback: string,
-) {
-  const trimmed = value?.trim() || fallback;
-  const withoutLeading = trimmed.replace(/^\/+/, "");
-  const withoutTrailing = withoutLeading.replace(/\/+$/, "");
-  return `/${withoutTrailing}`;
-}
-
-function buildUrl(baseUrl: string, path: string) {
-  return `${baseUrl}${path}`;
-}
-
-function buildUrlWithQuery(baseUrl: string, path: string, query: string) {
-  return `${baseUrl}${path}?${query}`;
-}
 
 function summarizeDtOneResponse(result: {
   httpStatus: number;

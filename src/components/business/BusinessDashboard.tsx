@@ -12,6 +12,12 @@ import {
 
 import { BusinessLayout } from './BusinessLayout';
 import { CommercialSell } from './CommercialSell';
+import { CommercialAddCredit } from './CommercialAddCredit';
+import {
+  getCommercialWalletBalance,
+  formatCommercialCredit,
+  type CommercialWalletBalance,
+} from '@/lib/commercialFunding';
 import { SymbolView } from 'expo-symbols';
 import {
   BusinessColors as C,
@@ -20,7 +26,12 @@ import {
 
 import { useLanguage } from '@/lib/i18n';
 import { useCommercialCopy } from '@/lib/commercialI18n';
-import { createElement, useEffect, useState } from 'react';
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useState,
+} from 'react';
 import {
   getActiveAgentCount,
   type CommercialAccount,
@@ -357,6 +368,28 @@ export function BusinessDashboard({
   const [activeSection, setActiveSection] =
     useState<'overview' | 'sell'>('overview');
 
+  const [wallet, setWallet] =
+    useState<CommercialWalletBalance | null>(null);
+
+  const [creditOpen, setCreditOpen] = useState(false);
+
+  const refreshWallet = useCallback(async () => {
+    try {
+      const balance =
+        await getCommercialWalletBalance(account.id);
+
+      setWallet(balance);
+    } catch {
+      setWallet(null);
+    }
+  }, [account.id]);
+
+  useEffect(() => {
+    setWallet(null);
+    setCreditOpen(false);
+    void refreshWallet();
+  }, [refreshWallet]);
+
   const language = useLanguage();
   const copy = useCommercialCopy();
   const d = labels[language as keyof typeof labels] ?? labels.ht;
@@ -654,7 +687,15 @@ export function BusinessDashboard({
         ]}>
 
           {activeSection === 'sell' ? (
-            <CommercialSell account={account} />
+            <CommercialSell
+              account={account}
+              onRefreshWallet={refreshWallet}
+              wallet={
+                wallet?.account_id === account.id
+                  ? wallet
+                  : null
+              }
+            />
           ) : (
             <>
           <View style={s.heading}>
@@ -666,6 +707,23 @@ export function BusinessDashboard({
               {d.summary}
             </Text>
           </View>
+
+          {creditOpen &&
+            Platform.OS === 'web' &&
+            wallet?.account_id === account.id &&
+            wallet.can_fund && (
+              <CommercialAddCredit
+                key={account.id}
+                accountId={account.id}
+                language={language}
+                availableCents={wallet.available_cents}
+                onClose={() => {
+                  setCreditOpen(false);
+                  void refreshWallet();
+                }}
+                onRefresh={refreshWallet}
+              />
+          )}
 
           <View style={s.balanceCard}>
             <View style={s.horizontal}>
@@ -684,18 +742,32 @@ export function BusinessDashboard({
             <View style={s.balanceBottom}>
               <View>
                 <Text style={s.balanceValue}>
-                  — {account.currency}
+                  {wallet?.account_id === account.id
+                    ? formatCommercialCredit(wallet.available_cents)
+                    : '—'} {account.currency}
                 </Text>
                 <Text style={s.balanceLabel}>
-                  {d.unavailable}
+                  {wallet?.account_id === account.id
+                    ? d.credit
+                    : d.unavailable}
                 </Text>
               </View>
 
               {owner && (
                 <Pressable
-                  disabled
+                  disabled={
+                    Platform.OS !== 'web' ||
+                    wallet?.account_id !== account.id ||
+                    !wallet?.can_fund
+                  }
+                  onPress={() => setCreditOpen(true)}
                   accessibilityRole="button"
-                  accessibilityState={{ disabled: true }}
+                  accessibilityState={{
+                    disabled:
+                      Platform.OS !== 'web' ||
+                      wallet?.account_id !== account.id ||
+                      !wallet?.can_fund,
+                  }}
                   style={s.balanceButton}
                 >
                   <Text style={s.balanceButtonText}>
