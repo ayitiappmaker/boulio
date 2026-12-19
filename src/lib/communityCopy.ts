@@ -48,7 +48,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     subcategories: { all: 'Tout', restaurants: 'Restoran', home_cooks: 'Kizinye lakay', catering: 'Traiteur',
       bakeries: 'Boulanjri', haircuts: 'Koupe cheve', beard_care: 'Swen bab', braiding: 'Tresi',
       nails: 'Zong', makeup: 'Makiyaj', auto_repair: 'Reparasyon machin', detailing: 'Netwayaj machin',
-      tax_accounting: 'Taks ak kontablite', legal: 'Sèvis legal', consulting: 'Konsèy',
+      tax_accounting: 'Taks ak kontablite', tax_services: 'Sèvis taks', legal: 'Sèvis legal', consulting: 'Konsèy',
       cleaning: 'Netwayaj', handyman: 'Travay kay', childcare: 'Gad timoun' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Taks ak kontablite', description: 'Sèvis preparasyon taks ak kontablite.', services: [{ name: 'Preparasyon taks' }, { name: 'Kontablite' }] },
@@ -78,7 +78,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     subcategories: { all: 'All', restaurants: 'Restaurants', home_cooks: 'Home cooks', catering: 'Catering',
       bakeries: 'Bakeries', haircuts: 'Haircuts', beard_care: 'Beard care', braiding: 'Braiding',
       nails: 'Nails', makeup: 'Makeup', auto_repair: 'Auto repair', detailing: 'Car detailing',
-      tax_accounting: 'Tax & accounting', legal: 'Legal services', consulting: 'Consulting',
+      tax_accounting: 'Tax & accounting', tax_services: 'Tax Services', legal: 'Legal services', consulting: 'Consulting',
       cleaning: 'Cleaning', handyman: 'Handyman', childcare: 'Childcare' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Tax & accounting', description: 'Tax preparation and accounting services.', services: [{ name: 'Tax preparation' }, { name: 'Accounting' }] },
@@ -108,7 +108,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     subcategories: { all: 'Tout', restaurants: 'Restaurants', home_cooks: 'Cuisine à domicile', catering: 'Traiteur',
       bakeries: 'Boulangeries', haircuts: 'Coupes de cheveux', beard_care: 'Soin de la barbe', braiding: 'Tresses',
       nails: 'Ongles', makeup: 'Maquillage', auto_repair: 'Réparation auto', detailing: 'Nettoyage auto',
-      tax_accounting: 'Fiscalité et comptabilité', legal: 'Services juridiques', consulting: 'Conseil',
+      tax_accounting: 'Fiscalité et comptabilité', tax_services: 'Services fiscaux', legal: 'Services juridiques', consulting: 'Conseil',
       cleaning: 'Nettoyage', handyman: 'Bricolage', childcare: 'Garde d’enfants' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Fiscalité et comptabilité', description: 'Préparation des impôts et comptabilité.', services: [{ name: 'Préparation des impôts' }, { name: 'Comptabilité' }] },
@@ -138,7 +138,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     subcategories: { all: 'Todos', restaurants: 'Restaurantes', home_cooks: 'Cocineros caseros', catering: 'Catering',
       bakeries: 'Panaderías', haircuts: 'Cortes de pelo', beard_care: 'Cuidado de barba', braiding: 'Trenzas',
       nails: 'Uñas', makeup: 'Maquillaje', auto_repair: 'Reparación de autos', detailing: 'Limpieza de autos',
-      tax_accounting: 'Impuestos y contabilidad', legal: 'Servicios legales', consulting: 'Consultoría',
+      tax_accounting: 'Impuestos y contabilidad', tax_services: 'Servicios tributarios', legal: 'Servicios legales', consulting: 'Consultoría',
       cleaning: 'Limpieza', handyman: 'Reparaciones del hogar', childcare: 'Cuidado infantil' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Impuestos y contabilidad', description: 'Preparación de impuestos y contabilidad.', services: [{ name: 'Preparación de impuestos' }, { name: 'Contabilidad' }] },
@@ -168,7 +168,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     subcategories: { all: 'Todos', restaurants: 'Restaurantes', home_cooks: 'Cozinheiros caseiros', catering: 'Buffet',
       bakeries: 'Padarias', haircuts: 'Cortes de cabelo', beard_care: 'Cuidados com a barba', braiding: 'Tranças',
       nails: 'Unhas', makeup: 'Maquiagem', auto_repair: 'Reparo automotivo', detailing: 'Estética automotiva',
-      tax_accounting: 'Impostos e contabilidade', legal: 'Serviços jurídicos', consulting: 'Consultoria',
+      tax_accounting: 'Impostos e contabilidade', tax_services: 'Serviços fiscais', legal: 'Serviços jurídicos', consulting: 'Consultoria',
       cleaning: 'Limpeza', handyman: 'Reparos domésticos', childcare: 'Cuidados infantis' },
     details: {
       'demo-ramsha': { name: 'Ramsha Corp', subcategory: 'Impostos e contabilidade', description: 'Preparação de impostos e contabilidade.', services: [{ name: 'Preparação de impostos' }, { name: 'Contabilidade' }] },

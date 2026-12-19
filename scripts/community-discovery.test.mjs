@@ -24,6 +24,7 @@ test('category, city and search filters combine immediately without changing the
   assert.ok(communitySubcategories.food.includes('home_cooks'));
   assert.ok(communitySubcategories.food.includes('catering'));
   assert.ok(communitySubcategories.food.includes('bakeries'));
+  assert.ok(communitySubcategories.professional.includes('tax_services'));
   assert.deepEqual(filterCommunityProfiles(profiles, { category: 'food' }).map((profile) => profile.id), ['demo-cook']);
   assert.deepEqual(filterCommunityProfiles(profiles, { category: 'food', subcategory: 'home_cooks' }).map((profile) => profile.id), ['demo-cook']);
   assert.deepEqual(filterCommunityProfiles(profiles, { category: 'food', subcategory: 'restaurants' }), []);

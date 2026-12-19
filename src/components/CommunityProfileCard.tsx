@@ -13,7 +13,7 @@ export function CommunityProfileCard({ profile, category, demoLabel, onPress }: 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${profile.name}. ${category}. ${profile.city}, ${profile.state}${profile.publicationStatus === 'demo' ? `. ${demoLabel}` : ''}`}
+      accessibilityLabel={`${profile.businessName || profile.name}${profile.businessName ? `. ${profile.name}` : ''}. ${category}. ${profile.city}, ${profile.state}${profile.publicationStatus === 'demo' ? `. ${demoLabel}` : ''}`}
       onPress={onPress}
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
       <View style={styles.photo}>
@@ -26,7 +26,7 @@ export function CommunityProfileCard({ profile, category, demoLabel, onPress }: 
       </View>
       <View style={styles.content}>
         <View style={styles.titleRow}>
-          <Text style={styles.name}>{profile.name}</Text>
+          <Text style={styles.name}>{profile.businessName || profile.name}</Text>
           {profile.publicationStatus === 'demo' ? <Text style={styles.demoBadge}>{demoLabel}</Text> : null}
         </View>
         <Text style={styles.category}>{category} · {profile.subcategory}</Text>

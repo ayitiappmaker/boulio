@@ -1,7 +1,7 @@
 export type CommunityCategory = 'all' | 'food' | 'barbers' | 'beauty' | 'automotive' | 'professional' | 'other';
 export type CommunitySubcategory = 'all' | 'restaurants' | 'home_cooks' | 'catering' | 'bakeries'
   | 'haircuts' | 'beard_care' | 'braiding' | 'nails' | 'makeup' | 'auto_repair' | 'detailing'
-  | 'tax_accounting' | 'legal' | 'consulting' | 'cleaning' | 'handyman' | 'childcare';
+  | 'tax_accounting' | 'tax_services' | 'legal' | 'consulting' | 'cleaning' | 'handyman' | 'childcare';
 
 export type CommunityProfile = {
   id: string;
@@ -37,7 +37,7 @@ export const communitySubcategories: Record<CommunityCategory, readonly Communit
   barbers: ['haircuts', 'beard_care'],
   beauty: ['braiding', 'nails', 'makeup'],
   automotive: ['auto_repair', 'detailing'],
-  professional: ['tax_accounting', 'legal', 'consulting'],
+  professional: ['tax_accounting', 'tax_services', 'legal', 'consulting'],
   other: ['cleaning', 'handyman', 'childcare'],
 };
 
