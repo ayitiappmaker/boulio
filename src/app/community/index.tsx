@@ -39,9 +39,9 @@ function DiscoveryScreen() {
     }).catch(() => { if (active) setLoadState('error'); });
     return () => { active = false; };
   }, []);
-  const profiles = useMemo(() => [...published, ...getCommunityProfiles()].map((profile) =>
+  const profiles = useMemo(() => (loadState === 'ready' && published.length === 0 ? getCommunityProfiles() : published).map((profile) =>
     profile.publicationStatus === 'demo' ? localizeCommunityProfile(profile, language) :
-      { ...profile, subcategory: copy.subcategories[profile.subcategoryKey] }), [published, language, copy]);
+      { ...profile, subcategory: copy.subcategories[profile.subcategoryKey] }), [published, loadState, language, copy]);
   const cities = useMemo(() => ['all', ...new Set(profiles.map((profile) => profile.city))], [profiles]);
   const visibleProfiles = useMemo(() => filterCommunityProfiles(profiles, { city, category, subcategory, search }),
     [profiles, city, category, subcategory, search]);

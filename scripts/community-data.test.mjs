@@ -13,7 +13,7 @@ vm.runInNewContext(compiled, { module, exports: module.exports, require(path) {
   if (path === './communityDiscovery') return {
     communityCategories: ['all','food','barbers','beauty','automotive','professional','other'],
     communitySubcategories: { food: ['home_cooks'], barbers: ['haircuts'], beauty: ['braiding'],
-      automotive: ['auto_repair'], professional: ['tax_accounting'], other: ['cleaning'] },
+      automotive: ['auto_repair'], professional: ['tax_accounting', 'tax_services'], other: ['cleaning'] },
   };
   throw new Error(path);
 } });
@@ -42,6 +42,18 @@ test('published discovery preserves city, category and contact data and excludes
   assert.equal(filterCommunityProfiles(result, { category: 'barbers', city: 'Evansville' }).length, 0);
   assert.deepEqual(db.calls.find((call) => call[0] === 'eq'), ['eq', 'publication_status', 'published']);
   assert.equal(mapCommunityProfile({ ...row, category: 'other', subcategory: 'home_cooks' }), null);
+});
+
+test('tax-services listing maps professional and business names independently', () => {
+  const profile = mapCommunityProfile({ ...row, category: 'professional', subcategory: 'tax_services',
+    professional_name: 'Pilot Professional', business_name: 'Pilot Business', photo_url: 'https://example.com/photo.webp' });
+  assert.equal(profile?.businessName, 'Pilot Business');
+  assert.equal(profile?.name, 'Pilot Professional');
+  assert.equal(profile?.subcategoryKey, 'tax_services');
+  assert.equal(filterCommunityProfiles([profile], { category: 'professional', subcategory: 'tax_services', city: 'Evansville' }).length, 1);
+  assert.deepEqual(getCommunityProfileActions({ ...profile, website: 'https://example.com' }), {
+    call: null, whatsapp: null, website: 'https://example.com', share: null,
+  });
 });
 
 test('published contact destinations are validated before use', () => {

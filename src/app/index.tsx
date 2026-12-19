@@ -337,7 +337,7 @@ export default function HomeScreen() {
           <View style={styles.featuredSection}>
             <Text style={styles.savedTitle}>{communityCopy[language].featured}</Text>
             {featuredProfiles.map((profile) => (
-              <CommunityProfileCard key={profile.id} profile={profile}
+              <CommunityProfileCard key={profile.id} profile={{ ...profile, subcategory: communityCopy[language].subcategories[profile.subcategoryKey] }}
                 category={communityCopy[language].categories[profile.category]}
                 demoLabel={communityCopy[language].demoBadge} onPress={() => router.push({
                   pathname: '/community/[id]', params: { id: profile.id },
