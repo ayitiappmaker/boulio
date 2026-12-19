@@ -156,7 +156,7 @@ Deno.serve(async (request) => {
 
     // Check supplier configuration before reserving credit.
     try {
-      getCommercialDtoneConfig();
+      getCommercialDtoneConfig("preproduction");
     } catch {
       return errorResponse(
         503, "SUPPLIER_UNAVAILABLE"
@@ -234,14 +234,21 @@ Deno.serve(async (request) => {
       throw new Error("INVALID_PREPARATION_RESPONSE");
     }
 
+    if (prepared.supplier_environment !== "preproduction") {
+      throw new Error("COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
+    }
+
+    const environment = prepared.supplier_environment;
+
     const result = await executePreparedCommercialSale(
       prepared,
       {
-        submit: submitCommercialDtone,
+        submit: (payload) =>
+          submitCommercialDtone(payload, environment),
 
         lookup: async (externalId) => {
           const response =
-            await lookupCommercialDtone(externalId);
+            await lookupCommercialDtone(externalId, environment);
 
           return interpretSupplierLookup({
             httpStatus: response.httpStatus,

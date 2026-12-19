@@ -182,11 +182,14 @@ Deno.serve(async (request) => {
       return fail(409, "COMMERCIAL_RECOVERY_NOT_ALLOWED");
     }
 
-    getCommercialDtoneConfig();
+    getCommercialDtoneConfig(sale.supplier_environment);
 
     const result = await recoverCommercialSale(sale, {
       lookup: async (externalId) => {
-        const lookup = await lookupCommercialDtone(externalId);
+        const lookup = await lookupCommercialDtone(
+            externalId,
+            sale.supplier_environment as "preproduction",
+          );
 
         return interpretSupplierLookup({
           httpStatus: lookup.httpStatus,

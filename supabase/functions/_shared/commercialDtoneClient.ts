@@ -6,12 +6,14 @@ import {
 
 import {
   getCommercialDtoneConfig,
+  type CommercialSupplierEnvironment,
 } from "./commercialDtoneConfig.ts";
 
 export async function submitCommercialDtone(
   payload: DtOnePayload,
+  environment: CommercialSupplierEnvironment,
 ) {
-  const config = getCommercialDtoneConfig();
+  const config = getCommercialDtoneConfig(environment);
 
   return await callDtOne(
     payload,
@@ -22,8 +24,9 @@ export async function submitCommercialDtone(
 
 export async function lookupCommercialDtone(
   externalId: string,
+  environment: CommercialSupplierEnvironment,
 ) {
-  const config = getCommercialDtoneConfig();
+  const config = getCommercialDtoneConfig(environment);
 
   return await callDtOneStatusLookup(
     externalId,

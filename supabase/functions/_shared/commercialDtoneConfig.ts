@@ -29,7 +29,24 @@ export function assertCommercialDtoneConfig(
   return config;
 }
 
-export function getCommercialDtoneConfig(): DtOneConfigOk {
+export type CommercialSupplierEnvironment =
+  "preproduction" | "production";
+
+export function getCommercialDtoneConfig(
+  environment: CommercialSupplierEnvironment = "preproduction",
+): DtOneConfigOk {
+  if (environment === "production") {
+    throw new Error(
+      "COMMERCIAL_PRODUCTION_SUPPLIER_NOT_VERIFIED",
+    );
+  }
+
+  if (environment !== "preproduction") {
+    throw new Error(
+      "COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED",
+    );
+  }
+
   const config = getDtoneConfig();
 
   if (!config.ok) {
