@@ -13,6 +13,15 @@ export type CommunityProfile = {
   city: string;
   state: string;
   photoUri?: string;
+  businessName?: string;
+  serviceArea?: string;
+  about?: string;
+  services?: { name: string; price?: string }[];
+  languagesSpoken?: ('ht' | 'en' | 'fr' | 'es' | 'pt')[];
+  phone?: string;
+  whatsapp?: string;
+  website?: string;
+  shareUrl?: string;
   publicationStatus: 'demo' | 'published';
 };
 
@@ -49,19 +58,42 @@ export const communityCategoryIcons = {
 // Development-only examples. Never expose these as published sellers.
 const developmentProfiles: CommunityProfile[] = [
   { id: 'demo-ramsha', name: 'Ramsha Corp', category: 'professional', subcategoryKey: 'tax_accounting', subcategory: 'Tax & accounting',
-    description: 'Tax preparation and accounting services.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
+    description: 'Tax preparation and accounting services.', city: 'Evansville', state: 'IN',
+    languagesSpoken: ['en'], publicationStatus: 'demo' },
   { id: 'demo-barber', name: 'Independent barber', category: 'barbers', subcategoryKey: 'haircuts', subcategory: 'Haircuts',
-    description: 'Haircuts and beard care.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
+    description: 'Haircuts and beard care.', city: 'Evansville', state: 'IN',
+    languagesSpoken: ['en'], publicationStatus: 'demo' },
   { id: 'demo-cook', name: 'Home cook', category: 'food', subcategoryKey: 'home_cooks', subcategory: 'Home cooking',
-    description: 'Home-style meals for local pickup.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
+    description: 'Home-style meals for local pickup.', city: 'Evansville', state: 'IN',
+    languagesSpoken: ['ht', 'en'], publicationStatus: 'demo' },
   { id: 'demo-mechanic', name: 'Independent mechanic', category: 'automotive', subcategoryKey: 'auto_repair', subcategory: 'Auto repair',
-    description: 'Routine car maintenance and repairs.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
+    description: 'Routine car maintenance and repairs.', city: 'Evansville', state: 'IN',
+    languagesSpoken: ['en'], publicationStatus: 'demo' },
   { id: 'demo-braider', name: 'Hair braider', category: 'beauty', subcategoryKey: 'braiding', subcategory: 'Braiding',
-    description: 'Hair braiding by appointment.', city: 'Evansville', state: 'IN', publicationStatus: 'demo' },
+    description: 'Hair braiding by appointment.', city: 'Evansville', state: 'IN',
+    languagesSpoken: ['ht', 'en'], publicationStatus: 'demo' },
 ];
 
 export function getCommunityProfiles(isDevelopment = COMMUNITY_DEMO_ENABLED): CommunityProfile[] {
   return isDevelopment ? developmentProfiles : [];
+}
+
+export function getCommunityProfileById(id: string | string[] | undefined, isDevelopment = COMMUNITY_DEMO_ENABLED): CommunityProfile | null {
+  if (typeof id !== 'string' || !id || id.length > 100) return null;
+  return getCommunityProfiles(isDevelopment).find((profile) => profile.id === id) ?? null;
+}
+
+export function getCommunityProfileActions(profile: CommunityProfile) {
+  if (profile.publicationStatus !== 'published') return { call: null, whatsapp: null, website: null, share: null };
+  const phone = profile.phone?.replace(/[^\d+]/g, '');
+  const whatsapp = profile.whatsapp?.replace(/\D/g, '');
+  const publicUrl = (value?: string) => value && /^https:\/\/[^\s]+$/i.test(value) ? value : null;
+  return {
+    call: phone && /^\+?\d{7,15}$/.test(phone) ? `tel:${phone}` : null,
+    whatsapp: whatsapp && /^\d{7,15}$/.test(whatsapp) ? `https://wa.me/${whatsapp}` : null,
+    website: publicUrl(profile.website),
+    share: publicUrl(profile.shareUrl),
+  };
 }
 
 export function getPublishedFeaturedProfiles(profiles: CommunityProfile[]): CommunityProfile[] {
