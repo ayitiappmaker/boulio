@@ -33,8 +33,13 @@ export async function prepareCommercialFundingPayment(
   });
 
   if (
-    input.environment !== 'test' ||
-    !input.stripeSecretKey.startsWith('sk_test_')
+    (
+      input.environment !== 'test' &&
+      input.environment !== 'live'
+    ) ||
+    !input.stripeSecretKey.startsWith(
+      input.environment === 'live' ? 'sk_live_' : 'sk_test_'
+    )
   ) {
     return fail(403, 'COMMERCIAL_FUNDING_NOT_ENABLED');
   }
@@ -52,6 +57,33 @@ export async function prepareCommercialFundingPayment(
     apikey: input.serviceRoleKey,
     Authorization: `Bearer ${input.serviceRoleKey}`,
     'Content-Type': 'application/json',
+  };
+
+  const authorizePayment = async () => {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/rpc/commercial_funding_payment_authorized`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          p_environment: input.environment,
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      return fail(503, 'FUNDING_AUTHORIZATION_UNAVAILABLE');
+    }
+
+    const authorized = await response.json();
+
+    if (authorized === true) return null;
+
+    if (authorized === false) {
+      return fail(403, 'COMMERCIAL_FUNDING_NOT_ENABLED');
+    }
+
+    return fail(503, 'FUNDING_AUTHORIZATION_UNAVAILABLE');
   };
 
   try {
@@ -91,7 +123,7 @@ export async function prepareCommercialFundingPayment(
     }
 
     if (
-      funding.stripe_environment !== 'test' ||
+      funding.stripe_environment !== input.environment ||
       funding.currency !== 'USD' ||
       funding.fee_cents !== 0 ||
       funding.total_cents !== funding.credit_cents ||
@@ -180,6 +212,10 @@ export async function prepareCommercialFundingPayment(
         return fail(409, 'FUNDING_RECONCILIATION_REQUIRED');
       }
 
+      const authorization = await authorizePayment();
+
+      if (authorization) return authorization;
+
       const params = new URLSearchParams({
         amount: String(funding.total_cents),
         currency: 'usd',
@@ -188,7 +224,7 @@ export async function prepareCommercialFundingPayment(
         'metadata[target_id]': funding.id,
         'metadata[account_id]': funding.account_id,
         'metadata[user_id]': funding.created_by,
-        'metadata[environment]': 'test',
+        'metadata[environment]': input.environment,
       });
 
       stripeResponse = await fetch(
@@ -220,14 +256,14 @@ export async function prepareCommercialFundingPayment(
         funding.stripe_payment_intent_id &&
         intent.id !== funding.stripe_payment_intent_id
       ) ||
-      intent.livemode !== false ||
+      intent.livemode !== (input.environment === 'live') ||
       intent.amount !== funding.total_cents ||
       intent.currency !== 'usd' ||
       intent.metadata?.target_type !== 'commercial_funding' ||
       intent.metadata?.target_id !== funding.id ||
       intent.metadata?.account_id !== funding.account_id ||
       intent.metadata?.user_id !== funding.created_by ||
-      intent.metadata?.environment !== 'test'
+      intent.metadata?.environment !== input.environment
     ) {
       return fail(409, 'FUNDING_PAYMENT_MISMATCH');
     }
@@ -274,6 +310,10 @@ export async function prepareCommercialFundingPayment(
     ) {
       return fail(409, 'FUNDING_PAYMENT_NOT_AVAILABLE');
     }
+
+    const authorization = await authorizePayment();
+
+    if (authorization) return authorization;
 
     return {
       httpStatus: 200,

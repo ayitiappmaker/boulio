@@ -55,6 +55,11 @@ let checks = 0;
 let denyOwner = false;
 let bindingFails = false;
 
+let expectedEnvironment: 'test' | 'live' = 'test';
+
+let authorizationResults:
+  (boolean | 'unavailable' | 'invalid')[] = [];
+
 function pass(label: string) {
   checks++;
   console.log('PASS:', label);
@@ -86,6 +91,16 @@ globalThis.fetch = async (url, options) => {
 
       assert.equal(params.get('amount'), '10000');
       assert.equal(params.get('currency'), 'usd');
+
+      assert.equal(
+        params.get('metadata[environment]'),
+        expectedEnvironment
+      );
+
+      assert.equal(
+        headers.get('Authorization'),
+        `Bearer sk_${expectedEnvironment}_synthetic`
+      );
       assert.equal(params.get('metadata[target_type]'), 'commercial_funding');
       assert.equal(params.get('metadata[target_id]'), fundingId);
       assert.equal(
@@ -95,6 +110,27 @@ globalThis.fetch = async (url, options) => {
     }
 
     return Response.json(intent);
+  }
+
+  if (address.includes(
+    '/rpc/commercial_funding_payment_authorized'
+  )) {
+    const payload = JSON.parse(String(options?.body));
+
+    assert.equal(options?.method, 'POST');
+    assert.equal(payload.p_environment, expectedEnvironment);
+
+    const authorization = authorizationResults.shift() ?? true;
+
+    if (authorization === 'unavailable') {
+      return Response.json({}, { status: 503 });
+    }
+
+    if (authorization === 'invalid') {
+      return Response.json({ authorized: true });
+    }
+
+    return Response.json(authorization);
   }
 
   if (address.includes('/rpc/commercial_bind_funding_intent')) {
@@ -134,7 +170,7 @@ try {
 
   assert.equal(result.httpStatus, 403);
   assert.equal(stripeCalls, 2);
-  pass('live commercial funding rejected');
+  pass('live environment with test credentials rejected');
 
   denyOwner = true;
 
@@ -216,7 +252,114 @@ try {
   assert.equal(stripeCalls, previousCalls);
   pass('expired unbound funding cannot create another PaymentIntent');
 
-  console.log(`COMMERCIAL_PAYMENT_TESTS: ${checks}/12 PASSED`);
+  funding.created_at = new Date().toISOString();
+  funding.stripe_payment_intent_id = null;
+  intent.status = 'requires_payment_method';
+
+  const liveInput = {
+    ...input,
+    environment: 'live' as const,
+    stripeSecretKey: 'sk_live_synthetic',
+  };
+
+  const beforeStripe = stripeCalls;
+  const beforeCreates = stripeCreates;
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.body.code, 'INVALID_FUNDING_RECORD');
+  assert.equal(stripeCalls, beforeStripe);
+
+  pass('live payment cannot use sandbox funding record');
+
+  expectedEnvironment = 'live';
+  funding.stripe_environment = 'live';
+  intent.livemode = true;
+  intent.metadata.environment = 'live';
+
+  authorizationResults = [false];
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.httpStatus, 403);
+  assert.equal(
+    result.body.code,
+    'COMMERCIAL_FUNDING_NOT_ENABLED'
+  );
+  assert.equal(stripeCalls, beforeStripe);
+  assert.equal(stripeCreates, beforeCreates);
+
+  pass('disabled live funding cannot create PaymentIntent');
+
+  authorizationResults = ['unavailable'];
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.httpStatus, 503);
+  assert.equal(stripeCalls, beforeStripe);
+
+  pass('unavailable authorization fails closed');
+
+  authorizationResults = ['invalid'];
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.httpStatus, 503);
+  assert.equal(stripeCalls, beforeStripe);
+
+  pass('invalid authorization response fails closed');
+
+  authorizationResults = [true, true];
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.body.code, 'FUNDING_PAYMENT_READY');
+  assert.equal(stripeCreates, beforeCreates + 1);
+  assert.equal(authorizationResults.length, 0);
+
+  pass('authorized synthetic live payment uses correct environment');
+
+  authorizationResults = [false];
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.httpStatus, 403);
+  assert.equal('client_secret' in result.body, false);
+  assert.equal(stripeCreates, beforeCreates + 1);
+
+  pass('shutdown withholds existing unpaid intent client secret');
+
+  for (const status of ['processing', 'succeeded']) {
+    intent.status = status;
+    authorizationResults = [false];
+
+    result = await prepareCommercialFundingPayment(liveInput);
+
+    assert.equal(result.body.code, 'FUNDING_PAYMENT_PROCESSING');
+    assert.equal('client_secret' in result.body, false);
+    assert.equal(stripeCreates, beforeCreates + 1);
+    assert.equal(authorizationResults.length, 1);
+  }
+
+  pass('existing financial obligations recover during shutdown');
+
+  funding.stripe_payment_intent_id = null;
+  intent.status = 'requires_payment_method';
+
+  authorizationResults = [true, false];
+
+  result = await prepareCommercialFundingPayment(liveInput);
+
+  assert.equal(result.httpStatus, 403);
+  assert.equal('client_secret' in result.body, false);
+  assert.equal(stripeCreates, beforeCreates + 2);
+  assert.equal(funding.stripe_payment_intent_id, intent.id);
+  assert.equal(authorizationResults.length, 0);
+
+  pass('shutdown between creation and response withholds client secret');
+
+  assert.equal(checks, 20);
+  console.log(`COMMERCIAL_PAYMENT_TESTS: ${checks}/20 PASSED`);
 } finally {
   globalThis.fetch = originalFetch;
 }
