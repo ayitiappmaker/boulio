@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
 import { CommunityProfileCard } from '@/components/CommunityProfileCard';
@@ -8,7 +8,7 @@ import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/
 import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
 import { COMMUNITY_DEMO_ENABLED, changeCommunityCategory, communityCategories, communityCategoryIcons,
   communitySubcategories, filterCommunityProfiles, getCommunityProfiles,
-  type CommunityCategory, type CommunityProfile, type CommunitySubcategory } from '@/lib/communityDiscovery';
+  type CommunityCategory, type CommunitySubcategory } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
 
 export default function CommunityScreen() {
@@ -16,6 +16,7 @@ export default function CommunityScreen() {
 }
 
 function DiscoveryScreen() {
+  const router = useRouter();
   const { height } = useWindowDimensions();
   const language = useLanguage();
   const copy = communityCopy[language];
@@ -27,7 +28,6 @@ function DiscoveryScreen() {
   const [draftSubcategory, setDraftSubcategory] = useState<CommunitySubcategory>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [selectedProfile, setSelectedProfile] = useState<CommunityProfile | null>(null);
   const profiles = useMemo(() => getCommunityProfiles().map((profile) => localizeCommunityProfile(profile, language)), [language]);
   const cities = useMemo(() => ['all', ...new Set(profiles.map((profile) => profile.city))], [profiles]);
   const visibleProfiles = useMemo(() => filterCommunityProfiles(profiles, { city, category, subcategory, search }),
@@ -89,7 +89,9 @@ function DiscoveryScreen() {
             <View style={styles.list}>
               {visibleProfiles.map((profile) => (
                 <CommunityProfileCard key={profile.id} profile={profile} category={copy.categories[profile.category]}
-                  demoLabel={copy.demoBadge} onPress={() => setSelectedProfile(profile)} />
+                  demoLabel={copy.demoBadge} onPress={() => router.push({
+                    pathname: '/community/[id]', params: { id: profile.id },
+                  })} />
               ))}
             </View>
           ) : (
@@ -174,24 +176,6 @@ function DiscoveryScreen() {
         </View>
       </Modal>
 
-      <Modal visible={selectedProfile !== null} transparent animationType="fade" onRequestClose={() => setSelectedProfile(null)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            {selectedProfile ? (
-              <>
-                <Text style={styles.demoNotice}>{copy.demoNotice}</Text>
-                <Text style={styles.modalTitle}>{selectedProfile.name}</Text>
-                <Text style={styles.detailCategory}>{copy.categories[selectedProfile.category]} · {selectedProfile.subcategory}</Text>
-                <Text style={styles.detailText}>{selectedProfile.description}</Text>
-                <Text style={styles.detailText}>{selectedProfile.city}, {selectedProfile.state}</Text>
-              </>
-            ) : null}
-            <Pressable accessibilityRole="button" onPress={() => setSelectedProfile(null)} style={styles.modalClose}>
-              <Text style={styles.modalCloseText}>{copy.close}</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -261,6 +245,4 @@ const styles = StyleSheet.create({
   modalOptionSelected: { color: Colors.light.primary },
   modalClose: { minHeight: Layout.minTouchTarget, justifyContent: 'center', alignSelf: 'flex-end' },
   modalCloseText: { fontFamily: Fonts.medium, fontSize: 15, lineHeight: 21, color: Colors.light.primary },
-  detailCategory: { fontFamily: Fonts.medium, fontSize: 14, lineHeight: 20, color: Colors.light.primary },
-  detailText: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 22, color: Colors.light.textSecondary },
 });
