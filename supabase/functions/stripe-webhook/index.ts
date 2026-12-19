@@ -23,6 +23,7 @@ import {
   evaluateTopupCheckoutCompleted,
   evaluateTopupPaymentIntentSucceeded,
   parseExpectedLivemode,
+  stripeKeyMatchesExpectedMode,
   usdToCents,
   verifyStripeSignature,
 } from '../_shared/paymentIntegrity.ts';
@@ -185,8 +186,7 @@ Deno.serve(async (req) => {
     event.type !== 'refund.updated'
   ) {
     if (
-      stripeEnvironment !== 'test' ||
-      metadata.environment !== 'test'
+      metadata.environment !== stripeEnvironment
     ) {
       return jsonResponse(
         400,
@@ -200,7 +200,8 @@ Deno.serve(async (req) => {
         baseUrl,
         serviceRoleKey,
         eventObject,
-        metadata
+        metadata,
+        stripeEnvironment
       );
     }
 
@@ -209,7 +210,8 @@ Deno.serve(async (req) => {
         baseUrl,
         serviceRoleKey,
         eventObject,
-        metadata
+        metadata,
+        stripeEnvironment
       );
     }
 
@@ -252,7 +254,8 @@ Deno.serve(async (req) => {
       event.type,
       eventObject,
       metadata,
-      typeof event.created === 'number' ? event.created : null
+      typeof event.created === 'number' ? event.created : null,
+      stripeEnvironment
     );
   }
 
@@ -552,10 +555,21 @@ async function handleStripeRefundEvent(
   eventType: string,
   eventObject: StripeEventObject,
   metadata: Record<string, string>,
-  stripeEventCreated: number | null
+  stripeEventCreated: number | null,
+  stripeEnvironment: 'test' | 'live'
 ) {
   if (!eventId) {
     return jsonResponse(400, { ok: false, code: 'INVALID_STRIPE_EVENT' }, corsHeaders);
+  }
+
+  if (
+    eventObject.livemode !== (stripeEnvironment === 'live')
+  ) {
+    return jsonResponse(
+      503,
+      { ok: false, code: 'REFUND_EVENT_MODE_MISMATCH' },
+      corsHeaders
+    );
   }
 
   if (eventType === 'refund.created' || eventType === 'refund.updated') {
@@ -580,7 +594,7 @@ async function handleStripeRefundEvent(
       baseUrl,
       serviceRoleKey,
       paymentIntentId,
-      eventObject.livemode
+      stripeEnvironment
     );
 
   if (!commercialLookup.ok) {
@@ -610,7 +624,9 @@ async function handleStripeRefundEvent(
       (metadata.target_type &&
        metadata.target_type !== 'commercial_funding') ||
       (metadata.target_id &&
-       metadata.target_id !== commercialFunding.id)
+       metadata.target_id !== commercialFunding.id) ||
+      (metadata.environment &&
+       metadata.environment !== stripeEnvironment)
     )
   ) {
     return jsonResponse(
@@ -651,7 +667,13 @@ async function handleStripeRefundEvent(
   if (!entries.ok && entries.incomplete) {
     const stripeSecretKey = Deno.env.get('STRIPE_SECRET_KEY')?.trim() ?? '';
     const chargeId = normalizeChargeId(eventObject);
-    if (stripeSecretKey && chargeId) {
+    if (
+      chargeId &&
+      stripeKeyMatchesExpectedMode(
+        stripeSecretKey,
+        stripeEnvironment === 'live'
+      )
+    ) {
       const fetched = await fetchStripeRefundsForCharge({
         stripeSecretKey,
         chargeId,
@@ -702,8 +724,8 @@ async function handleStripeRefundEvent(
 
   if (commercialFunding) {
     if (
-      commercialFunding.stripe_environment !== 'test' ||
-      eventObject.livemode !== false ||
+      commercialFunding.stripe_environment !== stripeEnvironment ||
+      eventObject.livemode !== (stripeEnvironment === 'live') ||
       eventObject.currency !== 'usd'
     ) {
       return jsonResponse(
@@ -749,7 +771,7 @@ async function handleStripeRefundEvent(
           p_payment_intent_id: entry.paymentIntentId,
           p_amount_cents: entry.amountCents,
           p_currency: 'usd',
-          p_environment: 'test',
+          p_environment: stripeEnvironment,
         }
       );
 
@@ -992,7 +1014,8 @@ async function handleCommercialFundingSucceeded(
   baseUrl: string,
   serviceRoleKey: string,
   eventObject: StripeEventObject,
-  metadata: Record<string, string>
+  metadata: Record<string, string>,
+  stripeEnvironment: 'test' | 'live'
 ) {
   const uuidPattern =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1006,7 +1029,7 @@ async function handleCommercialFundingSucceeded(
 
   if (
     eventObject.status !== 'succeeded' ||
-    eventObject.livemode !== false ||
+    eventObject.livemode !== (stripeEnvironment === 'live') ||
     eventObject.currency !== 'usd' ||
     typeof amount !== 'number' ||
     !Number.isSafeInteger(amount) ||
@@ -1035,7 +1058,7 @@ async function handleCommercialFundingSucceeded(
       p_payment_intent_id: intentId,
       p_amount_cents: amountReceived,
       p_currency: 'usd',
-      p_environment: 'test',
+      p_environment: stripeEnvironment,
     }
   );
 
@@ -1063,7 +1086,7 @@ async function fetchCommercialFundingByPaymentIntent(
   baseUrl: string,
   serviceRoleKey: string,
   paymentIntentId: string,
-  livemode: boolean | undefined
+  stripeEnvironment: 'test' | 'live'
 ): Promise<
   | {
       ok: true;
@@ -1074,19 +1097,9 @@ async function fetchCommercialFundingByPaymentIntent(
     }
   | { ok: false }
 > {
-  if (typeof livemode !== 'boolean') {
-    return { ok: false };
-  }
-
-  // Commercial funding is not enabled in live mode.
-  if (livemode) {
-    return { ok: true, funding: null };
-  }
-
   try {
     const query = new URLSearchParams({
       stripe_payment_intent_id: `eq.${paymentIntentId}`,
-      stripe_environment: 'eq.test',
       select: 'id,stripe_environment',
       limit: '2',
     });
@@ -1106,9 +1119,21 @@ async function fetchCommercialFundingByPaymentIntent(
       return { ok: false };
     }
 
+    const funding = rows[0] ?? null;
+
+    if (
+      funding &&
+      (
+        typeof funding.id !== 'string' ||
+        funding.stripe_environment !== stripeEnvironment
+      )
+    ) {
+      return { ok: false };
+    }
+
     return {
       ok: true,
-      funding: rows[0] ?? null,
+      funding,
     };
   } catch {
     return { ok: false };
@@ -1123,7 +1148,7 @@ async function handleCommercialFundingDispute(
   metadata: Record<string, string>,
   eventId: string | null,
   eventCreated: number | null,
-  environment: 'test' | 'live'
+  stripeEnvironment: 'test' | 'live'
 ) {
   const respond = (status: number, code: string) =>
     jsonResponse(
@@ -1132,11 +1157,11 @@ async function handleCommercialFundingDispute(
       corsHeaders
     );
 
-  // Commercial funding remains disabled in live mode.
-  if (environment !== 'test') {
-    return metadata.target_type === 'commercial_funding'
-      ? respond(503, 'COMMERCIAL_FUNDING_NOT_ENABLED')
-      : respond(200, 'IGNORED');
+  if (
+    eventObject.livemode !== undefined &&
+    eventObject.livemode !== (stripeEnvironment === 'live')
+  ) {
+    return respond(503, 'DISPUTE_EVENT_MODE_MISMATCH');
   }
 
   const disputeId = eventObject.id?.trim() ?? '';
@@ -1153,7 +1178,10 @@ async function handleCommercialFundingDispute(
     if (
       !chargeId ||
       !/^ch_[A-Za-z0-9]+$/.test(chargeId) ||
-      !stripeSecretKey.startsWith('sk_test_')
+      !stripeKeyMatchesExpectedMode(
+        stripeSecretKey,
+        stripeEnvironment === 'live'
+      )
     ) {
       return respond(503, 'DISPUTE_PAYMENT_IDENTITY_UNRESOLVED');
     }
@@ -1177,7 +1205,7 @@ async function handleCommercialFundingDispute(
 
       if (
         charge.id !== chargeId ||
-        charge.livemode !== false
+        charge.livemode !== (stripeEnvironment === 'live')
       ) {
         return respond(503, 'DISPUTE_CHARGE_MISMATCH');
       }
@@ -1202,7 +1230,7 @@ async function handleCommercialFundingDispute(
       baseUrl,
       serviceRoleKey,
       paymentIntentId,
-      false
+      stripeEnvironment
     );
 
   if (!lookup.ok) {
@@ -1237,7 +1265,9 @@ async function handleCommercialFundingDispute(
     (metadata.target_type &&
       metadata.target_type !== 'commercial_funding') ||
     (metadata.target_id &&
-      metadata.target_id !== funding.id)
+      metadata.target_id !== funding.id) ||
+    (metadata.environment &&
+      metadata.environment !== stripeEnvironment)
   ) {
     return respond(503, 'DISPUTE_TARGET_CONFLICT');
   }
@@ -1254,7 +1284,7 @@ async function handleCommercialFundingDispute(
     typeof amount !== 'number' ||
     !Number.isSafeInteger(amount) ||
     amount <= 0 ||
-    funding.stripe_environment !== 'test'
+    funding.stripe_environment !== stripeEnvironment
   ) {
     return respond(503, 'INVALID_COMMERCIAL_DISPUTE_EVIDENCE');
   }
@@ -1266,7 +1296,10 @@ async function handleCommercialFundingDispute(
   const stripeSecretKey =
     Deno.env.get('STRIPE_SECRET_KEY')?.trim() ?? '';
 
-  if (!stripeSecretKey.startsWith('sk_test_')) {
+  if (!stripeKeyMatchesExpectedMode(
+        stripeSecretKey,
+        stripeEnvironment === 'live'
+      )) {
     return respond(503, 'DISPUTE_VERIFICATION_UNAVAILABLE');
   }
 
@@ -1295,7 +1328,7 @@ async function handleCommercialFundingDispute(
 
   if (
     currentDispute.id !== disputeId ||
-    currentDispute.livemode !== false ||
+    currentDispute.livemode !== (stripeEnvironment === 'live') ||
     currentDispute.currency !== 'usd' ||
     currentDispute.amount !== amount ||
     normalizePaymentIntentId(currentDispute.payment_intent)
@@ -1338,7 +1371,7 @@ async function handleCommercialFundingDispute(
       p_payment_intent_id: paymentIntentId,
       p_amount_cents: amount,
       p_currency: 'usd',
-      p_environment: 'test',
+      p_environment: stripeEnvironment,
       p_status: status,
     }
   );
@@ -1398,7 +1431,8 @@ async function handleCommercialFundingCanceled(
   baseUrl: string,
   serviceRoleKey: string,
   eventObject: StripeEventObject,
-  metadata: Record<string, string>
+  metadata: Record<string, string>,
+  stripeEnvironment: 'test' | 'live'
 ) {
   const uuidPattern =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1411,7 +1445,7 @@ async function handleCommercialFundingCanceled(
 
   if (
     eventObject.status !== 'canceled' ||
-    eventObject.livemode !== false ||
+    eventObject.livemode !== (stripeEnvironment === 'live') ||
     eventObject.currency !== 'usd' ||
     eventObject.amount_received !== 0 ||
     typeof amount !== 'number' ||
@@ -1423,7 +1457,7 @@ async function handleCommercialFundingCanceled(
     !uuidPattern.test(userId) ||
     !/^pi_[A-Za-z0-9]+$/.test(intentId) ||
     metadata.target_type !== 'commercial_funding' ||
-    metadata.environment !== 'test'
+    metadata.environment !== stripeEnvironment
   ) {
     return jsonResponse(
       400,
@@ -1452,7 +1486,7 @@ async function handleCommercialFundingCanceled(
           p_payment_intent_id: intentId,
           p_amount_cents: amount,
           p_currency: 'USD',
-          p_environment: 'test',
+          p_environment: stripeEnvironment,
         }),
       }
     );
