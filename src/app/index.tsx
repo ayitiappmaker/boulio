@@ -8,7 +8,9 @@ import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
 import { communityCopy } from '@/lib/communityCopy';
-import { COMMUNITY_DEMO_ENABLED, getCommunityProfiles, getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
+import { COMMUNITY_DEMO_ENABLED, getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
+import { listPublishedCommunityProfiles } from '@/lib/communityData';
+import type { CommunityProfile } from '@/lib/communityDiscovery';
 import { type LanguageCode, t, useLanguage } from '@/lib/i18n';
 import { maskPhoneNumber } from '@/lib/maskPhoneNumber';
 import { fetchSavedRecipients, type SavedRecipientRecord } from '@/lib/savedRecipients';
@@ -175,10 +177,19 @@ export default function HomeScreen() {
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(true);
   const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
+  const [communityProfiles, setCommunityProfiles] = useState<CommunityProfile[]>([]);
   const visibleRecipients = savedRecipients;
   const hasSavedRecipients = !savedRecipientsLoading && !savedRecipientsError && visibleRecipients.length > 0;
   const destinations: HomeDestination[] = COMMUNITY_DEMO_ENABLED ? ['airtime', 'results', 'community'] : ['airtime', 'results'];
-  const featuredProfiles = getPublishedFeaturedProfiles(getCommunityProfiles());
+  const featuredProfiles = getPublishedFeaturedProfiles(communityProfiles);
+
+  useFocusEffect(useCallback(() => {
+    if (!COMMUNITY_DEMO_ENABLED) return;
+    let active = true;
+    listPublishedCommunityProfiles().then((items) => { if (active) setCommunityProfiles(items); })
+      .catch(() => { if (active) setCommunityProfiles([]); });
+    return () => { active = false; };
+  }, []));
 
   useFocusEffect(
     useCallback(() => {
@@ -328,7 +339,9 @@ export default function HomeScreen() {
             {featuredProfiles.map((profile) => (
               <CommunityProfileCard key={profile.id} profile={profile}
                 category={communityCopy[language].categories[profile.category]}
-                demoLabel={communityCopy[language].demoBadge} onPress={() => router.push('/community')} />
+                demoLabel={communityCopy[language].demoBadge} onPress={() => router.push({
+                  pathname: '/community/[id]', params: { id: profile.id },
+                })} />
             ))}
           </View>
         ) : null}

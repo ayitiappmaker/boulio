@@ -1,4 +1,5 @@
-import { Image, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
@@ -7,6 +8,7 @@ import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
 import { COMMUNITY_DEMO_ENABLED, getCommunityProfileActions, getCommunityProfileById,
   type CommunityProfile } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
+import { getPublishedCommunityProfile } from '@/lib/communityData';
 
 export default function CommunityProfileScreen() {
   return COMMUNITY_DEMO_ENABLED ? <ProfilePage /> : <Redirect href="/" />;
@@ -17,8 +19,19 @@ function ProfilePage() {
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
   const language = useLanguage();
   const copy = communityCopy[language];
-  const source = getCommunityProfileById(id);
-  const profile = source ? localizeCommunityProfile(source, language) : null;
+  const [published, setPublished] = useState<CommunityProfile | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  useEffect(() => {
+    let active = true;
+    if (typeof id !== 'string' || id.startsWith('demo-')) { setLoadState('ready'); return; }
+    getPublishedCommunityProfile(id).then((item) => {
+      if (active) { setPublished(item); setLoadState('ready'); }
+    }).catch(() => { if (active) setLoadState('error'); });
+    return () => { active = false; };
+  }, [id]);
+  const source = getCommunityProfileById(id) ?? published;
+  const profile = source ? (source.publicationStatus === 'demo' ? localizeCommunityProfile(source, language) :
+    { ...source, subcategory: copy.subcategories[source.subcategoryKey] }) : null;
   const actions = profile ? getCommunityProfileActions(profile) : null;
 
   function goBack() {
@@ -35,6 +48,8 @@ function ProfilePage() {
           <Text style={styles.backText}>{copy.profile.back}</Text>
         </Pressable>
 
+        {loadState === 'loading' && !profile ? <ActivityIndicator accessibilityLabel={copy.loading} color={Colors.light.primary} /> : null}
+        {loadState === 'error' ? <Text style={styles.body}>{copy.loadError}</Text> : null}
         {profile ? (
           <>
             <View style={styles.hero}>
@@ -106,12 +121,12 @@ function ProfilePage() {
               <Text style={styles.reportUnavailable}>{copy.profile.reportUnavailable}</Text>
             </View>
           </>
-        ) : (
+        ) : loadState === 'ready' ? (
           <View style={styles.missing}>
             <Text accessibilityRole="header" style={styles.missingTitle}>{copy.profile.missingTitle}</Text>
             <Text style={styles.body}>{copy.profile.missingDetail}</Text>
           </View>
-        )}
+        ) : null}
       </View>
     </ScrollView>
   );

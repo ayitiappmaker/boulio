@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Redirect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
@@ -10,6 +10,8 @@ import { COMMUNITY_DEMO_ENABLED, changeCommunityCategory, communityCategories, c
   communitySubcategories, filterCommunityProfiles, getCommunityProfiles,
   type CommunityCategory, type CommunitySubcategory } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
+import { listPublishedCommunityProfiles } from '@/lib/communityData';
+import type { CommunityProfile } from '@/lib/communityDiscovery';
 
 export default function CommunityScreen() {
   return COMMUNITY_DEMO_ENABLED ? <DiscoveryScreen /> : <Redirect href="/" />;
@@ -28,7 +30,18 @@ function DiscoveryScreen() {
   const [draftSubcategory, setDraftSubcategory] = useState<CommunitySubcategory>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const profiles = useMemo(() => getCommunityProfiles().map((profile) => localizeCommunityProfile(profile, language)), [language]);
+  const [published, setPublished] = useState<CommunityProfile[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  useEffect(() => {
+    let active = true;
+    listPublishedCommunityProfiles().then((items) => {
+      if (active) { setPublished(items); setLoadState('ready'); }
+    }).catch(() => { if (active) setLoadState('error'); });
+    return () => { active = false; };
+  }, []);
+  const profiles = useMemo(() => [...published, ...getCommunityProfiles()].map((profile) =>
+    profile.publicationStatus === 'demo' ? localizeCommunityProfile(profile, language) :
+      { ...profile, subcategory: copy.subcategories[profile.subcategoryKey] }), [published, language, copy]);
   const cities = useMemo(() => ['all', ...new Set(profiles.map((profile) => profile.city))], [profiles]);
   const visibleProfiles = useMemo(() => filterCommunityProfiles(profiles, { city, category, subcategory, search }),
     [profiles, city, category, subcategory, search]);
@@ -56,7 +69,7 @@ function DiscoveryScreen() {
             <Text style={styles.subheading}>{copy.intro}</Text>
           </View>
 
-          <Text style={styles.demoNotice}>{copy.demoNotice}</Text>
+          {profiles.some((profile) => profile.publicationStatus === 'demo') ? <Text style={styles.demoNotice}>{copy.demoNotice}</Text> : null}
 
           <View style={styles.controls}>
             <Pressable accessibilityRole="button" accessibilityLabel={`${copy.city}: ${city === 'all' ? copy.allCities : city}`}
@@ -85,6 +98,8 @@ function DiscoveryScreen() {
           </View>
           {selectedFilter ? <Text style={styles.selectedFilter}>{copy.filters}: {selectedFilter}</Text> : null}
 
+          {loadState === 'loading' ? <ActivityIndicator accessibilityLabel={copy.loading} color={Colors.light.primary} /> : null}
+          {loadState === 'error' ? <Text style={styles.emptyDetail}>{copy.loadError}</Text> : null}
           {visibleProfiles.length ? (
             <View style={styles.list}>
               {visibleProfiles.map((profile) => (
@@ -94,7 +109,7 @@ function DiscoveryScreen() {
                   })} />
               ))}
             </View>
-          ) : (
+          ) : loadState === 'ready' ? (
             <View style={styles.empty}>
               <SymbolView name={{ ios: 'person.2.slash', android: 'person_search', web: 'person_search' }}
                 size={32} tintColor={Colors.light.primary} style={styles.emptyIcon} />
@@ -105,7 +120,7 @@ function DiscoveryScreen() {
                 <Text style={styles.clearText}>{copy.clearFilters}</Text>
               </Pressable>
             </View>
-          )}
+          ) : null}
         </View>
       </ScrollView>
 
