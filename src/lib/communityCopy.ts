@@ -17,6 +17,8 @@ type CommunityCopy = {
   showResults: string;
   demoNotice: string;
   demoBadge: string;
+  loading: string;
+  loadError: string;
   emptyTitle: string;
   emptyDetail: string;
   clearFilters: string;
@@ -36,6 +38,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     heading: 'Kominote', intro: 'Dekouvri manje, sèvis ak moun nan zòn ou.', city: 'Vil', allCities: 'Tout vil',
     search: 'Chèche moun oswa sèvis', demoNotice: 'Egzanp pou devlopman sèlman. Pwofil sa yo pa piblik.',
     demoBadge: 'EGZANP', emptyTitle: 'Pa gen pwofil pou filtè sa yo',
+    loading: 'Pwofil yo ap chaje…', loadError: 'Nou pa ka chaje pwofil yo kounye a.',
     emptyDetail: 'Eseye yon lòt vil, kategori oswa rechèch.', clearFilters: 'Efase filtè yo', close: 'Fèmen',
     featured: 'Pwofil kominote a',
     categories: { all: 'Tout', food: 'Manje ak traiteur', barbers: 'Babye', beauty: 'Bote',
@@ -57,7 +60,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     profile: { back: 'Tounen', about: 'Konsènan', services: 'Sèvis yo', serviceArea: 'Zòn sèvis',
       languages: 'Lang yo pale', call: 'Rele', whatsapp: 'WhatsApp', share: 'Pataje', website: 'Sit entènèt',
       independentNotice: 'Pwofil endepandan. Boulio pa bay sèvis sa yo.', report: 'Rapòte pwofil sa a',
-      reportUnavailable: 'Rapò yo poko disponib pou pwofil egzanp yo.',
+      reportUnavailable: 'Rapò yo poko disponib.',
       missingTitle: 'Nou pa jwenn pwofil sa a', missingDetail: 'Pwofil la pa disponib.',
       languageNames: { ht: 'Kreyòl Ayisyen', en: 'Anglè', fr: 'Fransè', es: 'Panyòl', pt: 'Pòtigè' } },
   },
@@ -65,6 +68,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     heading: 'Community', intro: 'Discover local food, services and people.', city: 'City', allCities: 'All cities',
     search: 'Search people or services', demoNotice: 'Development examples only. These profiles are not published.',
     demoBadge: 'DEMO', emptyTitle: 'No profiles match these filters',
+    loading: 'Loading profiles…', loadError: 'Profiles are unavailable right now.',
     emptyDetail: 'Try another city, category or search.', clearFilters: 'Clear filters', close: 'Close',
     featured: 'Community profiles',
     categories: { all: 'All', food: 'Food & Catering', barbers: 'Barbers', beauty: 'Beauty',
@@ -86,7 +90,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     profile: { back: 'Back', about: 'About', services: 'Services offered', serviceArea: 'Service area',
       languages: 'Languages spoken', call: 'Call', whatsapp: 'WhatsApp', share: 'Share', website: 'Website',
       independentNotice: 'Independent profile. Boulio does not provide these services.', report: 'Report profile',
-      reportUnavailable: 'Reporting is not available for demonstration profiles.',
+      reportUnavailable: 'Reporting is not available yet.',
       missingTitle: 'Profile not found', missingDetail: 'This profile is unavailable.',
       languageNames: { ht: 'Haitian Creole', en: 'English', fr: 'French', es: 'Spanish', pt: 'Portuguese' } },
   },
@@ -94,6 +98,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     heading: 'Communauté', intro: 'Découvrez les plats, services et personnes près de chez vous.', city: 'Ville', allCities: 'Toutes les villes',
     search: 'Rechercher une personne ou un service', demoNotice: 'Exemples de développement uniquement. Ces profils ne sont pas publiés.',
     demoBadge: 'DÉMO', emptyTitle: 'Aucun profil ne correspond',
+    loading: 'Chargement des profils…', loadError: 'Les profils sont indisponibles pour le moment.',
     emptyDetail: 'Essayez une autre ville, catégorie ou recherche.', clearFilters: 'Effacer les filtres', close: 'Fermer',
     featured: 'Profils de la communauté',
     categories: { all: 'Tout', food: 'Cuisine et traiteur', barbers: 'Barbiers', beauty: 'Beauté',
@@ -115,7 +120,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     profile: { back: 'Retour', about: 'À propos', services: 'Services proposés', serviceArea: 'Zone desservie',
       languages: 'Langues parlées', call: 'Appeler', whatsapp: 'WhatsApp', share: 'Partager', website: 'Site web',
       independentNotice: 'Profil indépendant. Boulio ne fournit pas ces services.', report: 'Signaler ce profil',
-      reportUnavailable: 'Le signalement n’est pas disponible pour les profils de démonstration.',
+      reportUnavailable: 'Le signalement n’est pas encore disponible.',
       missingTitle: 'Profil introuvable', missingDetail: 'Ce profil n’est pas disponible.',
       languageNames: { ht: 'Créole haïtien', en: 'Anglais', fr: 'Français', es: 'Espagnol', pt: 'Portugais' } },
   },
@@ -123,6 +128,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     heading: 'Comunidad', intro: 'Descubre comida, servicios y personas cerca de ti.', city: 'Ciudad', allCities: 'Todas las ciudades',
     search: 'Buscar personas o servicios', demoNotice: 'Ejemplos de desarrollo. Estos perfiles no están publicados.',
     demoBadge: 'DEMO', emptyTitle: 'No hay perfiles que coincidan',
+    loading: 'Cargando perfiles…', loadError: 'Los perfiles no están disponibles ahora.',
     emptyDetail: 'Prueba otra ciudad, categoría o búsqueda.', clearFilters: 'Borrar filtros', close: 'Cerrar',
     featured: 'Perfiles de la comunidad',
     categories: { all: 'Todos', food: 'Comida y catering', barbers: 'Barberos', beauty: 'Belleza',
@@ -144,7 +150,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     profile: { back: 'Volver', about: 'Acerca de', services: 'Servicios ofrecidos', serviceArea: 'Área de servicio',
       languages: 'Idiomas', call: 'Llamar', whatsapp: 'WhatsApp', share: 'Compartir', website: 'Sitio web',
       independentNotice: 'Perfil independiente. Boulio no presta estos servicios.', report: 'Reportar perfil',
-      reportUnavailable: 'Los reportes no están disponibles para perfiles de demostración.',
+      reportUnavailable: 'Los reportes aún no están disponibles.',
       missingTitle: 'Perfil no encontrado', missingDetail: 'Este perfil no está disponible.',
       languageNames: { ht: 'Criollo haitiano', en: 'Inglés', fr: 'Francés', es: 'Español', pt: 'Portugués' } },
   },
@@ -152,6 +158,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     heading: 'Comunidade', intro: 'Descubra comida, serviços e pessoas perto de você.', city: 'Cidade', allCities: 'Todas as cidades',
     search: 'Buscar pessoas ou serviços', demoNotice: 'Exemplos de desenvolvimento. Estes perfis não estão publicados.',
     demoBadge: 'DEMO', emptyTitle: 'Nenhum perfil corresponde aos filtros',
+    loading: 'Carregando perfis…', loadError: 'Os perfis não estão disponíveis agora.',
     emptyDetail: 'Tente outra cidade, categoria ou busca.', clearFilters: 'Limpar filtros', close: 'Fechar',
     featured: 'Perfis da comunidade',
     categories: { all: 'Todos', food: 'Comida e buffet', barbers: 'Barbeiros', beauty: 'Beleza',
@@ -173,7 +180,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     profile: { back: 'Voltar', about: 'Sobre', services: 'Serviços oferecidos', serviceArea: 'Área de atendimento',
       languages: 'Idiomas falados', call: 'Ligar', whatsapp: 'WhatsApp', share: 'Compartilhar', website: 'Site',
       independentNotice: 'Perfil independente. O Boulio não oferece esses serviços.', report: 'Denunciar perfil',
-      reportUnavailable: 'Denúncias não estão disponíveis para perfis de demonstração.',
+      reportUnavailable: 'Denúncias ainda não estão disponíveis.',
       missingTitle: 'Perfil não encontrado', missingDetail: 'Este perfil não está disponível.',
       languageNames: { ht: 'Crioulo haitiano', en: 'Inglês', fr: 'Francês', es: 'Espanhol', pt: 'Português' } },
   },
