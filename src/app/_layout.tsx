@@ -233,11 +233,17 @@ export default function RootLayout() {
                 >
                   <BrandLogo />
                 </Pressable>
-              ) : (
-                <BrandLogo />
-              )}
+              ) : Platform.OS === 'web' ? (
+                <Pressable accessibilityRole="link" accessibilityLabel="Boulio home" onPress={() => void Linking.openURL('https://boulio.app')}>
+                  <BrandLogo />
+                </Pressable>
+              ) : <BrandLogo />}
           </View>
-          {!isBusinessRoute && <View style={styles.headerBalance} />}
+          {!isBusinessRoute && (Platform.OS === 'web' ? (
+            <Pressable accessibilityRole="link" onPress={() => void Linking.openURL('https://boulio.app')} style={styles.headerBalance}>
+              <Text style={styles.websiteLink}>{t('returnToWebsite')}</Text>
+            </Pressable>
+          ) : <View style={styles.headerBalance} />)}
         </View>
 
         <Tabs
@@ -458,6 +464,14 @@ const styles = StyleSheet.create({
   headerBalance: {
     flex: 1,
     minWidth: 0,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  websiteLink: {
+    fontFamily: Fonts.semiBold,
+    fontSize: 12,
+    color: Colors.light.text,
+    textAlign: 'right',
   },
   tabIcon: {
     width: 25,
