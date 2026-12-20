@@ -381,8 +381,7 @@ export default function AdminFulfillmentScreen() {
               <Text selectable style={styles.jsonText}>
                 {JSON.stringify(lastResult, null, 2)}
               </Text>
-              <CommercialOperations />
-      </ScrollView>
+            </ScrollView>
           ) : (
             <Text style={styles.noticeText}>Run an action to inspect the returned JSON here.</Text>
           )}
@@ -419,6 +418,7 @@ export default function AdminFulfillmentScreen() {
             ))}
           </View>
         </View>
+        <CommercialOperations />
       </ScrollView>
 
       <Modal
