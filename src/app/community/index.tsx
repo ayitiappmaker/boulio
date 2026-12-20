@@ -6,15 +6,18 @@ import { SymbolView } from 'expo-symbols';
 import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
-import { COMMUNITY_DEMO_ENABLED, changeCommunityCategory, communityCategories, communityCategoryIcons,
+import { changeCommunityCategory, communityCategories, communityCategoryIcons,
   communitySubcategories, filterCommunityProfiles, getCommunityProfiles,
   type CommunityCategory, type CommunitySubcategory } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
 import { listPublishedCommunityProfiles } from '@/lib/communityData';
 import type { CommunityProfile } from '@/lib/communityDiscovery';
+import { useCommunityAccess } from '@/lib/communityAccess';
 
 export default function CommunityScreen() {
-  return COMMUNITY_DEMO_ENABLED ? <DiscoveryScreen /> : <Redirect href="/" />;
+  const access = useCommunityAccess();
+  if (access === 'checking') return <View style={styles.shell}><ActivityIndicator color={Colors.light.primary} /></View>;
+  return access === 'allowed' ? <DiscoveryScreen /> : <Redirect href="/" />;
 }
 
 function DiscoveryScreen() {

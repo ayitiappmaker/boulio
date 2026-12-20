@@ -9,9 +9,13 @@ import { COMMUNITY_DEMO_ENABLED, getCommunityProfileActions, getCommunityProfile
   type CommunityProfile } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
 import { getPublishedCommunityProfile } from '@/lib/communityData';
+import { checkCommunityBetaEligibility, useCommunityAccess } from '@/lib/communityAccess';
+import { trackAnalyticsEvent } from '@/lib/analytics';
 
 export default function CommunityProfileScreen() {
-  return COMMUNITY_DEMO_ENABLED ? <ProfilePage /> : <Redirect href="/" />;
+  const access = useCommunityAccess();
+  if (access === 'checking') return <View style={styles.shell}><ActivityIndicator color={Colors.light.primary} /></View>;
+  return access === 'allowed' ? <ProfilePage /> : <Redirect href="/" />;
 }
 
 function ProfilePage() {
@@ -33,6 +37,21 @@ function ProfilePage() {
   const profile = source ? (source.publicationStatus === 'demo' ? localizeCommunityProfile(source, language) :
     { ...source, subcategory: copy.subcategories[source.subcategoryKey] }) : null;
   const actions = profile ? getCommunityProfileActions(profile) : null;
+
+  useEffect(() => {
+    if (profile?.publicationStatus === 'published') trackAnalyticsEvent('community_profile_viewed');
+  }, [profile?.id, profile?.publicationStatus]);
+
+  async function openContact(event: 'community_call_clicked' | 'community_whatsapp_clicked' |
+    'community_website_clicked' | 'community_share_clicked', destination: string) {
+    if (!COMMUNITY_DEMO_ENABLED && !await checkCommunityBetaEligibility()) {
+      router.replace('/');
+      return;
+    }
+    trackAnalyticsEvent(event);
+    if (event === 'community_share_clicked') await Share.share({ message: destination });
+    else await Linking.openURL(destination);
+  }
 
   function goBack() {
     if (router.canGoBack()) router.back();
@@ -70,13 +89,13 @@ function ProfilePage() {
             {actions && (actions.call || actions.whatsapp || actions.share) ? (
               <View style={styles.actions}>
                 {actions.call ? <Action label={copy.profile.call} icon={{ ios: 'phone', android: 'call', web: 'call' }}
-                  onPress={() => Linking.openURL(actions.call!)} /> : null}
+                  onPress={() => { void openContact('community_call_clicked', actions.call!); }} /> : null}
                 {actions.whatsapp ? <Action label={copy.profile.whatsapp}
                   icon={{ ios: 'message', android: 'chat', web: 'chat' }}
-                  onPress={() => Linking.openURL(actions.whatsapp!)} /> : null}
+                  onPress={() => { void openContact('community_whatsapp_clicked', actions.whatsapp!); }} /> : null}
                 {actions.share ? <Action label={copy.profile.share}
                   icon={{ ios: 'square.and.arrow.up', android: 'share', web: 'share' }}
-                  onPress={() => Share.share({ message: actions.share! })} /> : null}
+                  onPress={() => { void openContact('community_share_clicked', actions.share!); }} /> : null}
               </View>
             ) : null}
 
@@ -107,7 +126,7 @@ function ProfilePage() {
 
             {actions?.website ? (
               <Section title={copy.profile.website}>
-                <Pressable accessibilityRole="link" onPress={() => Linking.openURL(actions.website!)}>
+                <Pressable accessibilityRole="link" onPress={() => { void openContact('community_website_clicked', actions.website!); }}>
                   <Text style={styles.website}>{actions.website}</Text>
                 </Pressable>
               </Section>

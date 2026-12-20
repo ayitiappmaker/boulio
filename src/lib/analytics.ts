@@ -22,6 +22,12 @@ type AnalyticsEvents = {
   lottery_state_selected: { state: string };
   lottery_draw_results_viewed: { state: string; draw: string; result_count: number; result_status: 'sample' | 'stale' | 'source_matched' | 'verified' };
   lottery_historical_results_viewed: { state: string; draw: string; result_count: number; result_status: 'sample' | 'stale' | 'source_matched' | 'verified' };
+  community_viewed: undefined;
+  community_profile_viewed: undefined;
+  community_call_clicked: undefined;
+  community_whatsapp_clicked: undefined;
+  community_website_clicked: undefined;
+  community_share_clicked: undefined;
   home_phone_credit_clicked: undefined;
   home_data_bundle_clicked: undefined;
   home_request_data_clicked: undefined;

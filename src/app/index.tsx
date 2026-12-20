@@ -8,7 +8,8 @@ import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
 import { communityCopy } from '@/lib/communityCopy';
-import { COMMUNITY_DEMO_ENABLED, getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
+import { getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
+import { useCommunityAccess } from '@/lib/communityAccess';
 import { listPublishedCommunityProfiles } from '@/lib/communityData';
 import type { CommunityProfile } from '@/lib/communityDiscovery';
 import { type LanguageCode, t, useLanguage } from '@/lib/i18n';
@@ -170,6 +171,7 @@ const homeCopy: Record<
 
 export default function HomeScreen() {
   const router = useRouter();
+  const communityAccess = useCommunityAccess();
   const language = useLanguage();
   const { width } = useWindowDimensions();
   const copy = homeCopy[language];
@@ -180,16 +182,16 @@ export default function HomeScreen() {
   const [communityProfiles, setCommunityProfiles] = useState<CommunityProfile[]>([]);
   const visibleRecipients = savedRecipients;
   const hasSavedRecipients = !savedRecipientsLoading && !savedRecipientsError && visibleRecipients.length > 0;
-  const destinations: HomeDestination[] = COMMUNITY_DEMO_ENABLED ? ['airtime', 'results', 'community'] : ['airtime', 'results'];
+  const destinations: HomeDestination[] = communityAccess === 'allowed' ? ['airtime', 'results', 'community'] : ['airtime', 'results'];
   const featuredProfiles = getPublishedFeaturedProfiles(communityProfiles);
 
   useFocusEffect(useCallback(() => {
-    if (!COMMUNITY_DEMO_ENABLED) return;
+    if (communityAccess !== 'allowed') { setCommunityProfiles([]); return; }
     let active = true;
     listPublishedCommunityProfiles().then((items) => { if (active) setCommunityProfiles(items); })
       .catch(() => { if (active) setCommunityProfiles([]); });
     return () => { active = false; };
-  }, []));
+  }, [communityAccess]));
 
   useFocusEffect(
     useCallback(() => {
@@ -333,7 +335,7 @@ export default function HomeScreen() {
             />
           ))}
         </View>
-        {COMMUNITY_DEMO_ENABLED && featuredProfiles.length > 0 ? (
+        {communityAccess === 'allowed' && featuredProfiles.length > 0 ? (
           <View style={styles.featuredSection}>
             <Text style={styles.savedTitle}>{communityCopy[language].featured}</Text>
             {featuredProfiles.map((profile) => (

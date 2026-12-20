@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   AppState,
@@ -46,7 +46,7 @@ import {
   useCommercialCallbackPresentation,
 } from '@/lib/commercialCallbackPresentation';
 
-import { COMMUNITY_DEMO_ENABLED } from '@/lib/communityDiscovery';
+import { useCommunityAccess } from '@/lib/communityAccess';
 import '@/global.css';
 
 const ApplicationText = Text as typeof Text & { defaultProps?: TextProps };
@@ -63,6 +63,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 export default function RootLayout() {
   const router = useRouter();
   const pathname = usePathname();
+  const communityAccess = useCommunityAccess();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const commercialCallback =
@@ -79,6 +80,7 @@ export default function RootLayout() {
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const [analyticsIdentityReady, setAnalyticsIdentityReady] = useState(false);
+  const communityViewRecorded = useRef(false);
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -113,6 +115,15 @@ export default function RootLayout() {
     if (pathname === '/topup') trackAnalyticsEvent('airtime_service_opened');
     if (pathname === '/results') trackAnalyticsEvent('lottery_results_opened');
   }, [pathname, analyticsIdentityReady]);
+
+  useEffect(() => {
+    if (!analyticsIdentityReady) return;
+    if (pathname !== '/community') communityViewRecorded.current = false;
+    else if (communityAccess === 'allowed' && !communityViewRecorded.current) {
+      communityViewRecorded.current = true;
+      trackAnalyticsEvent('community_viewed');
+    }
+  }, [pathname, analyticsIdentityReady, communityAccess]);
 
   useEffect(() => {
     let active = true;
@@ -306,7 +317,7 @@ export default function RootLayout() {
           <Tabs.Screen
             name="community"
             options={{
-              href: COMMUNITY_DEMO_ENABLED ? undefined : null,
+              href: communityAccess === 'allowed' ? undefined : null,
               title: t('community'),
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, styles.communityTabLabel, focused && styles.tabLabelActive, { color }]}>
