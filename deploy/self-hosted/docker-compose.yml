@@ -170,6 +170,7 @@ services:
       - ../../supabase/functions/stripe-webhook:/home/deno/functions/stripe-webhook:ro
       - ../../supabase/functions/fulfill-topup:/home/deno/functions/fulfill-topup:ro
       - ../../supabase/functions/admin-fulfillment-action:/home/deno/functions/admin-fulfillment-action:ro
+      - ../../supabase/functions/admin-community-action:/home/deno/functions/admin-community-action:ro
       - ../../supabase/functions/kontak-lottery-results:/home/deno/functions/kontak-lottery-results:ro
       - deno-cache:/root/.cache/deno
     environment:

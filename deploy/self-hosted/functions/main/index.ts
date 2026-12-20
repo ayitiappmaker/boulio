@@ -86,6 +86,12 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'BOULIO_AUTO_RECONCILE_BETA_ORDER_IDS',
     'BOULIO_AUTO_RECONCILE_MODE',
   ],
+  'admin-community-action': [
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'FULFILLMENT_ADMIN_EMAILS',
+    'FULFILLMENT_ADMIN_USER_IDS',
+  ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,
     // Read-only Stripe refund verification for reconcile_refund. Never creates refunds.
