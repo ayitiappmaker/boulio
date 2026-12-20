@@ -134,6 +134,18 @@ export async function signUpWithEmailPassword(email: string, password: string, f
   return data.session ?? null;
 }
 
+export async function resendSignupConfirmation(email: string, flow: 'consumer' | 'commercial' = 'consumer') {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+    options: { emailRedirectTo: getAuthRedirectUrl(flow) },
+  });
+  if (error) throw new Error(error.message);
+}
+
 export async function sendPasswordResetEmail(email: string) {
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase is not configured.');

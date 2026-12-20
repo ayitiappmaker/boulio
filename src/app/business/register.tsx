@@ -4,6 +4,8 @@ import {
   Text,
   TextInput,
   Pressable,
+  Linking,
+  Platform,
   StyleSheet,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -21,6 +23,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import {
   getCurrentSession,
   signUpWithEmailPassword,
+  resendSignupConfirmation,
 } from '@/lib/auth';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 import {
@@ -51,6 +54,22 @@ export default function BusinessRegistrationScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [verificationEmail, setVerificationEmail] = useState('');
+  const [resending, setResending] = useState(false);
+  const [resendMessage, setResendMessage] = useState('');
+
+  const handleResend = async () => {
+    if (resending || !verificationEmail) return;
+    setResending(true);
+    setResendMessage('');
+    try {
+      await resendSignupConfirmation(verificationEmail, 'commercial');
+      setResendMessage(copy.confirmationResent);
+    } catch {
+      setResendMessage(copy.confirmationResendFailed);
+    } finally {
+      setResending(false);
+    }
+  };
 
   const handleSubmit = async () => {
     if (loading) return;
@@ -220,6 +239,13 @@ export default function BusinessRegistrationScreen() {
           <Text style={styles.free}>
             {copy.checkSpamFolder}
           </Text>
+          <Pressable accessibilityRole="button" disabled={resending} onPress={() => void handleResend()}>
+            <Text style={styles.link}>{resending ? copy.pleaseWait : copy.resendConfirmation}</Text>
+          </Pressable>
+          {!!resendMessage && <Text accessibilityRole="alert" style={styles.free}>{resendMessage}</Text>}
+          {Platform.OS === 'web' && <Pressable accessibilityRole="link" onPress={() => void Linking.openURL('https://boulio.app')}>
+            <Text style={styles.link}>{copy.returnToWebsite}</Text>
+          </Pressable>}
 
         </View>
       </BusinessLayout>
@@ -391,6 +417,9 @@ export default function BusinessRegistrationScreen() {
             {copy.alreadyRegistered}
           </Text>
         </Pressable>
+        {Platform.OS === 'web' && <Pressable accessibilityRole="link" onPress={() => void Linking.openURL('https://boulio.app')}>
+          <Text style={styles.link}>{copy.returnToWebsite}</Text>
+        </Pressable>}
       </View>
     </BusinessLayout>
   );

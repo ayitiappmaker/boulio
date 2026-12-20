@@ -66,6 +66,7 @@ check('expo scheme code is rejected', expoCode.kind === 'error' && expoCode.reas
 const foreignHost = parseAuthCallback('https://evil.example/auth/callback?token_hash=hash-sample&type=email');
 check('foreign host is rejected', foreignHost.kind === 'error' && foreignHost.reason === 'invalid');
 check('commercial lookalike host is rejected', parseAuthCallback('https://app.boulio.app.evil.example/auth/callback?token_hash=hash-sample&type=email').kind === 'error');
+check('commercial callback rejects alternate port', parseAuthCallback('https://app.boulio.app:444/auth/callback?token_hash=hash-sample&type=email').kind === 'error');
 
 check('stripe payment return is not an auth callback', isStripePaymentReturnUrl('boulio://stripe-redirect') && !isAuthCallbackUrl('boulio://stripe-redirect') && !hasAuthPayload('boulio://safepay?code=not-auth'));
 check('stripe return does not parse as an email callback', parseAuthCallback('boulio://stripe-redirect?code=not-auth').kind === 'error');
@@ -109,6 +110,8 @@ const approved = PRODUCTION_AUTH_CALLBACK_URL;
 check('approved callback constant', approved === 'https://boulio.app/auth/callback');
 check('commercial callback constant', COMMERCIAL_WEB_AUTH_CALLBACK_URL === 'https://app.boulio.app/auth/callback');
 check('commercial web production redirect', selectAuthRedirectUrl('https://api.boulio.app', 'https://app.boulio.app', 'commercial') === COMMERCIAL_WEB_AUTH_CALLBACK_URL);
+check('commercial web redirect survives alternate API origin', selectAuthRedirectUrl('https://boulio.app/api/auth/v1', 'https://app.boulio.app', 'commercial') === COMMERCIAL_WEB_AUTH_CALLBACK_URL);
+check('commercial web redirect ignores untrusted page origin', selectAuthRedirectUrl('https://api.boulio.app', 'https://preview.example', 'commercial') === COMMERCIAL_WEB_AUTH_CALLBACK_URL);
 check('commercial native production redirect keeps consumer callback', selectAuthRedirectUrl('https://api.boulio.app', null, 'commercial') === approved);
 check('commercial local preview stays local', selectAuthRedirectUrl('http://127.0.0.1:8000', 'http://localhost:8081', 'commercial') === 'http://localhost:8081/auth/callback');
 for (const page of [
@@ -143,6 +146,7 @@ check('local callback is a trusted path', parsedLocal.kind === 'error' && parsed
 
 const authSource = read('src/lib/auth.ts');
 check('registration requests the selected callback', authSource.includes('emailRedirectTo: getAuthRedirectUrl(flow)'));
+check('resend requests the selected callback', authSource.includes("type: 'signup'") && authSource.includes('emailRedirectTo: getAuthRedirectUrl(flow)'));
 check('recovery requests the selected callback', authSource.includes('redirectTo: getAuthRedirectUrl()'));
 check('callback selection follows the configured api', authSource.includes("selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin, flow)"));
 const businessRegistration = read('src/app/business/register.tsx');
@@ -150,6 +154,9 @@ const businessLogin = read('src/app/business/login.tsx');
 check('commercial registration selects commercial flow', businessRegistration.includes("password,\n          'commercial'"));
 check('reseller and operator registration remain available', businessRegistration.includes("useState<CommercialAccountType>('retailer')") && businessRegistration.includes("'operator'"));
 check('business login resumes saved registration', businessLogin.includes('getRegistrationDraft(') && businessLogin.includes('registerCommercialAccount(draft)') && businessLogin.includes('clearRegistrationDraft()'));
+check('commercial confirmation and login can resend', businessRegistration.includes("resendSignupConfirmation(verificationEmail, 'commercial')") && businessLogin.includes("resendSignupConfirmation(email.trim().toLowerCase(), 'commercial')"));
+const callbackScreen = read('src/app/auth/callback.tsx');
+check('commercial callback stays in business journey', callbackScreen.includes("window.location.hostname === 'app.boulio.app'") && callbackScreen.includes("isCommercial ? '/business/login' : '/login'"));
 check('web origin is not returned unconditionally', !authSource.includes('return `${window.location.origin}/auth/callback`'));
 check('fallback page does not transmit the address', !callbackPage.includes('fetch(') && !callbackPage.includes('XMLHttpRequest') && !callbackPage.includes('sendBeacon') && !callbackPage.includes('console.'));
 

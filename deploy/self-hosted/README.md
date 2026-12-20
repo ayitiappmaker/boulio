@@ -363,6 +363,20 @@ needs its own GoTrue allowlist entry, for example
 Serve the Expo web app at `https://app.boulio.app` with HTTPS and route
 `/auth/callback` to the app. Keep the apex callback for consumer mobile links.
 
+For the B2B web authentication release, deploy the current Expo web export to
+`app.boulio.app` and ensure `/auth/callback`, `/business/login`, and
+`/business/register` resolve directly. Invalidate any cached JavaScript from
+the previous export. Keep the confirmation template using `{{ .RedirectTo }}`
+and `{{ .TokenHash }}`; the redirect comes from the signup or resend request.
+Confirm the GoTrue allowlist above is active without changing `SITE_URL`.
+Then use fresh reseller and operator email addresses to inspect the rendered
+email links, verify them in the browser, sign in, and complete the saved
+registration drafts. Test a confirmation resend after the GoTrue cooldown.
+Check that consumer mobile confirmation still uses the apex callback and that
+the public-site links return to `https://boulio.app`. If the release fails,
+restore the previous Expo web export and its cached assets; leave the two
+exact GoTrue callback URLs authorized so existing email links remain valid.
+
 Passwords for registration and recovery must be at least 12 characters.
 GoTrue enforces that with `GOTRUE_PASSWORD_MIN_LENGTH=12`. There is no extra
 character-class rule, so a password manager can still generate and fill the
