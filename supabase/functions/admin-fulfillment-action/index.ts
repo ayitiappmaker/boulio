@@ -37,7 +37,9 @@ type AdminAction =
   | 'commercial_accounts'
   | 'commercial_account_detail'
   | 'commercial_unresolved'
-  | 'commercial_recover';
+  | 'commercial_recover'
+  | 'commercial_refund_queue'
+  | 'commercial_refund_decide';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
@@ -48,6 +50,9 @@ type AdminFulfillmentRequest = {
   page?: number;
   account_id?: string;
   transaction_id?: string;
+  request_id?: string;
+  decision?: 'approved' | 'rejected';
+  decision_note?: string;
 };
 
 type SupabaseUser = {
@@ -165,6 +170,10 @@ Deno.serve(async (req) => {
         },
         corsHeaders,
       );
+    }
+
+    if (action === 'commercial_refund_decide') {
+      return await handleCommercialRefundDecision(baseUrl, serviceRoleKey, adminUser, body);
     }
 
     if (action === 'commercial_recover') {
@@ -945,6 +954,19 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
     if (!response.ok) throw new Error('COMMERCIAL_QUERY_FAILED');
     return await response.json();
   };
+  if (action === 'commercial_refund_queue') {
+    const select = 'id,account_id,funding_id,requested_cents,refunded_before_cents,reason,status,decision_note,created_at,commercial_accounts!commercial_refund_requests_account_id_fkey(business_name),commercial_credit_fundings!commercial_refund_requests_funding_id_fkey(credit_cents,status,stripe_environment,stripe_payment_intent_id,commercial_funding_refunds(amount_cents))';
+    const [pending, recent] = await Promise.all([
+      read(`commercial_refund_requests?select=${select}&status=eq.pending&order=created_at.asc&limit=50`),
+      read(`commercial_refund_requests?select=${select}&status=in.(approved,rejected)&order=created_at.desc&limit=25`),
+    ]);
+    const requests = [...pending, ...recent].map((row: any) => {
+      const refunded = (row.commercial_credit_fundings?.commercial_funding_refunds ?? []).reduce((total: number, refund: any) => total + Number(refund.amount_cents ?? 0), 0);
+      const { refunded_before_cents, ...safeRow } = row;
+      return { ...safeRow, reconciliation_status: row.status === 'approved' && refunded - Number(refunded_before_cents) >= Number(row.requested_cents) ? 'reconciled' : 'not_reconciled' };
+    });
+    return { requests };
+  }
   if (action === 'commercial_overview') return { overview: await read('rpc/commercial_admin_overview') };
   if (action === 'commercial_accounts') {
     const params = new URLSearchParams({ select: 'id,business_name,account_type,status,commercial_wallets!commercial_wallets_account_id_fkey(available_cents,reserved_cents,deficit_cents,wallet_type)', order: 'created_at.desc', limit: '25', offset: String(page * 25) });
@@ -1008,4 +1030,21 @@ async function handleCommercialRecovery(baseUrl: string, key: string, adminSecre
     await audit({ ok: false, code: 'RECOVERY_UNAVAILABLE' });
     return jsonResponse(503, { ok: false, code: 'RECOVERY_UNAVAILABLE' }, corsHeaders);
   }
+}
+
+async function handleCommercialRefundDecision(baseUrl: string, key: string, adminUser: SupabaseUser, body: AdminFulfillmentRequest | null) {
+  const requestId = body?.request_id;
+  const decision = body?.decision;
+  const note = body?.decision_note?.trim();
+  if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId) || !['approved','rejected'].includes(decision ?? '') || !note || note.length < 5 || note.length > 1000) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_REFUND_DECISION' }, corsHeaders);
+  }
+  const response = await fetch(`${baseUrl}/rest/v1/rpc/commercial_decide_refund_request`, {
+    method: 'POST', headers: buildServiceHeaders(key),
+    body: JSON.stringify({ p_request_id: requestId, p_admin_user_id: adminUser.id, p_decision: decision, p_note: note }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) return jsonResponse(409, { ok: false, code: 'REFUND_DECISION_REJECTED' }, corsHeaders);
+  await insertFulfillmentActionLog(baseUrl, key, { adminUserId: adminUser.id, adminEmail: adminUser.email, action: `commercial_refund_${decision}`, targetType: 'commercial_refund_request', targetId: requestId, orderBefore: null, orderAfter: null, response: { ok: true, code: 'REFUND_DECISION_RECORDED', status: decision } });
+  return jsonResponse(200, { ok: true, request: result }, corsHeaders);
 }

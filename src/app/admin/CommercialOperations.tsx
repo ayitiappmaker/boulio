@@ -24,17 +24,21 @@ export default function CommercialOperations() {
   const [transactionPage, setTransactionPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refunds, setRefunds] = useState<any[]>([]);
+  const [decisionNotes, setDecisionNotes] = useState<Record<string,string>>({});
+  const [deciding, setDeciding] = useState<string | null>(null);
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   async function load() {
     setLoading(true); setError(null);
     try {
-      const [summary, listed, queue] = await Promise.all([
+      const [summary, listed, queue, refundQueue] = await Promise.all([
         readAdminCommercial('commercial_overview'),
         readAdminCommercial('commercial_accounts', { search, page: accountPage }),
         readAdminCommercial('commercial_unresolved', { search: transactionSearch, page: transactionPage }),
+        readAdminCommercial('commercial_refund_queue'),
       ]);
-      setOverview(summary.overview); setAccounts(listed.accounts); setUnresolved(queue.transactions);
+      setOverview(summary.overview); setAccounts(listed.accounts); setUnresolved(queue.transactions); setRefunds(refundQueue.requests);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Commercial operations unavailable'); }
     setLoading(false);
   }
@@ -43,6 +47,15 @@ export default function CommercialOperations() {
     setSelected(id); setDetail(null);
     try { const result = await readAdminCommercial('commercial_account_detail', { account_id: id }); setDetail({ fundings: result.fundings, transactions: result.transactions }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Account detail unavailable'); }
+  }
+  async function decideRefund(id: string, decision: 'approved' | 'rejected') {
+    setDeciding(id); setRecoveryMessage(null);
+    try {
+      await readAdminCommercial('commercial_refund_decide', { request_id: id, decision, decision_note: decisionNotes[id] ?? '' });
+      setRecoveryMessage(`Refund request ${decision}. No Stripe refund was issued.`);
+      await load();
+    } catch (cause) { setRecoveryMessage(cause instanceof Error ? cause.message : 'Decision failed.'); }
+    setDeciding(null);
   }
   async function recover(transaction: Transaction) {
     setRecoveryId(transaction.id); setRecoveryMessage(null);
@@ -99,6 +112,19 @@ export default function CommercialOperations() {
         {detail.transactions.map(transactionCard)}
       </>}
     </View>}
+    <View style={card}><Text style={label}>Funding refund requests</Text>
+      {!loading && refunds.length === 0 && <Text style={muted}>No refund requests.</Text>}
+      {refunds.map(item => <View key={item.id} style={card}>
+        <Text style={label}>{item.commercial_accounts?.business_name} · {money(item.requested_cents)}</Text>
+        <Text style={muted}>Funding {item.funding_id} · {item.commercial_credit_fundings?.status} · Original credit {money(item.commercial_credit_fundings?.credit_cents)}</Text>
+        <Text style={muted}>Request: {item.status} · Reconciliation: {item.reconciliation_status}</Text>
+        <Text style={muted}>Reason: {item.reason}</Text>
+        {item.decision_note && <Text style={muted}>Decision: {item.decision_note}</Text>}
+        {item.status === 'pending' && <><TextInput value={decisionNotes[item.id] ?? ''} onChangeText={value => setDecisionNotes({ ...decisionNotes, [item.id]: value })} placeholder="Decision note (required)" maxLength={1000} style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 8, color: color.text }} />
+        <Pressable disabled={deciding !== null} onPress={() => void decideRefund(item.id, 'approved')}><Text style={{ color: color.primary, marginTop: 8 }}>Approve for manual refund</Text></Pressable>
+        <Pressable disabled={deciding !== null} onPress={() => void decideRefund(item.id, 'rejected')}><Text style={{ color: color.danger, marginTop: 8 }}>Reject</Text></Pressable></>}
+      </View>)}
+    </View>
     <View style={card}><Text style={label}>Unresolved transactions</Text>
       <TextInput value={transactionSearch} onChangeText={setTransactionSearch} placeholder="Search transaction reference" style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 10, color: color.text }} />
       <Pressable onPress={() => { setTransactionPage(0); void load(); }}><Text style={{ color: color.primary, marginTop: 8 }}>Search</Text></Pressable>
