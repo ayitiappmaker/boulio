@@ -80,16 +80,6 @@ Deno.serve(async (request) => {
     return errorResponse(405, "METHOD_NOT_ALLOWED");
   }
 
-  // Explicit activation required.
-  if (
-    Deno.env.get("COMMERCIAL_SANDBOX_SALES_ENABLED")
-      !== "true"
-  ) {
-    return errorResponse(
-      503, "COMMERCIAL_SALES_NOT_ENABLED"
-    );
-  }
-
   const baseUrl = Deno.env.get("SUPABASE_URL")
     ?.trim().replace(/\/+$/, "");
 
@@ -209,6 +199,13 @@ Deno.serve(async (request) => {
       expectedEnvironment !== "production"
     ) {
       throw new Error("COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
+    }
+
+    if (
+      expectedEnvironment === "preproduction" &&
+      Deno.env.get("COMMERCIAL_SANDBOX_SALES_ENABLED") !== "true"
+    ) {
+      return errorResponse(503, "COMMERCIAL_SALES_NOT_ENABLED");
     }
 
     try {

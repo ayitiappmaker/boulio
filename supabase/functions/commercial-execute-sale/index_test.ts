@@ -32,6 +32,10 @@ Deno.test("Outstanding sale returns HTTP 409 without supplier execution", async 
         });
       }
 
+      if (url === "https://sandbox.invalid/rest/v1/rpc/commercial_sale_environment") {
+        return Response.json("preproduction");
+      }
+
       if (url === "https://sandbox.invalid/rest/v1/rpc/commercial_prepare_sale") {
         prepareCalls++;
         return Response.json({

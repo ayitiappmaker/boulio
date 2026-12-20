@@ -1022,7 +1022,7 @@ async function handleCommercialRecovery(baseUrl: string, key: string, adminSecre
     if (!check.ok) throw new Error('RECOVERY_LOOKUP_FAILED');
     const rows = await check.json();
     const transaction = Array.isArray(rows) ? rows[0] : null;
-    if (!transaction || transaction.supplier !== 'dtone' || transaction.supplier_environment !== 'preproduction' || !['processing', 'unresolved'].includes(transaction.status)) {
+    if (!transaction || transaction.supplier !== 'dtone' || !['preproduction', 'production'].includes(transaction.supplier_environment) || !['processing', 'unresolved'].includes(transaction.status)) {
       await audit({ ok: false, code: 'COMMERCIAL_RECOVERY_NOT_ALLOWED' });
       return jsonResponse(409, { ok: false, code: 'COMMERCIAL_RECOVERY_NOT_ALLOWED' }, corsHeaders);
     }

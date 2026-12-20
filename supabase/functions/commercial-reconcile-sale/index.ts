@@ -60,13 +60,6 @@ Deno.serve(async (request) => {
     return fail(405, "METHOD_NOT_ALLOWED");
   }
 
-  if (
-    Deno.env.get("COMMERCIAL_SANDBOX_RECOVERY_ENABLED")
-      !== "true"
-  ) {
-    return fail(503, "COMMERCIAL_RECOVERY_DISABLED");
-  }
-
   const baseUrl = Deno.env.get("SUPABASE_URL")
     ?.trim().replace(/\/+$/, "");
 
@@ -161,7 +154,7 @@ Deno.serve(async (request) => {
     if (
       sale.id !== body.transaction_id ||
       sale.supplier !== "dtone" ||
-      sale.supplier_environment !== "preproduction"
+      !["preproduction", "production"].includes(sale.supplier_environment)
     ) {
       return fail(409, "COMMERCIAL_RECOVERY_NOT_ALLOWED");
     }
@@ -182,13 +175,38 @@ Deno.serve(async (request) => {
       return fail(409, "COMMERCIAL_RECOVERY_NOT_ALLOWED");
     }
 
-    getCommercialDtoneConfig(sale.supplier_environment);
+    const environmentResponse = await fetch(
+      `${baseUrl}/rest/v1/rpc/commercial_recovery_environment`,
+      {
+        method: "POST",
+        headers,
+        body: "{}",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+
+    if (!environmentResponse.ok ||
+      await environmentResponse.json() !== sale.supplier_environment) {
+      return fail(409, "COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
+    }
+
+    if (
+      sale.supplier_environment === "preproduction" &&
+      Deno.env.get("COMMERCIAL_SANDBOX_RECOVERY_ENABLED") !== "true"
+    ) {
+      return fail(503, "COMMERCIAL_RECOVERY_DISABLED");
+    }
+
+    getCommercialDtoneConfig(
+      sale.supplier_environment as "preproduction" | "production",
+    );
 
     const result = await recoverCommercialSale(sale, {
       lookup: async (externalId) => {
         const lookup = await lookupCommercialDtone(
             externalId,
-            sale.supplier_environment as "preproduction",
+            sale.supplier_environment as "preproduction" | "production",
           );
 
         return interpretSupplierLookup({

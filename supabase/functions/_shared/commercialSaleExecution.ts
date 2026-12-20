@@ -44,7 +44,7 @@ export async function executePreparedCommercialSale(
 
   if (
     sale.status !== "processing" ||
-    sale.supplier_environment !== "preproduction" ||
+    !["preproduction", "production"].includes(sale.supplier_environment) ||
     !sale.supplier_product_id?.trim() ||
     !/^\+509[0-9]{8}$/.test(sale.recipient_phone) ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

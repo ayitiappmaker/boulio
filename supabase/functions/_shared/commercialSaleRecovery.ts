@@ -48,7 +48,7 @@ export async function recoverCommercialSale(
 
   if (
     sale.supplier !== "dtone" ||
-    sale.supplier_environment !== "preproduction" ||
+    !["preproduction", "production"].includes(sale.supplier_environment) ||
     !["processing", "unresolved"].includes(sale.status) ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
       .test(sale.supplier_external_reference)
