@@ -3,18 +3,29 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { acceptCommunityEligibility, canCheckCommunityBeta } from '../src/lib/communityBetaPolicy.ts';
+import { acceptCommunityAvailability } from '../src/lib/communityBetaPolicy.ts';
 
-test('beta UI remains disabled without the beta channel, explicit flag and server approval', () => {
-  assert.equal(canCheckCommunityBeta(false, 'beta', 'true'), true);
-  for (const [development, channel, flag] of [
-    [false, 'production', 'true'], [false, 'beta', 'false'], [false, 'beta', ''],
-    [false, null, 'true'], [true, 'beta', 'true'],
-  ]) assert.equal(canCheckCommunityBeta(development, channel, flag), false);
-  assert.equal(acceptCommunityEligibility(true, null), true);
-  assert.equal(acceptCommunityEligibility(false, null), false);
-  assert.equal(acceptCommunityEligibility(true, { message: 'unavailable' }), false);
-  assert.equal(acceptCommunityEligibility(undefined, null), false);
+test('Community requires explicit server activation and fails closed', () => {
+  assert.equal(acceptCommunityAvailability(true, null), true);
+  assert.equal(acceptCommunityAvailability(false, null), false);
+  assert.equal(acceptCommunityAvailability(undefined, null), false);
+  assert.equal(acceptCommunityAvailability(null, null), false);
+  assert.equal(acceptCommunityAvailability('true', null), false);
+  assert.equal(acceptCommunityAvailability(1, null), false);
+  assert.equal(acceptCommunityAvailability(true, { message: 'unavailable' }), false);
+});
+
+test('Community access does not require consumer authentication or beta enrollment', () => {
+  const source = readFileSync(
+    new URL('../src/lib/communityAccess.ts', import.meta.url),
+    'utf8'
+  );
+
+  assert.match(source, /community_is_enabled/);
+  assert.doesNotMatch(source, /getCurrentSession/);
+  assert.doesNotMatch(source, /community_beta_eligible/);
+  assert.doesNotMatch(source, /EXPO_PUBLIC_COMMUNITY_BETA_ENABLED/);
+  assert.doesNotMatch(source, /Updates\.channel/);
 });
 
 test('all Community analytics events carry no contact or provider properties', () => {

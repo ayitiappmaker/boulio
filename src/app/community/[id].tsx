@@ -9,7 +9,7 @@ import { COMMUNITY_DEMO_ENABLED, getCommunityProfileActions, getCommunityProfile
   type CommunityProfile } from '@/lib/communityDiscovery';
 import { useLanguage } from '@/lib/i18n';
 import { getPublishedCommunityProfile } from '@/lib/communityData';
-import { checkCommunityBetaEligibility, useCommunityAccess } from '@/lib/communityAccess';
+import { checkCommunityAvailability, useCommunityAccess } from '@/lib/communityAccess';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 
 export default function CommunityProfileScreen() {
@@ -44,7 +44,7 @@ function ProfilePage() {
 
   async function openContact(event: 'community_call_clicked' | 'community_whatsapp_clicked' |
     'community_website_clicked' | 'community_share_clicked', destination: string) {
-    if (!COMMUNITY_DEMO_ENABLED && !await checkCommunityBetaEligibility()) {
+    if (!COMMUNITY_DEMO_ENABLED && !await checkCommunityAvailability()) {
       router.replace('/');
       return;
     }
