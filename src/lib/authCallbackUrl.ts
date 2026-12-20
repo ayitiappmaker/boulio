@@ -59,24 +59,27 @@ export function isAuthCallbackUrl(value: string): boolean {
   return false;
 }
 
-const TRUSTED_HTTPS_HOSTS = new Set(['boulio.app']);
+const TRUSTED_HTTPS_HOSTS = new Set(['boulio.app', 'app.boulio.app']);
 
 export const PRODUCTION_API_ORIGIN = 'https://api.boulio.app';
 export const PRODUCTION_AUTH_CALLBACK_URL = 'https://boulio.app/auth/callback';
+export const COMMERCIAL_WEB_AUTH_CALLBACK_URL = 'https://app.boulio.app/auth/callback';
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
   return host === 'localhost' || host === '127.0.0.1' || host === '::1';
 }
 
-// Production GoTrue allows only https://boulio.app/auth/callback. A page origin
-// that is not that exact URL is ignored and the email lands on SITE_URL.
+// Production GoTrue allows the exact consumer and commercial HTTPS callbacks.
+// Redirects are selected by flow, never from an arbitrary page origin.
 // Loopback development keeps the preview origin because that server has its
 // own allowlist and must not be added to production.
-export function selectAuthRedirectUrl(apiUrl: string, webOrigin: string | null): string {
+export function selectAuthRedirectUrl(apiUrl: string, webOrigin: string | null, flow: 'consumer' | 'commercial' = 'consumer'): string {
   const api = parseUrl(apiUrl.trim());
   if (api?.origin === PRODUCTION_API_ORIGIN) {
-    return PRODUCTION_AUTH_CALLBACK_URL;
+    return flow === 'commercial' && webOrigin
+      ? COMMERCIAL_WEB_AUTH_CALLBACK_URL
+      : PRODUCTION_AUTH_CALLBACK_URL;
   }
 
   const page = webOrigin ? parseUrl(webOrigin) : null;
