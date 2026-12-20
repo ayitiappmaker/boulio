@@ -4,6 +4,7 @@ const EXPO_PUBLIC_ENV_NAMES = [
   'EXPO_PUBLIC_POSTHOG_KEY',
   'EXPO_PUBLIC_POSTHOG_HOST',
   'EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY',
+  'EXPO_PUBLIC_COMMUNITY_BETA_ENABLED',
 ] as const;
 
 export type ExpoPublicEnvName = (typeof EXPO_PUBLIC_ENV_NAMES)[number];
@@ -26,6 +27,8 @@ function readInlinedExpoPublicEnv(name: ExpoPublicEnvName): string {
       return process.env.EXPO_PUBLIC_POSTHOG_HOST?.trim() ?? '';
     case 'EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY':
       return process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim() ?? '';
+    case 'EXPO_PUBLIC_COMMUNITY_BETA_ENABLED':
+      return process.env.EXPO_PUBLIC_COMMUNITY_BETA_ENABLED?.trim() ?? '';
     default:
       return '';
   }
