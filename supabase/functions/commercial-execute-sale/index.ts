@@ -154,15 +154,6 @@ Deno.serve(async (request) => {
       );
     }
 
-    // Check supplier configuration before reserving credit.
-    try {
-      getCommercialDtoneConfig("preproduction");
-    } catch {
-      return errorResponse(
-        503, "SUPPLIER_UNAVAILABLE"
-      );
-    }
-
     async function rpc(
       name: string,
       parameters: Record<string, unknown>,
@@ -208,6 +199,24 @@ Deno.serve(async (request) => {
       return await response.json();
     }
 
+    const expectedEnvironment = await rpc(
+      "commercial_sale_environment",
+      {},
+    );
+
+    if (
+      expectedEnvironment !== "preproduction" &&
+      expectedEnvironment !== "production"
+    ) {
+      throw new Error("COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
+    }
+
+    try {
+      getCommercialDtoneConfig(expectedEnvironment);
+    } catch {
+      return errorResponse(503, "SUPPLIER_UNAVAILABLE");
+    }
+
     const prepared = await rpc(
       "commercial_prepare_sale",
       {
@@ -222,6 +231,7 @@ Deno.serve(async (request) => {
           body.expected_selling_cents,
         p_confirmed_carrier: body.confirmed_carrier,
         p_recipient_confirmed: body.recipient_confirmed,
+        p_expected_environment: expectedEnvironment,
       },
     ) as PreparedCommercialSale;
 
@@ -234,7 +244,7 @@ Deno.serve(async (request) => {
       throw new Error("INVALID_PREPARATION_RESPONSE");
     }
 
-    if (prepared.supplier_environment !== "preproduction") {
+    if (prepared.supplier_environment !== expectedEnvironment) {
       throw new Error("COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
     }
 
