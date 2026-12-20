@@ -39,7 +39,9 @@ type AdminAction =
   | 'commercial_unresolved'
   | 'commercial_recover'
   | 'commercial_refund_queue'
-  | 'commercial_refund_decide';
+  | 'commercial_refund_decide'
+  | 'commercial_controls'
+  | 'commercial_shutdown';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
@@ -53,6 +55,9 @@ type AdminFulfillmentRequest = {
   request_id?: string;
   decision?: 'approved' | 'rejected';
   decision_note?: string;
+  capability?: string;
+  shutdown_reason?: string;
+  confirmation?: string;
 };
 
 type SupabaseUser = {
@@ -170,6 +175,10 @@ Deno.serve(async (req) => {
         },
         corsHeaders,
       );
+    }
+
+    if (action === 'commercial_shutdown') {
+      return await handleCommercialShutdown(baseUrl, serviceRoleKey, adminUser, body);
     }
 
     if (action === 'commercial_refund_decide') {
@@ -954,6 +963,7 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
     if (!response.ok) throw new Error('COMMERCIAL_QUERY_FAILED');
     return await response.json();
   };
+  if (action === 'commercial_controls') return { controls: await read('rpc/commercial_get_activation_controls') };
   if (action === 'commercial_refund_queue') {
     const select = 'id,account_id,funding_id,requested_cents,refunded_before_cents,reason,status,decision_note,created_at,commercial_accounts!commercial_refund_requests_account_id_fkey(business_name),commercial_credit_fundings!commercial_refund_requests_funding_id_fkey(credit_cents,status,stripe_environment,stripe_payment_intent_id,commercial_funding_refunds(amount_cents))';
     const [pending, recent] = await Promise.all([
@@ -1047,4 +1057,25 @@ async function handleCommercialRefundDecision(baseUrl: string, key: string, admi
   if (!response.ok) return jsonResponse(409, { ok: false, code: 'REFUND_DECISION_REJECTED' }, corsHeaders);
   await insertFulfillmentActionLog(baseUrl, key, { adminUserId: adminUser.id, adminEmail: adminUser.email, action: `commercial_refund_${decision}`, targetType: 'commercial_refund_request', targetId: requestId, orderBefore: null, orderAfter: null, response: { ok: true, code: 'REFUND_DECISION_RECORDED', status: decision } });
   return jsonResponse(200, { ok: true, request: result }, corsHeaders);
+}
+
+async function handleCommercialShutdown(baseUrl: string, key: string, adminUser: SupabaseUser, body: AdminFulfillmentRequest | null) {
+  const capability = body?.capability;
+  const reason = body?.shutdown_reason?.trim();
+  const expected = typeof capability === 'string' ? `SHUT DOWN ${capability.toUpperCase().replace('_', ' ')}` : '';
+  if (!capability || !['catalog','funding','sales','supplier_submission','all'].includes(capability) || !reason || reason.length < 10 || reason.length > 1000 || body?.confirmation !== expected) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_SHUTDOWN_REQUEST' }, corsHeaders);
+  }
+  try {
+    const response = await fetch(`${baseUrl}/rest/v1/rpc/commercial_shutdown_capability`, {
+      method: 'POST', headers: buildServiceHeaders(key), redirect: 'error',
+      body: JSON.stringify({ p_capability: capability, p_admin_user_id: adminUser.id, p_reason: reason }),
+    });
+    if (!response.ok) return jsonResponse(503, { ok: false, code: 'SHUTDOWN_UNAVAILABLE' }, corsHeaders);
+    const result = await response.json();
+    await insertFulfillmentActionLog(baseUrl, key, { adminUserId: adminUser.id, adminEmail: adminUser.email, action: `commercial_shutdown_${capability}`, targetType: 'commercial_activation_controls', targetId: '00000000-0000-0000-0000-000000000001', orderBefore: null, orderAfter: null, response: { ok: true, code: 'SHUTDOWN_RECORDED', previous: result.previous, current: result.current, changed: result.changed } });
+    return jsonResponse(200, { ok: true, ...result }, corsHeaders);
+  } catch {
+    return jsonResponse(503, { ok: false, code: 'SHUTDOWN_UNAVAILABLE' }, corsHeaders);
+  }
 }

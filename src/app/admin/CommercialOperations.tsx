@@ -24,6 +24,11 @@ export default function CommercialOperations() {
   const [transactionPage, setTransactionPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [controls, setControls] = useState<Record<string, boolean> | null>(null);
+  const [shutdownTarget, setShutdownTarget] = useState<string | null>(null);
+  const [shutdownReason, setShutdownReason] = useState('');
+  const [shutdownConfirmation, setShutdownConfirmation] = useState('');
+  const [shutdownBusy, setShutdownBusy] = useState(false);
   const [refunds, setRefunds] = useState<any[]>([]);
   const [decisionNotes, setDecisionNotes] = useState<Record<string,string>>({});
   const [deciding, setDeciding] = useState<string | null>(null);
@@ -32,13 +37,14 @@ export default function CommercialOperations() {
   async function load() {
     setLoading(true); setError(null);
     try {
-      const [summary, listed, queue, refundQueue] = await Promise.all([
+      const [summary, listed, queue, refundQueue, capabilityState] = await Promise.all([
         readAdminCommercial('commercial_overview'),
         readAdminCommercial('commercial_accounts', { search, page: accountPage }),
         readAdminCommercial('commercial_unresolved', { search: transactionSearch, page: transactionPage }),
         readAdminCommercial('commercial_refund_queue'),
+        readAdminCommercial('commercial_controls'),
       ]);
-      setOverview(summary.overview); setAccounts(listed.accounts); setUnresolved(queue.transactions); setRefunds(refundQueue.requests);
+      setOverview(summary.overview); setAccounts(listed.accounts); setUnresolved(queue.transactions); setRefunds(refundQueue.requests); setControls(capabilityState.controls);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Commercial operations unavailable'); }
     setLoading(false);
   }
@@ -47,6 +53,18 @@ export default function CommercialOperations() {
     setSelected(id); setDetail(null);
     try { const result = await readAdminCommercial('commercial_account_detail', { account_id: id }); setDetail({ fundings: result.fundings, transactions: result.transactions }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Account detail unavailable'); }
+  }
+  async function shutdown() {
+    if (!shutdownTarget) return;
+    setShutdownBusy(true); setRecoveryMessage(null);
+    try {
+      const result = await readAdminCommercial('commercial_shutdown', { capability: shutdownTarget, shutdown_reason: shutdownReason, confirmation: shutdownConfirmation });
+      setControls(result.current);
+      setRecoveryMessage(result.changed ? 'Commercial capability shutdown recorded.' : 'Capability was already disabled. Shutdown recorded.');
+      setShutdownTarget(null); setShutdownReason(''); setShutdownConfirmation('');
+      await load();
+    } catch (cause) { setRecoveryMessage(cause instanceof Error ? cause.message : 'Shutdown failed.'); }
+    setShutdownBusy(false);
   }
   async function decideRefund(id: string, decision: 'approved' | 'rejected') {
     setDeciding(id); setRecoveryMessage(null);
@@ -92,6 +110,25 @@ export default function CommercialOperations() {
       <Text style={muted}>Available {money(overview.available_cents)} · Reserved {money(overview.reserved_cents)} · Deficit {money(overview.deficit_cents)}</Text>
       <Text style={muted}>Unresolved transactions {overview.unresolved_count}</Text>
     </View>}
+    <View style={card}>
+      <Text style={label}>Emergency commercial controls</Text>
+      {!controls && !loading && <Text style={muted}>Control status unavailable.</Text>}
+      {controls && <>
+        {(['catalog','funding','sales','supplier_submission'] as const).map(capability => <View key={capability} style={{ marginTop: 10 }}>
+          <Text style={muted}>{capability.replace('_',' ')}: {controls[capability] ? 'Enabled' : 'Disabled'}</Text>
+          <Pressable onPress={() => setShutdownTarget(capability)}><Text style={{ color: color.danger }}>Shut down {capability.replace('_',' ')}</Text></Pressable>
+        </View>)}
+        <Pressable onPress={() => setShutdownTarget('all')}><Text style={{ color: color.danger, marginTop: 14, fontWeight: '700' }}>Emergency shutdown all</Text></Pressable>
+      </>}
+      {shutdownTarget && <View style={card}>
+        <Text style={label}>Confirm shutdown: {shutdownTarget.replace('_',' ')}</Text>
+        <Text style={muted}>This disables capability only. Enter a reason and type SHUT DOWN {shutdownTarget.toUpperCase().replace('_',' ')}.</Text>
+        <TextInput value={shutdownReason} onChangeText={setShutdownReason} placeholder="Administrator reason (at least 10 characters)" maxLength={1000} style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 8, color: color.text }} />
+        <TextInput value={shutdownConfirmation} onChangeText={setShutdownConfirmation} placeholder="Type confirmation phrase" style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 8, color: color.text }} />
+        <Pressable disabled={shutdownBusy || shutdownReason.trim().length < 10 || shutdownConfirmation !== `SHUT DOWN ${shutdownTarget.toUpperCase().replace('_',' ')}`} onPress={() => void shutdown()}><Text style={{ color: color.danger, marginTop: 10 }}>Confirm shutdown</Text></Pressable>
+        <Pressable onPress={() => { setShutdownTarget(null); setShutdownReason(''); setShutdownConfirmation(''); }}><Text style={muted}>Cancel</Text></Pressable>
+      </View>}
+    </View>
     <View style={card}>
       <Text style={label}>Commercial accounts</Text>
       <TextInput value={search} onChangeText={setSearch} placeholder="Search business name" style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 10, color: color.text }} />
