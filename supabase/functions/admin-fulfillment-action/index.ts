@@ -36,7 +36,8 @@ type AdminAction =
   | 'commercial_overview'
   | 'commercial_accounts'
   | 'commercial_account_detail'
-  | 'commercial_unresolved';
+  | 'commercial_unresolved'
+  | 'commercial_recover';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
@@ -46,6 +47,7 @@ type AdminFulfillmentRequest = {
   search?: string;
   page?: number;
   account_id?: string;
+  transaction_id?: string;
 };
 
 type SupabaseUser = {
@@ -163,6 +165,10 @@ Deno.serve(async (req) => {
         },
         corsHeaders,
       );
+    }
+
+    if (action === 'commercial_recover') {
+      return await handleCommercialRecovery(baseUrl, serviceRoleKey, fulfillmentAdminSecret, adminUser, body?.transaction_id);
     }
 
     if (typeof action === 'string' && action.startsWith('commercial_')) {
@@ -948,15 +954,58 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
   if (action === 'commercial_account_detail' && accountId) {
     const [fundings, transactions] = await Promise.all([
       read(`commercial_credit_fundings?select=id,credit_cents,fee_cents,status,stripe_environment,created_at,credited_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
-      read(`commercial_transactions?select=id,product_name,selling_cents,status,supplier_environment,supplier_transaction_id,settlement_ledger_id,created_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
+      read(`commercial_transactions?select=id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
     ]);
     return { fundings, transactions };
   }
   if (action === 'commercial_unresolved') {
-    const params = new URLSearchParams({ select: 'id,account_id,product_name,selling_cents,status,supplier_environment,supplier_transaction_id,settlement_ledger_id,created_at,commercial_accounts!commercial_transactions_account_id_fkey(business_name)', status: 'in.(unresolved,processing,reserved)', order: 'created_at.asc', limit: '25', offset: String(page * 25) });
+    const params = new URLSearchParams({ select: 'id,account_id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at,commercial_accounts!commercial_transactions_account_id_fkey(business_name)', status: 'in.(unresolved,processing,reserved)', order: 'created_at.asc', limit: '25', offset: String(page * 25) });
     if (search && /^[0-9a-f-]{36}$/i.test(search)) params.set('id', `eq.${search}`);
     else if (search) return { transactions: [], page };
     return { transactions: await read(`commercial_transactions?${params}`), page };
   }
   throw new Error('INVALID_COMMERCIAL_ACTION');
+}
+
+async function handleCommercialRecovery(baseUrl: string, key: string, adminSecret: string, adminUser: SupabaseUser, transactionId: unknown) {
+  if (typeof transactionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(transactionId)) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_TRANSACTION_ID' }, corsHeaders);
+  }
+  const audit = (response: Record<string, unknown>) => insertFulfillmentActionLog(baseUrl, key, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email,
+    action: 'commercial_recover',
+    targetType: 'commercial_transaction',
+    targetId: transactionId,
+    orderBefore: null,
+    orderAfter: null,
+    response,
+  });
+  const started = await audit({ ok: true, code: 'RECOVERY_REQUESTED' });
+  if (!started.ok) return jsonResponse(503, { ok: false, code: 'RECOVERY_AUDIT_UNAVAILABLE' }, corsHeaders);
+  try {
+    const check = await fetch(`${baseUrl}/rest/v1/commercial_transactions?id=eq.${transactionId}&select=id,status,supplier,supplier_environment&limit=1`, {
+      headers: buildServiceHeaders(key), redirect: 'error', signal: AbortSignal.timeout(10000),
+    });
+    if (!check.ok) throw new Error('RECOVERY_LOOKUP_FAILED');
+    const rows = await check.json();
+    const transaction = Array.isArray(rows) ? rows[0] : null;
+    if (!transaction || transaction.supplier !== 'dtone' || transaction.supplier_environment !== 'preproduction' || !['processing', 'unresolved'].includes(transaction.status)) {
+      await audit({ ok: false, code: 'COMMERCIAL_RECOVERY_NOT_ALLOWED' });
+      return jsonResponse(409, { ok: false, code: 'COMMERCIAL_RECOVERY_NOT_ALLOWED' }, corsHeaders);
+    }
+    const response = await fetch(`${baseUrl}/functions/v1/commercial-reconcile-sale`, {
+      method: 'POST',
+      headers: { ...buildServiceHeaders(key), 'x-fulfillment-admin-secret': adminSecret },
+      body: JSON.stringify({ transaction_id: transactionId }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(20000),
+    });
+    const result = await response.json().catch(() => ({ ok: false, code: 'RECOVERY_INVALID_RESPONSE' }));
+    await audit({ ok: response.ok && result.ok === true, code: result.code ?? (response.status === 202 ? 'RECOVERY_PENDING' : 'RECOVERY_FINISHED'), status: result.status ?? null });
+    return jsonResponse(response.status, result, corsHeaders);
+  } catch {
+    await audit({ ok: false, code: 'RECOVERY_UNAVAILABLE' });
+    return jsonResponse(503, { ok: false, code: 'RECOVERY_UNAVAILABLE' }, corsHeaders);
+  }
 }

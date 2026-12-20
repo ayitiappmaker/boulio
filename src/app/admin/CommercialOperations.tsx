@@ -10,7 +10,7 @@ const label = { color: color.text, fontSize: 16, fontWeight: '600' as const };
 const muted = { color: color.muted, marginTop: 4 };
 
 type Account = { id: string; business_name: string; account_type: string; status: string; commercial_wallets?: Array<{ wallet_type: string; available_cents: number; reserved_cents: number; deficit_cents: number }> };
-type Transaction = { id: string; product_name: string; selling_cents: number; status: string; supplier_environment: string; supplier_transaction_id: string | null; settlement_ledger_id: string | null; created_at: string; commercial_accounts?: { business_name: string } };
+type Transaction = { id: string; product_name: string; selling_cents: number; status: string; supplier_environment: string; supplier_external_reference: string; failure_code: string | null; supplier_transaction_id: string | null; settlement_ledger_id: string | null; created_at: string; commercial_accounts?: { business_name: string } };
 
 export default function CommercialOperations() {
   const [overview, setOverview] = useState<Record<string, number> | null>(null);
@@ -24,6 +24,8 @@ export default function CommercialOperations() {
   const [transactionPage, setTransactionPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [recoveryId, setRecoveryId] = useState<string | null>(null);
+  const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   async function load() {
     setLoading(true); setError(null);
     try {
@@ -42,11 +44,35 @@ export default function CommercialOperations() {
     try { const result = await readAdminCommercial('commercial_account_detail', { account_id: id }); setDetail({ fundings: result.fundings, transactions: result.transactions }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Account detail unavailable'); }
   }
+  async function recover(transaction: Transaction) {
+    setRecoveryId(transaction.id); setRecoveryMessage(null);
+    try {
+      const result = await readAdminCommercial('commercial_recover', { transaction_id: transaction.id });
+      setRecoveryMessage(result.reconciliation_required ? 'Supplier status remains pending; no settlement was recorded.' : `Reconciliation finished: ${result.status}.`);
+    } catch (cause) {
+      setRecoveryMessage(cause instanceof Error ? `Reconciliation failed: ${cause.message}` : 'Reconciliation failed.');
+    } finally {
+      await load();
+      if (selected) await openAccount(selected);
+      setRecoveryId(null);
+    }
+  }
+  const transactionCard = (item: Transaction) => <View key={item.id} style={card}>
+    <Text style={label}>{item.id}</Text>
+    <Text style={muted}>{item.commercial_accounts?.business_name ? `${item.commercial_accounts.business_name} · ` : ''}{item.product_name} · {money(item.selling_cents)}</Text>
+    <Text style={muted}>Supplier reference: {item.supplier_external_reference}</Text>
+    <Text style={muted}>Supplier: {item.supplier_transaction_id ?? 'Pending'} · Settlement: {item.settlement_ledger_id ? 'Recorded' : 'Pending'} · {item.status}</Text>
+    {item.failure_code && <Text style={muted}>Failure: {item.failure_code}</Text>}
+    <Text style={muted}>{item.created_at}</Text>
+    {['processing', 'unresolved'].includes(item.status) && item.supplier_environment === 'preproduction' &&
+      <Pressable disabled={recoveryId !== null} onPress={() => void recover(item)}><Text style={{ color: color.primary, marginTop: 8 }}>Check Status / Reconcile</Text></Pressable>}
+  </View>;
   return <View style={{ marginTop: 28 }}>
     <Text style={{ color: color.text, fontSize: 24, fontWeight: '700' }}>Commercial Operations</Text>
     <Text style={muted}>Read-only business accounts and sales</Text>
     {loading && <ActivityIndicator style={{ marginTop: 18 }} />}
     {error && <Text style={{ color: color.danger, marginTop: 12 }}>{error}</Text>}
+    {recoveryMessage && <Text style={{ color: color.text, marginTop: 12 }}>{recoveryMessage}</Text>}
     {overview && <View style={card}>
       <Text style={label}>Overview</Text>
       <Text style={muted}>Accounts {overview.total_accounts} · Active resellers {overview.active_resellers} · Active operators {overview.active_operators}</Text>
@@ -70,14 +96,14 @@ export default function CommercialOperations() {
       {detail && <><Text style={label}>Funding</Text>{detail.fundings.length === 0 && <Text style={muted}>No funding history.</Text>}
         {detail.fundings.map(item => <Text key={item.id} style={muted}>{item.created_at} · {item.status} · {money(item.credit_cents)} · {item.stripe_environment}</Text>)}
         <Text style={label}>Recent transactions</Text>{detail.transactions.length === 0 && <Text style={muted}>No transactions.</Text>}
-        {detail.transactions.map(item => <Text key={item.id} style={muted}>{item.created_at} · {item.product_name} · {money(item.selling_cents)} · {item.status}</Text>)}
+        {detail.transactions.map(transactionCard)}
       </>}
     </View>}
     <View style={card}><Text style={label}>Unresolved transactions</Text>
       <TextInput value={transactionSearch} onChangeText={setTransactionSearch} placeholder="Search transaction reference" style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 10, color: color.text }} />
       <Pressable onPress={() => { setTransactionPage(0); void load(); }}><Text style={{ color: color.primary, marginTop: 8 }}>Search</Text></Pressable>
       {!loading && unresolved.length === 0 && <Text style={muted}>No unresolved transactions.</Text>}
-      {unresolved.map(item => <View key={item.id} style={card}><Text style={label}>{item.id}</Text><Text style={muted}>{item.commercial_accounts?.business_name} · {item.product_name} · {money(item.selling_cents)}</Text><Text style={muted}>Supplier: {item.supplier_transaction_id ? 'Recorded' : 'Pending'} · Settlement: {item.settlement_ledger_id ? 'Recorded' : 'Pending'} · {item.status}</Text><Text style={muted}>{item.created_at}</Text></View>)}
+      {unresolved.map(transactionCard)}
       <Pressable disabled={transactionPage === 0} onPress={() => setTransactionPage(transactionPage - 1)}><Text style={muted}>Previous</Text></Pressable>
       <Pressable disabled={unresolved.length < 25} onPress={() => setTransactionPage(transactionPage + 1)}><Text style={muted}>Next</Text></Pressable>
     </View>
