@@ -120,7 +120,8 @@ export default function BusinessRegistrationScreen() {
       if (!session) {
         session = await signUpWithEmailPassword(
           normalizedEmail,
-          password
+          password,
+          'commercial'
         );
       }
 

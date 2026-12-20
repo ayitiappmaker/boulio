@@ -328,15 +328,18 @@ response carries the session. The link itself does not carry an access token
 or a refresh token. `detectSessionInUrl` stays off. `index.js` saves a trusted
 HTTPS callback and removes it from the address bar before Expo Router loads.
 
-The app accepts that callback only from `https://boulio.app` or a loopback
+The app accepts that callback only from `https://boulio.app`,
+`https://app.boulio.app`, or a loopback
 web preview. It rejects `boulio://`, `exp://`, and any other unverified scheme,
 including a link that contains an access token, a refresh token, or a one-time
 code. A custom scheme is not verified by the operating system, so another
 installed app can register it and receive the link.
 
 When `EXPO_PUBLIC_SUPABASE_URL` is the production API, `https://api.boulio.app`,
-registration and password recovery request `https://boulio.app/auth/callback`
-on web and on native. The page origin is not used, so a preview host cannot
+consumer registration and password recovery request `https://boulio.app/auth/callback`
+on web and on native. Commercial web registration requests
+`https://app.boulio.app/auth/callback`; native registration keeps the consumer
+callback. The page origin is not used, so a preview host cannot
 send a redirect GoTrue will replace with `SITE_URL`. A loopback API keeps the
 loopback web origin plus `/auth/callback`, and that entry belongs only on the
 isolated server. Native registration and recovery that have no web origin use
@@ -351,12 +354,14 @@ Production allowlist, set exactly, with no wildcard and no custom scheme:
 
 ```sh
 SITE_URL=https://boulio.app
-ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback
+ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback,https://app.boulio.app/auth/callback
 ```
 
 Do not add a localhost origin to the production allowlist. A local web preview
 needs its own GoTrue allowlist entry, for example
 `http://127.0.0.1:8081/auth/callback`, only on an isolated server.
+Serve the Expo web app at `https://app.boulio.app` with HTTPS and route
+`/auth/callback` to the app. Keep the apex callback for consumer mobile links.
 
 Passwords for registration and recovery must be at least 12 characters.
 GoTrue enforces that with `GOTRUE_PASSWORD_MIN_LENGTH=12`. There is no extra
