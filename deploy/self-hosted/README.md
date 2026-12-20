@@ -31,7 +31,7 @@ The app remains compatible through:
 
 - `/auth/v1` for GoTrue;
 - `/rest/v1` for PostgREST tables and RPCs;
-- `/functions/v1` for the four existing Edge Functions;
+- `/functions/v1` for the mounted Edge Functions, including commercial registration, sale execution, and reconciliation;
 - `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` on clients;
 - the existing symmetric JWT/API-key contract for the initial migration.
 
