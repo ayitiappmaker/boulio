@@ -1,0 +1,85 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import { Colors } from '@/constants/theme';
+import { readAdminCommercial } from '@/lib/adminCommercial';
+
+const color = Colors.light;
+const money = (value: unknown) => `$${(Number(value ?? 0) / 100).toFixed(2)}`;
+const card = { borderWidth: 1, borderColor: color.border, borderRadius: 12, padding: 14, marginTop: 12, backgroundColor: color.surface } as const;
+const label = { color: color.text, fontSize: 16, fontWeight: '600' as const };
+const muted = { color: color.muted, marginTop: 4 };
+
+type Account = { id: string; business_name: string; account_type: string; status: string; commercial_wallets?: Array<{ wallet_type: string; available_cents: number; reserved_cents: number; deficit_cents: number }> };
+type Transaction = { id: string; product_name: string; selling_cents: number; status: string; supplier_environment: string; supplier_transaction_id: string | null; settlement_ledger_id: string | null; created_at: string; commercial_accounts?: { business_name: string } };
+
+export default function CommercialOperations() {
+  const [overview, setOverview] = useState<Record<string, number> | null>(null);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [unresolved, setUnresolved] = useState<Transaction[]>([]);
+  const [detail, setDetail] = useState<{ fundings: any[]; transactions: Transaction[] } | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [transactionSearch, setTransactionSearch] = useState('');
+  const [accountPage, setAccountPage] = useState(0);
+  const [transactionPage, setTransactionPage] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  async function load() {
+    setLoading(true); setError(null);
+    try {
+      const [summary, listed, queue] = await Promise.all([
+        readAdminCommercial('commercial_overview'),
+        readAdminCommercial('commercial_accounts', { search, page: accountPage }),
+        readAdminCommercial('commercial_unresolved', { search: transactionSearch, page: transactionPage }),
+      ]);
+      setOverview(summary.overview); setAccounts(listed.accounts); setUnresolved(queue.transactions);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Commercial operations unavailable'); }
+    setLoading(false);
+  }
+  useEffect(() => { void load(); }, [accountPage, transactionPage]);
+  async function openAccount(id: string) {
+    setSelected(id); setDetail(null);
+    try { const result = await readAdminCommercial('commercial_account_detail', { account_id: id }); setDetail({ fundings: result.fundings, transactions: result.transactions }); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Account detail unavailable'); }
+  }
+  return <View style={{ marginTop: 28 }}>
+    <Text style={{ color: color.text, fontSize: 24, fontWeight: '700' }}>Commercial Operations</Text>
+    <Text style={muted}>Read-only business accounts and sales</Text>
+    {loading && <ActivityIndicator style={{ marginTop: 18 }} />}
+    {error && <Text style={{ color: color.danger, marginTop: 12 }}>{error}</Text>}
+    {overview && <View style={card}>
+      <Text style={label}>Overview</Text>
+      <Text style={muted}>Accounts {overview.total_accounts} · Active resellers {overview.active_resellers} · Active operators {overview.active_operators}</Text>
+      <Text style={muted}>Available {money(overview.available_cents)} · Reserved {money(overview.reserved_cents)} · Deficit {money(overview.deficit_cents)}</Text>
+      <Text style={muted}>Unresolved transactions {overview.unresolved_count}</Text>
+    </View>}
+    <View style={card}>
+      <Text style={label}>Commercial accounts</Text>
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search business name" style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 10, color: color.text }} />
+      <Pressable onPress={() => { setAccountPage(0); void load(); }}><Text style={{ color: color.primary, marginTop: 8 }}>Search</Text></Pressable>
+      {!loading && accounts.length === 0 && <Text style={muted}>No accounts found.</Text>}
+      {accounts.map(account => { const wallet = account.commercial_wallets?.find(item => item.wallet_type === 'business'); return <Pressable key={account.id} onPress={() => void openAccount(account.id)} style={card}>
+        <Text style={label}>{account.business_name}</Text><Text style={muted}>{account.account_type} · {account.status}</Text>
+        <Text style={muted}>Available {money(wallet?.available_cents)} · Reserved {money(wallet?.reserved_cents)} · Deficit {money(wallet?.deficit_cents)}</Text>
+      </Pressable>; })}
+      <Pressable disabled={accountPage === 0} onPress={() => setAccountPage(accountPage - 1)}><Text style={muted}>Previous</Text></Pressable>
+      <Pressable disabled={accounts.length < 25} onPress={() => setAccountPage(accountPage + 1)}><Text style={muted}>Next</Text></Pressable>
+    </View>
+    {selected && <View style={card}><Text style={label}>Account history</Text>
+      {!detail && <ActivityIndicator />}
+      {detail && <><Text style={label}>Funding</Text>{detail.fundings.length === 0 && <Text style={muted}>No funding history.</Text>}
+        {detail.fundings.map(item => <Text key={item.id} style={muted}>{item.created_at} · {item.status} · {money(item.credit_cents)} · {item.stripe_environment}</Text>)}
+        <Text style={label}>Recent transactions</Text>{detail.transactions.length === 0 && <Text style={muted}>No transactions.</Text>}
+        {detail.transactions.map(item => <Text key={item.id} style={muted}>{item.created_at} · {item.product_name} · {money(item.selling_cents)} · {item.status}</Text>)}
+      </>}
+    </View>}
+    <View style={card}><Text style={label}>Unresolved transactions</Text>
+      <TextInput value={transactionSearch} onChangeText={setTransactionSearch} placeholder="Search transaction reference" style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 10, color: color.text }} />
+      <Pressable onPress={() => { setTransactionPage(0); void load(); }}><Text style={{ color: color.primary, marginTop: 8 }}>Search</Text></Pressable>
+      {!loading && unresolved.length === 0 && <Text style={muted}>No unresolved transactions.</Text>}
+      {unresolved.map(item => <View key={item.id} style={card}><Text style={label}>{item.id}</Text><Text style={muted}>{item.commercial_accounts?.business_name} · {item.product_name} · {money(item.selling_cents)}</Text><Text style={muted}>Supplier: {item.supplier_transaction_id ? 'Recorded' : 'Pending'} · Settlement: {item.settlement_ledger_id ? 'Recorded' : 'Pending'} · {item.status}</Text><Text style={muted}>{item.created_at}</Text></View>)}
+      <Pressable disabled={transactionPage === 0} onPress={() => setTransactionPage(transactionPage - 1)}><Text style={muted}>Previous</Text></Pressable>
+      <Pressable disabled={unresolved.length < 25} onPress={() => setTransactionPage(transactionPage + 1)}><Text style={muted}>Next</Text></Pressable>
+    </View>
+  </View>;
+}
