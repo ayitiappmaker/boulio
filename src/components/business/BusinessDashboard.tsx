@@ -13,6 +13,7 @@ import {
 import { BusinessLayout } from './BusinessLayout';
 import { CommercialSell } from './CommercialSell';
 import { CommercialAddCredit } from './CommercialAddCredit';
+import { CommercialRefundRequests } from './CommercialRefundRequests';
 import {
   getCommercialWalletBalance,
   formatCommercialCredit,
@@ -777,6 +778,8 @@ export function BusinessDashboard({
               )}
             </View>
           </View>
+
+          {owner && <CommercialRefundRequests accountId={account.id} />}
 
           <View style={s.horizontal}>
             <Text style={s.muted}>{d.reportingPeriod}</Text>

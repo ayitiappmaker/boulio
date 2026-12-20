@@ -80,16 +80,6 @@ Deno.serve(async (request) => {
     return errorResponse(405, "METHOD_NOT_ALLOWED");
   }
 
-  // Explicit activation required.
-  if (
-    Deno.env.get("COMMERCIAL_SANDBOX_SALES_ENABLED")
-      !== "true"
-  ) {
-    return errorResponse(
-      503, "COMMERCIAL_SALES_NOT_ENABLED"
-    );
-  }
-
   const baseUrl = Deno.env.get("SUPABASE_URL")
     ?.trim().replace(/\/+$/, "");
 
@@ -154,15 +144,6 @@ Deno.serve(async (request) => {
       );
     }
 
-    // Check supplier configuration before reserving credit.
-    try {
-      getCommercialDtoneConfig();
-    } catch {
-      return errorResponse(
-        503, "SUPPLIER_UNAVAILABLE"
-      );
-    }
-
     async function rpc(
       name: string,
       parameters: Record<string, unknown>,
@@ -208,6 +189,31 @@ Deno.serve(async (request) => {
       return await response.json();
     }
 
+    const expectedEnvironment = await rpc(
+      "commercial_sale_environment",
+      {},
+    );
+
+    if (
+      expectedEnvironment !== "preproduction" &&
+      expectedEnvironment !== "production"
+    ) {
+      throw new Error("COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
+    }
+
+    if (
+      expectedEnvironment === "preproduction" &&
+      Deno.env.get("COMMERCIAL_SANDBOX_SALES_ENABLED") !== "true"
+    ) {
+      return errorResponse(503, "COMMERCIAL_SALES_NOT_ENABLED");
+    }
+
+    try {
+      getCommercialDtoneConfig(expectedEnvironment);
+    } catch {
+      return errorResponse(503, "SUPPLIER_UNAVAILABLE");
+    }
+
     const prepared = await rpc(
       "commercial_prepare_sale",
       {
@@ -222,6 +228,7 @@ Deno.serve(async (request) => {
           body.expected_selling_cents,
         p_confirmed_carrier: body.confirmed_carrier,
         p_recipient_confirmed: body.recipient_confirmed,
+        p_expected_environment: expectedEnvironment,
       },
     ) as PreparedCommercialSale;
 
@@ -234,14 +241,21 @@ Deno.serve(async (request) => {
       throw new Error("INVALID_PREPARATION_RESPONSE");
     }
 
+    if (prepared.supplier_environment !== expectedEnvironment) {
+      throw new Error("COMMERCIAL_SUPPLIER_ENVIRONMENT_BLOCKED");
+    }
+
+    const environment = prepared.supplier_environment;
+
     const result = await executePreparedCommercialSale(
       prepared,
       {
-        submit: submitCommercialDtone,
+        submit: (payload) =>
+          submitCommercialDtone(payload, environment),
 
         lookup: async (externalId) => {
           const response =
-            await lookupCommercialDtone(externalId);
+            await lookupCommercialDtone(externalId, environment);
 
           return interpretSupplierLookup({
             httpStatus: response.httpStatus,

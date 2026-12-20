@@ -10,6 +10,7 @@ const ledgerId = '44444444-4444-4444-8444-444444444444';
 const secret = 'whsec_synthetic_commercial_test';
 
 let handler;
+let expectedLivemode = false;
 let rpcCalls = [];
 let rpcFailure = false;
 let rpcMalformed = false;
@@ -20,8 +21,9 @@ globalThis.Deno = {
       SUPABASE_URL: 'https://db.example',
       SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-role',
       STRIPE_WEBHOOK_SECRET: secret,
-      STRIPE_SECRET_KEY: 'sk_test_synthetic',
-      STRIPE_EXPECTED_LIVEMODE: 'false',
+      STRIPE_SECRET_KEY: expectedLivemode
+        ? 'sk_live_synthetic' : 'sk_test_synthetic',
+      STRIPE_EXPECTED_LIVEMODE: String(expectedLivemode),
     })[name],
   },
   serve: (callback) => {
@@ -30,6 +32,13 @@ globalThis.Deno = {
 };
 
 globalThis.fetch = async (url, options) => {
+  if (
+    String(url).endsWith('/rpc/commercial_cancel_funding')
+  ) {
+    rpcCalls.push(JSON.parse(options.body));
+    return Response.json(fundingId);
+  }
+
   if (
     String(url).endsWith(
       '/rest/v1/rpc/commercial_confirm_funding'
@@ -57,12 +66,12 @@ function makeEvent() {
   return {
     id: 'evt_synthetic_commercial',
     type: 'payment_intent.succeeded',
-    livemode: false,
+    livemode: expectedLivemode,
     created: Math.floor(Date.now() / 1000),
     data: {
       object: {
         id: 'pi_synthetic123',
-        livemode: false,
+        livemode: expectedLivemode,
         status: 'succeeded',
         amount: 10000,
         amount_received: 10000,
@@ -72,7 +81,7 @@ function makeEvent() {
           target_id: fundingId,
           account_id: accountId,
           user_id: userId,
-          environment: 'test',
+          environment: expectedLivemode ? 'live' : 'test',
         },
       },
     },
@@ -105,7 +114,8 @@ async function send(event, signingSecret = secret) {
   };
 }
 
-function reset() {
+function reset(liveMode = false) {
+  expectedLivemode = liveMode;
   rpcCalls = [];
   rpcFailure = false;
   rpcMalformed = false;
@@ -140,7 +150,7 @@ test('invalid signature cannot reach database', async () => {
   assert.equal(rpcCalls.length, 0);
 });
 
-test('live event rejected', async () => {
+test('live event rejected by test webhook', async () => {
   reset();
 
   const event = makeEvent();
@@ -248,11 +258,25 @@ test('failed payment acknowledged without wallet credit', async () => {
 });
 
 
-test('commercial refund without metadata reaches refund reconciliation', async () => {
-  reset();
+
+test('live funding reaches environment-aware confirmation', async () => {
+  reset(true);
+
+  const result = await send(makeEvent());
+
+  assert.equal(result.status, 200);
+  assert.equal(result.body.code, 'FUNDING_CREDIT_CONFIRMED');
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(rpcCalls[0].p_environment, 'live');
+});
+
+for (const environment of ['test', 'live']) {
+test(`${environment}: commercial refund reconciliation`, async () => {
+  reset(environment === 'live');
 
   const originalFetch = globalThis.fetch;
   const refundCalls = [];
+  let fundingEnvironment = environment;
 
   globalThis.fetch = async (url, options) => {
     const address = String(url);
@@ -265,7 +289,7 @@ test('commercial refund without metadata reaches refund reconciliation', async (
 
       return Response.json([{
         id: fundingId,
-        stripe_environment: 'test',
+        stripe_environment: fundingEnvironment,
       }]);
     }
 
@@ -286,7 +310,7 @@ test('commercial refund without metadata reaches refund reconciliation', async (
       status: 'succeeded',
       amount: 2500,
       currency: 'usd',
-      livemode: false,
+      livemode: environment === 'live',
       metadata: {},
     };
 
@@ -307,7 +331,7 @@ test('commercial refund without metadata reaches refund reconciliation', async (
       p_payment_intent_id: 'pi_synthetic123',
       p_amount_cents: 2500,
       p_currency: 'usd',
-      p_environment: 'test',
+      p_environment: environment,
     });
 
     // Repeated delivery must preserve refund identity.
@@ -325,14 +349,27 @@ test('commercial refund without metadata reaches refund reconciliation', async (
     assert.equal((await send(event)).status, 503);
     assert.equal(refundCalls.length, 2);
 
+    event.data.object.metadata = {
+      environment: environment === 'live' ? 'test' : 'live',
+    };
+
+    assert.equal((await send(event)).status, 503);
+    assert.equal(refundCalls.length, 2);
+
+    event.data.object.metadata = {};
+    fundingEnvironment = environment === 'live' ? 'test' : 'live';
+
+    assert.equal((await send(event)).status, 503);
+    assert.equal(refundCalls.length, 2);
+
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
 
-test('commercial dispute lifecycle and retry protection', async () => {
-  reset();
+test(`${environment}: commercial dispute lifecycle`, async () => {
+  reset(environment === 'live');
 
   const originalFetch = globalThis.fetch;
   const disputeCalls = [];
@@ -353,7 +390,7 @@ test('commercial dispute lifecycle and retry protection', async () => {
     if (address.includes('/commercial_credit_fundings?')) {
       return Response.json(fundingExists ? [{
         id: fundingId,
-        stripe_environment: 'test',
+        stripe_environment: environment,
       }] : []);
     }
 
@@ -366,9 +403,15 @@ test('commercial dispute lifecycle and retry protection', async () => {
     if (address.endsWith('/v1/charges/ch_synthetic123')) {
       chargeLookups++;
 
+      assert.equal(options?.method ?? 'GET', 'GET');
+      assert.equal(
+        new Headers(options.headers).get('Authorization'),
+        `Bearer sk_${environment}_synthetic`
+      );
+
       return Response.json({
         id: 'ch_synthetic123',
-        livemode: false,
+        livemode: environment === 'live',
         payment_intent: 'pi_synthetic123',
       });
     }
@@ -376,13 +419,19 @@ test('commercial dispute lifecycle and retry protection', async () => {
     if (address.endsWith('/v1/disputes/dp_synthetic123')) {
       verificationCalls++;
 
+      assert.equal(options?.method ?? 'GET', 'GET');
+      assert.equal(
+        new Headers(options.headers).get('Authorization'),
+        `Bearer sk_${environment}_synthetic`
+      );
+
       if (verificationFails) {
         return Response.json({}, { status: 503 });
       }
 
       return Response.json({
         id: 'dp_synthetic123',
-        livemode: false,
+        livemode: environment === 'live',
         currency: 'usd',
         amount: 10000,
         payment_intent: 'pi_synthetic123',
@@ -423,7 +472,7 @@ test('commercial dispute lifecycle and retry protection', async () => {
       charge: 'ch_synthetic123',
       amount: 10000,
       currency: 'usd',
-      livemode: false,
+      livemode: environment === 'live',
       status: 'needs_response',
       metadata: {},
     };
@@ -436,6 +485,7 @@ test('commercial dispute lifecycle and retry protection', async () => {
       'COMMERCIAL_DISPUTE_RESTRICTED'
     );
     assert.equal(disputeCalls.at(-1).p_status, 'open');
+    assert.equal(disputeCalls.at(-1).p_environment, environment);
 
     console.log('PASS: metadata-free dispute restricts spending');
 
@@ -551,3 +601,77 @@ test('commercial dispute lifecycle and retry protection', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test(`${environment}: funding cancellation reconciliation`, async () => {
+  reset(environment === 'live');
+
+  const event = makeEvent();
+
+  event.type = 'payment_intent.canceled';
+  event.data.object.status = 'canceled';
+  event.data.object.amount_received = 0;
+
+  const result = await send(event);
+
+  assert.equal(result.status, 200);
+  assert.equal(result.body.code, 'FUNDING_CANCELED');
+  assert.equal(rpcCalls.length, 1);
+  assert.equal(rpcCalls[0].p_environment, environment);
+});
+
+test(`${environment}: consumer refund routing preserved`, async () => {
+  reset(environment === 'live');
+
+  const originalFetch = globalThis.fetch;
+  const consumerCalls = [];
+
+  globalThis.fetch = async (url, options) => {
+    const address = String(url);
+
+    if (address.includes('/commercial_credit_fundings?')) {
+      return Response.json([]);
+    }
+
+    if (address.includes('/rest/v1/topup_orders?')) {
+      return Response.json([{ id: accountId }]);
+    }
+
+    if (address.endsWith('/rpc/apply_or_queue_topup_stripe_refund')) {
+      consumerCalls.push(JSON.parse(options.body));
+
+      return Response.json({
+        result: 'applied',
+        order_id: accountId,
+      });
+    }
+
+    return originalFetch(url, options);
+  };
+
+  try {
+    const event = makeEvent();
+
+    event.type = 'refund.created';
+
+    event.data.object = {
+      id: 're_consumer123',
+      payment_intent: 'pi_synthetic123',
+      status: 'succeeded',
+      amount: 2500,
+      currency: 'usd',
+      livemode: environment === 'live',
+      metadata: {},
+    };
+
+    const result = await send(event);
+
+    assert.equal(result.status, 200);
+    assert.equal(result.body.code, 'APPLIED');
+    assert.equal(consumerCalls.length, 1);
+    assert.equal(consumerCalls[0].p_order_id, accountId);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+}

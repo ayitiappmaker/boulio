@@ -32,13 +32,32 @@ type AdminAction =
   | 'live_manual'
   | 'check_status'
   | 'automatic'
-  | 'reconcile_refund';
+  | 'reconcile_refund'
+  | 'commercial_overview'
+  | 'commercial_accounts'
+  | 'commercial_account_detail'
+  | 'commercial_unresolved'
+  | 'commercial_recover'
+  | 'commercial_refund_queue'
+  | 'commercial_refund_decide'
+  | 'commercial_controls'
+  | 'commercial_shutdown';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
   target_type?: 'topup_order';
   target_id?: string;
   stripe_refund_id?: string;
+  search?: string;
+  page?: number;
+  account_id?: string;
+  transaction_id?: string;
+  request_id?: string;
+  decision?: 'approved' | 'rejected';
+  decision_note?: string;
+  capability?: string;
+  shutdown_reason?: string;
+  confirmation?: string;
 };
 
 type SupabaseUser = {
@@ -156,6 +175,27 @@ Deno.serve(async (req) => {
         },
         corsHeaders,
       );
+    }
+
+    if (action === 'commercial_shutdown') {
+      return await handleCommercialShutdown(baseUrl, serviceRoleKey, adminUser, body);
+    }
+
+    if (action === 'commercial_refund_decide') {
+      return await handleCommercialRefundDecision(baseUrl, serviceRoleKey, adminUser, body);
+    }
+
+    if (action === 'commercial_recover') {
+      return await handleCommercialRecovery(baseUrl, serviceRoleKey, fulfillmentAdminSecret, adminUser, body?.transaction_id);
+    }
+
+    if (typeof action === 'string' && action.startsWith('commercial_')) {
+      try {
+        const data = await fetchCommercialAdminData(baseUrl, serviceRoleKey, body!);
+        return jsonResponse(200, { ok: true, ...data }, corsHeaders);
+      } catch {
+        return jsonResponse(503, { ok: false, code: 'COMMERCIAL_ADMIN_UNAVAILABLE' }, corsHeaders);
+      }
     }
 
     if (action === 'list') {
@@ -911,4 +951,131 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
       ...JSON_HEADERS,
     },
   });
+}
+
+async function fetchCommercialAdminData(baseUrl: string, key: string, body: AdminFulfillmentRequest) {
+  const action = body.action;
+  const page = Number.isInteger(body.page) ? Math.max(0, Math.min(body.page!, 1000)) : 0;
+  const search = typeof body.search === 'string' ? body.search.trim().slice(0, 80) : '';
+  const accountId = typeof body.account_id === 'string' && /^[0-9a-f-]{36}$/i.test(body.account_id) ? body.account_id : null;
+  const read = async (path: string) => {
+    const response = await fetch(`${baseUrl}/rest/v1/${path}`, { headers: buildServiceHeaders(key) });
+    if (!response.ok) throw new Error('COMMERCIAL_QUERY_FAILED');
+    return await response.json();
+  };
+  if (action === 'commercial_controls') return { controls: await read('rpc/commercial_get_activation_controls') };
+  if (action === 'commercial_refund_queue') {
+    const select = 'id,account_id,funding_id,requested_cents,refunded_before_cents,reason,status,decision_note,created_at,commercial_accounts!commercial_refund_requests_account_id_fkey(business_name),commercial_credit_fundings!commercial_refund_requests_funding_id_fkey(credit_cents,status,stripe_environment,stripe_payment_intent_id,commercial_funding_refunds(amount_cents))';
+    const [pending, recent] = await Promise.all([
+      read(`commercial_refund_requests?select=${select}&status=eq.pending&order=created_at.asc&limit=50`),
+      read(`commercial_refund_requests?select=${select}&status=in.(approved,rejected)&order=created_at.desc&limit=25`),
+    ]);
+    const requests = [...pending, ...recent].map((row: any) => {
+      const refunded = (row.commercial_credit_fundings?.commercial_funding_refunds ?? []).reduce((total: number, refund: any) => total + Number(refund.amount_cents ?? 0), 0);
+      const { refunded_before_cents, ...safeRow } = row;
+      return { ...safeRow, reconciliation_status: row.status === 'approved' && refunded - Number(refunded_before_cents) >= Number(row.requested_cents) ? 'reconciled' : 'not_reconciled' };
+    });
+    return { requests };
+  }
+  if (action === 'commercial_overview') return { overview: await read('rpc/commercial_admin_overview') };
+  if (action === 'commercial_accounts') {
+    const params = new URLSearchParams({ select: 'id,business_name,account_type,status,commercial_wallets!commercial_wallets_account_id_fkey(available_cents,reserved_cents,deficit_cents,wallet_type)', order: 'created_at.desc', limit: '25', offset: String(page * 25) });
+    if (search) params.set('business_name', `ilike.*${search.replace(/[*,()]/g, '')}*`);
+    return { accounts: await read(`commercial_accounts?${params}`), page };
+  }
+  if (action === 'commercial_account_detail' && accountId) {
+    const [fundings, transactions] = await Promise.all([
+      read(`commercial_credit_fundings?select=id,credit_cents,fee_cents,status,stripe_environment,created_at,credited_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
+      read(`commercial_transactions?select=id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
+    ]);
+    return { fundings, transactions };
+  }
+  if (action === 'commercial_unresolved') {
+    const params = new URLSearchParams({ select: 'id,account_id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at,commercial_accounts!commercial_transactions_account_id_fkey(business_name)', status: 'in.(unresolved,processing,reserved)', order: 'created_at.asc', limit: '25', offset: String(page * 25) });
+    if (search && /^[0-9a-f-]{36}$/i.test(search)) params.set('id', `eq.${search}`);
+    else if (search) return { transactions: [], page };
+    return { transactions: await read(`commercial_transactions?${params}`), page };
+  }
+  throw new Error('INVALID_COMMERCIAL_ACTION');
+}
+
+async function handleCommercialRecovery(baseUrl: string, key: string, adminSecret: string, adminUser: SupabaseUser, transactionId: unknown) {
+  if (typeof transactionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(transactionId)) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_TRANSACTION_ID' }, corsHeaders);
+  }
+  const audit = (response: Record<string, unknown>) => insertFulfillmentActionLog(baseUrl, key, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email,
+    action: 'commercial_recover',
+    targetType: 'commercial_transaction',
+    targetId: transactionId,
+    orderBefore: null,
+    orderAfter: null,
+    response,
+  });
+  const started = await audit({ ok: true, code: 'RECOVERY_REQUESTED' });
+  if (!started.ok) return jsonResponse(503, { ok: false, code: 'RECOVERY_AUDIT_UNAVAILABLE' }, corsHeaders);
+  try {
+    const check = await fetch(`${baseUrl}/rest/v1/commercial_transactions?id=eq.${transactionId}&select=id,status,supplier,supplier_environment&limit=1`, {
+      headers: buildServiceHeaders(key), redirect: 'error', signal: AbortSignal.timeout(10000),
+    });
+    if (!check.ok) throw new Error('RECOVERY_LOOKUP_FAILED');
+    const rows = await check.json();
+    const transaction = Array.isArray(rows) ? rows[0] : null;
+    if (!transaction || transaction.supplier !== 'dtone' || !['preproduction', 'production'].includes(transaction.supplier_environment) || !['processing', 'unresolved'].includes(transaction.status)) {
+      await audit({ ok: false, code: 'COMMERCIAL_RECOVERY_NOT_ALLOWED' });
+      return jsonResponse(409, { ok: false, code: 'COMMERCIAL_RECOVERY_NOT_ALLOWED' }, corsHeaders);
+    }
+    const response = await fetch(`${baseUrl}/functions/v1/commercial-reconcile-sale`, {
+      method: 'POST',
+      headers: { ...buildServiceHeaders(key), 'x-fulfillment-admin-secret': adminSecret },
+      body: JSON.stringify({ transaction_id: transactionId }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(20000),
+    });
+    const result = await response.json().catch(() => ({ ok: false, code: 'RECOVERY_INVALID_RESPONSE' }));
+    await audit({ ok: response.ok && result.ok === true, code: result.code ?? (response.status === 202 ? 'RECOVERY_PENDING' : 'RECOVERY_FINISHED'), status: result.status ?? null });
+    return jsonResponse(response.status, result, corsHeaders);
+  } catch {
+    await audit({ ok: false, code: 'RECOVERY_UNAVAILABLE' });
+    return jsonResponse(503, { ok: false, code: 'RECOVERY_UNAVAILABLE' }, corsHeaders);
+  }
+}
+
+async function handleCommercialRefundDecision(baseUrl: string, key: string, adminUser: SupabaseUser, body: AdminFulfillmentRequest | null) {
+  const requestId = body?.request_id;
+  const decision = body?.decision;
+  const note = body?.decision_note?.trim();
+  if (!requestId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId) || !['approved','rejected'].includes(decision ?? '') || !note || note.length < 5 || note.length > 1000) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_REFUND_DECISION' }, corsHeaders);
+  }
+  const response = await fetch(`${baseUrl}/rest/v1/rpc/commercial_decide_refund_request`, {
+    method: 'POST', headers: buildServiceHeaders(key),
+    body: JSON.stringify({ p_request_id: requestId, p_admin_user_id: adminUser.id, p_decision: decision, p_note: note }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) return jsonResponse(409, { ok: false, code: 'REFUND_DECISION_REJECTED' }, corsHeaders);
+  await insertFulfillmentActionLog(baseUrl, key, { adminUserId: adminUser.id, adminEmail: adminUser.email, action: `commercial_refund_${decision}`, targetType: 'commercial_refund_request', targetId: requestId, orderBefore: null, orderAfter: null, response: { ok: true, code: 'REFUND_DECISION_RECORDED', status: decision } });
+  return jsonResponse(200, { ok: true, request: result }, corsHeaders);
+}
+
+async function handleCommercialShutdown(baseUrl: string, key: string, adminUser: SupabaseUser, body: AdminFulfillmentRequest | null) {
+  const capability = body?.capability;
+  const reason = body?.shutdown_reason?.trim();
+  const expected = typeof capability === 'string' ? `SHUT DOWN ${capability.toUpperCase().replace('_', ' ')}` : '';
+  if (!capability || !['catalog','funding','sales','supplier_submission','all'].includes(capability) || !reason || reason.length < 10 || reason.length > 1000 || body?.confirmation !== expected) {
+    return jsonResponse(400, { ok: false, code: 'INVALID_SHUTDOWN_REQUEST' }, corsHeaders);
+  }
+  try {
+    const response = await fetch(`${baseUrl}/rest/v1/rpc/commercial_shutdown_capability`, {
+      method: 'POST', headers: buildServiceHeaders(key), redirect: 'error',
+      body: JSON.stringify({ p_capability: capability, p_admin_user_id: adminUser.id, p_reason: reason }),
+    });
+    if (!response.ok) return jsonResponse(503, { ok: false, code: 'SHUTDOWN_UNAVAILABLE' }, corsHeaders);
+    const result = await response.json();
+    await insertFulfillmentActionLog(baseUrl, key, { adminUserId: adminUser.id, adminEmail: adminUser.email, action: `commercial_shutdown_${capability}`, targetType: 'commercial_activation_controls', targetId: '00000000-0000-0000-0000-000000000001', orderBefore: null, orderAfter: null, response: { ok: true, code: 'SHUTDOWN_RECORDED', previous: result.previous, current: result.current, changed: result.changed } });
+    return jsonResponse(200, { ok: true, ...result }, corsHeaders);
+  } catch {
+    return jsonResponse(503, { ok: false, code: 'SHUTDOWN_UNAVAILABLE' }, corsHeaders);
+  }
 }

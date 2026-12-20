@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import CommercialOperations from '@/components/admin/CommercialOperations';
 import {
   ActivityIndicator,
   Modal,
@@ -417,6 +418,7 @@ export default function AdminFulfillmentScreen() {
             ))}
           </View>
         </View>
+        <CommercialOperations />
       </ScrollView>
 
       <Modal
@@ -1284,7 +1286,6 @@ const styles = StyleSheet.create({
     borderColor: Colors.light.border,
     padding: Spacing.lg,
     gap: Spacing.md,
-    cursor: 'default',
   },
   modalTitle: {
     fontSize: 20,
