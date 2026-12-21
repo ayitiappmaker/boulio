@@ -26,6 +26,8 @@ import {
   resendSignupConfirmation,
 } from '@/lib/auth';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
+import { CommercialSignupError } from '@/lib/commercialSignupOutcome';
+import { registrationAction, protectedRegistration, confirmedRegistration } from '@/lib/commercialRegistrationRecovery';
 import {
   createRegistrationRequestId,
   registerCommercialAccount,
@@ -33,7 +35,7 @@ import {
 } from '@/lib/commercial';
 import {
   saveRegistrationDraft,
-  getRegistrationDraft,
+  getRegistrationDraftRecord,
   clearRegistrationDraft,
 } from '@/lib/commercialRegistrationDraft';
 
@@ -56,6 +58,7 @@ export default function BusinessRegistrationScreen() {
   const [verificationEmail, setVerificationEmail] = useState('');
   const [resending, setResending] = useState(false);
   const [resendMessage, setResendMessage] = useState('');
+  const [retryAvailable, setRetryAvailable] = useState(false);
 
   const handleResend = async () => {
     if (resending || !verificationEmail) return;
@@ -71,11 +74,12 @@ export default function BusinessRegistrationScreen() {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (explicitRetry = false) => {
     if (loading) return;
 
     setError('');
     setVerificationEmail('');
+    setRetryAvailable(false);
 
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -98,28 +102,26 @@ export default function BusinessRegistrationScreen() {
         );
       }
 
-      const existingDraft = await getRegistrationDraft(normalizedEmail);
+      const existing = await getRegistrationDraftRecord(normalizedEmail);
+      const existingDraft = existing?.registration;
 
-      const registration = existingDraft ?? {
-        request_id: createRegistrationRequestId(),
+      const action = session ? 'proceed' : registrationAction(existing?.state ?? null, explicitRetry);
+      if (action === 'awaiting') {
+        setVerificationEmail(normalizedEmail);
+        return;
+      }
+      if (action === 'recover') {
+        setRetryAvailable(true);
+        throw new Error('REGISTRATION_RECOVERY_REQUIRED');
+      }
+
+      const registration = session && existingDraft ? existingDraft : {
+        request_id: existingDraft?.request_id ?? createRegistrationRequestId(),
         account_type: accountType,
         business_name: businessName.trim(),
         contact_email: normalizedEmail,
         contact_phone: phone.trim(),
       };
-
-      if (
-        existingDraft &&
-        (
-          existingDraft.account_type !== accountType ||
-          existingDraft.business_name !== businessName.trim() ||
-          existingDraft.contact_phone !== phone.trim()
-        )
-      ) {
-        throw new Error(
-          'An unfinished registration exists. Sign in to resume it.'
-        );
-      }
 
       if (!session) {
         if (!isPasswordLongEnough(password)) {
@@ -131,23 +133,33 @@ export default function BusinessRegistrationScreen() {
         }
       }
 
-      await saveRegistrationDraft(
-        normalizedEmail,
-        registration
-      );
+      const protectedDraft = protectedRegistration(existing, registration);
+      await saveRegistrationDraft(normalizedEmail, protectedDraft, 'in_progress');
 
       if (!session) {
-        session = await signUpWithEmailPassword(
-          normalizedEmail,
-          password,
-          'commercial'
-        );
+        try {
+          session = await signUpWithEmailPassword(normalizedEmail, password, 'commercial');
+        } catch (signupError) {
+          if (signupError instanceof CommercialSignupError) {
+            await saveRegistrationDraft(normalizedEmail,
+              signupError.outcome === 'definite_failure' ? registration : protectedDraft,
+              signupError.outcome);
+            setRetryAvailable(true);
+          } else {
+            await saveRegistrationDraft(normalizedEmail, protectedDraft, 'uncertain');
+            setRetryAvailable(true);
+          }
+          throw signupError;
+        }
       }
 
       setPassword('');
       setConfirmPassword('');
 
+      const confirmedDraft = confirmedRegistration(existing, registration);
+
       if (!session) {
+        await saveRegistrationDraft(normalizedEmail, confirmedDraft, 'awaiting_verification');
         setVerificationEmail(normalizedEmail);
         return;
       }
@@ -158,16 +170,21 @@ export default function BusinessRegistrationScreen() {
         throw new Error('Registration identity mismatch.');
       }
 
-      await registerCommercialAccount(registration);
-      await clearRegistrationDraft();
+      await saveRegistrationDraft(normalizedEmail, confirmedDraft, 'awaiting_verification');
+      await registerCommercialAccount(confirmedDraft);
+      await clearRegistrationDraft(normalizedEmail);
 
       router.replace('/business');
     } catch (nextError) {
-      setError(
-        nextError instanceof Error
-          ? nextError.message
-          : 'Registration could not be completed.'
-      );
+      setError(nextError instanceof CommercialSignupError
+        ? nextError.outcome === 'definite_failure' ? copy.signupFailedRetry : copy.signupUncertain
+        : nextError instanceof Error && nextError.message === 'REGISTRATION_RECOVERY_REQUIRED'
+          ? copy.unfinishedRegistrationRecovery
+          : nextError instanceof Error && nextError.message === copy.passwordTooShort
+            ? copy.passwordTooShort
+            : nextError instanceof Error && nextError.message === copy.passwordMismatch
+              ? copy.passwordMismatch
+              : copy.signupFailedRetry);
     } finally {
       setLoading(false);
     }
@@ -394,6 +411,10 @@ export default function BusinessRegistrationScreen() {
             {error}
           </Text>
         )}
+
+        {retryAvailable && <Pressable accessibilityRole="button" disabled={loading} onPress={() => void handleSubmit(true)}>
+          <Text style={styles.link}>{copy.retrySignup}</Text>
+        </Pressable>}
 
 
 

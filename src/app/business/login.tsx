@@ -99,7 +99,7 @@ export default function BusinessLoginScreen() {
 
       if (draft) {
         await registerCommercialAccount(draft);
-        await clearRegistrationDraft();
+        await clearRegistrationDraft(session.user.email);
       }
 
       router.replace('/business');
@@ -113,7 +113,9 @@ export default function BusinessLoginScreen() {
         setNeedsConfirmation(true);
       } else {
         setError(
-          nextError instanceof Error
+          nextError instanceof Error && /invalid login credentials/i.test(nextError.message)
+            ? copy.invalidLoginCredentials
+            : nextError instanceof Error
             ? nextError.message
             : 'Unable to sign in. Please retry.'
         );
