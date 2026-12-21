@@ -13,3 +13,11 @@ export function protectedRegistration(
 ): CommercialRegistration {
   return existing && existing.state !== 'definite_failure' ? existing.registration : candidate;
 }
+
+export function confirmedRegistration(
+  existing: { registration: CommercialRegistration; state: RegistrationDraftState } | null,
+  candidate: CommercialRegistration,
+): CommercialRegistration {
+  if (existing?.state === 'awaiting_verification') return existing.registration;
+  return { ...candidate, request_id: existing?.registration.request_id ?? candidate.request_id };
+}

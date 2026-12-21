@@ -27,7 +27,7 @@ import {
 } from '@/lib/auth';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 import { CommercialSignupError } from '@/lib/commercialSignupOutcome';
-import { registrationAction, protectedRegistration } from '@/lib/commercialRegistrationRecovery';
+import { registrationAction, protectedRegistration, confirmedRegistration } from '@/lib/commercialRegistrationRecovery';
 import {
   createRegistrationRequestId,
   registerCommercialAccount,
@@ -156,8 +156,10 @@ export default function BusinessRegistrationScreen() {
       setPassword('');
       setConfirmPassword('');
 
+      const confirmedDraft = confirmedRegistration(existing, registration);
+
       if (!session) {
-        await saveRegistrationDraft(normalizedEmail, registration, 'awaiting_verification');
+        await saveRegistrationDraft(normalizedEmail, confirmedDraft, 'awaiting_verification');
         setVerificationEmail(normalizedEmail);
         return;
       }
@@ -168,8 +170,8 @@ export default function BusinessRegistrationScreen() {
         throw new Error('Registration identity mismatch.');
       }
 
-      await saveRegistrationDraft(normalizedEmail, registration, 'awaiting_verification');
-      await registerCommercialAccount(registration);
+      await saveRegistrationDraft(normalizedEmail, confirmedDraft, 'awaiting_verification');
+      await registerCommercialAccount(confirmedDraft);
       await clearRegistrationDraft(normalizedEmail);
 
       router.replace('/business');
