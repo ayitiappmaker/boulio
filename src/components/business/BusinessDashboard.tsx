@@ -763,11 +763,9 @@ export function BusinessDashboard({
                     ? formatCommercialCredit(wallet.available_cents)
                     : '—'} {account.currency}
                 </Text>
-                <Text style={s.balanceLabel}>
-                  {wallet?.account_id === account.id
-                    ? d.credit
-                    : d.unavailable}
-                </Text>
+                {wallet?.account_id !== account.id && (
+                  <Text style={s.balanceLabel}>{d.unavailable}</Text>
+                )}
               </View>
 
               {owner && (
