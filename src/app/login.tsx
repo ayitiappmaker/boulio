@@ -7,6 +7,9 @@ import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
 import { sendPasswordResetEmail, signInWithEmailPassword, signUpWithEmailPassword } from '@/lib/auth';
 import { t, useLanguage } from '@/lib/i18n';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
+import { getCommercialAccounts } from '@/lib/commercial';
+import { getRegistrationDraft } from '@/lib/commercialRegistrationDraft';
+import { resolveWebLoginDestination } from '@/lib/webLoginDestination';
 
 type AuthMode = 'signIn' | 'signUp' | 'resetPassword';
 
@@ -51,13 +54,27 @@ export default function LoginScreen() {
 
       const session = await signInWithEmailPassword(email.trim(), password);
       if (session) {
-        router.replace('/account');
+        if (Platform.OS !== 'web') {
+          router.replace('/account');
+          return;
+        }
+
+        const draft = session.user.email
+          ? await getRegistrationDraft(session.user.email)
+          : null;
+        const destination = await resolveWebLoginDestination(
+          getCommercialAccounts,
+          Boolean(draft),
+        );
+        router.replace(destination);
       }
     } catch (nextError) {
       if (nextError instanceof Error && nextError.message === 'EMAIL_NOT_CONFIRMED') {
         setError(t('emailNotConfirmed'));
       } else if (nextError instanceof Error && nextError.message === 'PASSWORD_TOO_SHORT') {
         setError(t('passwordTooShort'));
+      } else if (nextError instanceof Error && nextError.message === 'ACCOUNT_LOOKUP_UNAVAILABLE') {
+        setError(t('accountLookupUnavailable'));
       } else {
         setError(nextError instanceof Error ? nextError.message : t('useSupabaseEmailAndPassword'));
       }
