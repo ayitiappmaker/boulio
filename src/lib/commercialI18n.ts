@@ -53,6 +53,15 @@ const en = {
   requiredFields: 'Please complete all business information.',
   passwordMismatch: 'Passwords do not match.',
   passwordTooShort: 'Use a password of at least 12 characters.',
+  registrationDiagnostic: {
+    'REG-01': 'Could not check your sign-in session. Refresh and try again.',
+    'REG-02': 'You are signed in with another account. Sign out before registering this business.',
+    'REG-03': 'Could not read your saved registration. Refresh and try again.',
+    'REG-04': 'Could not save your registration. Check browser storage and try again.',
+    'REG-05': 'Secure registration is unavailable in this browser. Use an updated browser over HTTPS.',
+    'REG-06': 'Could not confirm signup. Check your email or sign in, then retry if needed.',
+    'REG-07': 'Could not save the signup result. Check your email or sign in before retrying.',
+  },
   signupFailedRetry: 'Registration could not be completed. Check your details and try again.',
   signupUncertain: 'We could not confirm signup. Check your email or sign in if you already registered, or retry signup.',
   unfinishedRegistrationRecovery: 'An unfinished registration is saved. Sign in to resume it, or retry signup if no account was created.',
@@ -74,7 +83,7 @@ const en = {
 } as const;
 
 type CopyKey = keyof typeof en;
-type Copy = Record<CopyKey, string>;
+type Copy = { [K in CopyKey]: K extends 'registrationDiagnostic' ? Record<keyof typeof en.registrationDiagnostic, string> : string };
 
 const ht: Copy = {
   emailConfirmedTitle: "Imèl ou konfime!",
@@ -129,6 +138,15 @@ const ht: Copy = {
   requiredFields: 'Tanpri ranpli tout enfòmasyon biznis la.',
   passwordMismatch: 'Modpas yo pa menm.',
   passwordTooShort: 'Itilize yon modpas ki gen omwen 12 karaktè.',
+  registrationDiagnostic: {
+    'REG-01': 'Nou pa kapab tcheke sesyon ou. Rafrechi paj la epi eseye ankò.',
+    'REG-02': 'Ou konekte ak yon lòt kont. Dekonekte anvan ou enskri biznis sa a.',
+    'REG-03': 'Nou pa kapab li enskripsyon ki anrejistre a. Rafrechi paj la epi eseye ankò.',
+    'REG-04': 'Nou pa kapab anrejistre enskripsyon an. Tcheke depo navigatè a epi eseye ankò.',
+    'REG-05': 'Enskripsyon sekirize pa disponib nan navigatè sa a. Sèvi ak yon navigatè ajou sou HTTPS.',
+    'REG-06': 'Nou pa kapab konfime enskripsyon an. Tcheke imèl ou oswa konekte, epi eseye ankò si sa nesesè.',
+    'REG-07': 'Nou pa kapab anrejistre rezilta enskripsyon an. Tcheke imèl ou oswa konekte anvan ou eseye ankò.',
+  },
   signupFailedRetry: 'Nou pa kapab fini enskripsyon an. Verifye enfòmasyon yo epi eseye ankò.',
   signupUncertain: 'Nou pa kapab konfime enskripsyon an. Tcheke imèl ou oswa konekte si ou deja enskri, oswa eseye ankò.',
   unfinishedRegistrationRecovery: 'Gen yon enskripsyon ki poko fini. Konekte pou kontinye, oswa eseye enskri ankò si kont lan pa te kreye.',
@@ -202,6 +220,15 @@ const fr: Copy = {
   requiredFields: 'Veuillez remplir toutes les informations.',
   passwordMismatch: 'Les mots de passe ne correspondent pas.',
   passwordTooShort: 'Utilisez au moins 12 caractères.',
+  registrationDiagnostic: {
+    'REG-01': 'Impossible de vérifier votre session. Actualisez la page et réessayez.',
+    'REG-02': 'Vous êtes connecté avec un autre compte. Déconnectez-vous avant cette inscription.',
+    'REG-03': 'Impossible de lire votre inscription enregistrée. Actualisez la page et réessayez.',
+    'REG-04': 'Impossible d’enregistrer votre inscription. Vérifiez le stockage du navigateur et réessayez.',
+    'REG-05': 'Inscription sécurisée indisponible dans ce navigateur. Utilisez un navigateur à jour avec HTTPS.',
+    'REG-06': 'Impossible de confirmer l’inscription. Vérifiez vos e-mails ou connectez-vous, puis réessayez si nécessaire.',
+    'REG-07': 'Impossible d’enregistrer le résultat. Vérifiez vos e-mails ou connectez-vous avant de réessayer.',
+  },
   signupFailedRetry: 'Inscription incomplète. Vérifiez les informations et réessayez.',
   signupUncertain: 'Inscription non confirmée. Vérifiez votre e-mail, connectez-vous si vous êtes déjà inscrit, ou réessayez.',
   unfinishedRegistrationRecovery: 'Une inscription inachevée est enregistrée. Connectez-vous pour la reprendre ou réessayez si aucun compte n’a été créé.',
@@ -275,6 +302,15 @@ const es: Copy = {
   requiredFields: 'Completa toda la información del negocio.',
   passwordMismatch: 'Las contraseñas no coinciden.',
   passwordTooShort: 'Utiliza al menos 12 caracteres.',
+  registrationDiagnostic: {
+    'REG-01': 'No se pudo comprobar tu sesión. Actualiza la página e inténtalo de nuevo.',
+    'REG-02': 'Has iniciado sesión con otra cuenta. Cierra sesión antes de registrar este negocio.',
+    'REG-03': 'No se pudo leer el registro guardado. Actualiza la página e inténtalo de nuevo.',
+    'REG-04': 'No se pudo guardar el registro. Comprueba el almacenamiento del navegador e inténtalo de nuevo.',
+    'REG-05': 'El registro seguro no está disponible en este navegador. Usa un navegador actualizado con HTTPS.',
+    'REG-06': 'No se pudo confirmar el registro. Revisa tu correo o inicia sesión y vuelve a intentarlo si hace falta.',
+    'REG-07': 'No se pudo guardar el resultado. Revisa tu correo o inicia sesión antes de reintentarlo.',
+  },
   signupFailedRetry: 'No se pudo completar el registro. Revisa los datos e inténtalo de nuevo.',
   signupUncertain: 'No pudimos confirmar el registro. Revisa tu correo, inicia sesión si ya te registraste o inténtalo de nuevo.',
   unfinishedRegistrationRecovery: 'Hay un registro pendiente. Inicia sesión para continuarlo o reintenta si no se creó la cuenta.',
@@ -348,6 +384,15 @@ const pt: Copy = {
   requiredFields: 'Preencha todas as informações comerciais.',
   passwordMismatch: 'As senhas não coincidem.',
   passwordTooShort: 'Use pelo menos 12 caracteres.',
+  registrationDiagnostic: {
+    'REG-01': 'Não foi possível verificar sua sessão. Atualize a página e tente novamente.',
+    'REG-02': 'Você está conectado com outra conta. Saia antes de cadastrar esta empresa.',
+    'REG-03': 'Não foi possível ler o cadastro salvo. Atualize a página e tente novamente.',
+    'REG-04': 'Não foi possível salvar o cadastro. Verifique o armazenamento do navegador e tente novamente.',
+    'REG-05': 'O cadastro seguro não está disponível neste navegador. Use um navegador atualizado com HTTPS.',
+    'REG-06': 'Não foi possível confirmar o cadastro. Confira seu e-mail ou entre e tente novamente se necessário.',
+    'REG-07': 'Não foi possível salvar o resultado. Confira seu e-mail ou entre antes de tentar novamente.',
+  },
   signupFailedRetry: 'Não foi possível concluir o cadastro. Confira os dados e tente novamente.',
   signupUncertain: 'Não foi possível confirmar o cadastro. Confira seu e-mail, entre se já se cadastrou ou tente novamente.',
   unfinishedRegistrationRecovery: 'Há um cadastro pendente. Entre para continuar ou tente novamente se a conta não foi criada.',
