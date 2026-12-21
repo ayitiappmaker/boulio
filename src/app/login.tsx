@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -10,6 +10,7 @@ import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 import { getCommercialAccounts } from '@/lib/commercial';
 import { getRegistrationDraft } from '@/lib/commercialRegistrationDraft';
 import { resolveWebLoginDestination } from '@/lib/webLoginDestination';
+import { createLoginSubmissionGate } from '@/lib/loginSubmissionGate';
 
 type AuthMode = 'signIn' | 'signUp' | 'resetPassword';
 
@@ -23,8 +24,10 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const submissionGate = useRef(createLoginSubmissionGate());
 
   const handleSubmit = async () => {
+    if (!email.trim() || (mode !== 'resetPassword' && !password) || !submissionGate.current.enter()) return;
     setLoading(true);
     setError(null);
     setMessage(null);
@@ -79,6 +82,7 @@ export default function LoginScreen() {
         setError(nextError instanceof Error ? nextError.message : t('useSupabaseEmailAndPassword'));
       }
     } finally {
+      submissionGate.current.leave();
       setLoading(false);
     }
   };
@@ -147,6 +151,7 @@ export default function LoginScreen() {
                 secureTextEntry
                 textContentType={mode === 'signUp' ? 'newPassword' : 'password'}
                 passwordRules={mode === 'signUp' ? 'minlength: 12;' : undefined}
+                onSubmitEditing={Platform.OS === 'web' && mode === 'signIn' ? () => void handleSubmit() : undefined}
                 style={styles.input}
               />
             </View>
