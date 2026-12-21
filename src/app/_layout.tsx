@@ -237,7 +237,20 @@ export default function RootLayout() {
                 <BrandLogo />
               )}
           </View>
-          {!isBusinessRoute && <View style={styles.headerBalance} />}
+          {!isBusinessRoute && (
+            <View style={styles.headerBalance}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('account')}
+                onPress={() => router.navigate('/account')}
+                style={styles.headerAccountButton}>
+                <TabIcon
+                  color={Colors.light.primary}
+                  name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
+                />
+              </Pressable>
+            </View>
+          )}
         </View>
 
         <Tabs
@@ -332,6 +345,7 @@ export default function RootLayout() {
           <Tabs.Screen
             name="account"
             options={{
+              href: null,
               title: t('account'),
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('account')}</Text>
@@ -458,6 +472,13 @@ const styles = StyleSheet.create({
   headerBalance: {
     flex: 1,
     minWidth: 0,
+    alignItems: 'flex-end',
+  },
+  headerAccountButton: {
+    minWidth: Layout.minTouchTarget,
+    minHeight: Layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabIcon: {
     width: 25,
