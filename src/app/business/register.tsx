@@ -27,6 +27,11 @@ import {
 } from '@/lib/auth';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 import { CommercialSignupError } from '@/lib/commercialSignupOutcome';
+import {
+  RegistrationDiagnosticError,
+  registrationStage,
+  secureRegistrationRequestId,
+} from '@/lib/commercialRegistrationDiagnostics';
 import { registrationAction, protectedRegistration, confirmedRegistration } from '@/lib/commercialRegistrationRecovery';
 import {
   createRegistrationRequestId,
@@ -91,18 +96,17 @@ export default function BusinessRegistrationScreen() {
     setLoading(true);
 
     try {
-      let session = await getCurrentSession();
+      let session = await registrationStage('REG-01', getCurrentSession);
 
       if (
         session &&
         session.user.email?.toLowerCase() !== normalizedEmail
       ) {
-        throw new Error(
-          'Sign out of your current account before registering another business.'
-        );
+        throw new RegistrationDiagnosticError('REG-02');
       }
 
-      const existing = await getRegistrationDraftRecord(normalizedEmail);
+      const existing = await registrationStage('REG-03', () =>
+        getRegistrationDraftRecord(normalizedEmail));
       const existingDraft = existing?.registration;
 
       const action = session ? 'proceed' : registrationAction(existing?.state ?? null, explicitRetry);
@@ -116,7 +120,7 @@ export default function BusinessRegistrationScreen() {
       }
 
       const registration = session && existingDraft ? existingDraft : {
-        request_id: existingDraft?.request_id ?? createRegistrationRequestId(),
+        request_id: existingDraft?.request_id ?? secureRegistrationRequestId(createRegistrationRequestId),
         account_type: accountType,
         business_name: businessName.trim(),
         contact_email: normalizedEmail,
@@ -134,22 +138,23 @@ export default function BusinessRegistrationScreen() {
       }
 
       const protectedDraft = protectedRegistration(existing, registration);
-      await saveRegistrationDraft(normalizedEmail, protectedDraft, 'in_progress');
+      await registrationStage('REG-04', () =>
+        saveRegistrationDraft(normalizedEmail, protectedDraft, 'in_progress'));
 
       if (!session) {
         try {
           session = await signUpWithEmailPassword(normalizedEmail, password, 'commercial');
         } catch (signupError) {
-          if (signupError instanceof CommercialSignupError) {
-            await saveRegistrationDraft(normalizedEmail,
-              signupError.outcome === 'definite_failure' ? registration : protectedDraft,
-              signupError.outcome);
-            setRetryAvailable(true);
-          } else {
-            await saveRegistrationDraft(normalizedEmail, protectedDraft, 'uncertain');
-            setRetryAvailable(true);
-          }
-          throw signupError;
+          await registrationStage('REG-07', () =>
+            signupError instanceof CommercialSignupError
+              ? saveRegistrationDraft(
+                  normalizedEmail,
+                  signupError.outcome === 'definite_failure' ? registration : protectedDraft,
+                  signupError.outcome
+                )
+              : saveRegistrationDraft(normalizedEmail, protectedDraft, 'uncertain'));
+          setRetryAvailable(true);
+          throw new RegistrationDiagnosticError('REG-06');
         }
       }
 
@@ -159,7 +164,8 @@ export default function BusinessRegistrationScreen() {
       const confirmedDraft = confirmedRegistration(existing, registration);
 
       if (!session) {
-        await saveRegistrationDraft(normalizedEmail, confirmedDraft, 'awaiting_verification');
+        await registrationStage('REG-07', () =>
+          saveRegistrationDraft(normalizedEmail, confirmedDraft, 'awaiting_verification'));
         setVerificationEmail(normalizedEmail);
         return;
       }
@@ -176,7 +182,9 @@ export default function BusinessRegistrationScreen() {
 
       router.replace('/business');
     } catch (nextError) {
-      setError(nextError instanceof CommercialSignupError
+      setError(nextError instanceof RegistrationDiagnosticError
+        ? `${copy.registrationDiagnostic[nextError.code]} (${nextError.code})`
+        : nextError instanceof CommercialSignupError
         ? nextError.outcome === 'definite_failure' ? copy.signupFailedRetry : copy.signupUncertain
         : nextError instanceof Error && nextError.message === 'REGISTRATION_RECOVERY_REQUIRED'
           ? copy.unfinishedRegistrationRecovery
