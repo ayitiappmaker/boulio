@@ -94,6 +94,12 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'SUPABASE_SERVICE_ROLE_KEY',
     'FULFILLMENT_ADMIN_EMAILS',
     'FULFILLMENT_ADMIN_USER_IDS',
+    'COMMUNITY_PUBLIC_IMAGE_BASE_URL',
+    'COMMUNITY_SANDBOX_HTTP_ENABLED',
+  ],
+  'community-profile-image': [
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
   ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,
@@ -433,7 +439,12 @@ Deno.serve({ onError }, async (req: Request) => {
     return response
   }
 
-  if (req.method !== 'OPTIONS' && VERIFY_JWT) {
+  const isPublicProfileImage =
+    req.method === 'GET' &&
+    service_name === 'community-profile-image' &&
+    /^\/community-profile-image\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pathname)
+
+  if (req.method !== 'OPTIONS' && VERIFY_JWT && !isPublicProfileImage) {
     const token = getAuthToken(req)
     if (typeof token !== 'string') {
       return logResponse(getAuthErrorResponse(token))

@@ -1,7 +1,10 @@
+import { validateCommunityImage, MAX_IMAGE_BYTES } from '../_shared/communityImageValidation.mjs';
+
 // Administrator-only Community directory management. No fulfillment secret is used.
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (request: Request) => Promise<Response>): void };
 const actions = new Set(['overview', 'list_profiles', 'get_profile', 'create_profile', 'update_profile',
-  'record_consent', 'publish_profile', 'unpublish_profile', 'archive_profile', 'set_activation']);
+  'record_consent', 'publish_profile', 'unpublish_profile', 'archive_profile', 'set_activation',
+  'upload_profile_image', 'get_profile_image', 'remove_profile_image']);
 const subcategories: Record<string, readonly string[]> = {
   food: ['restaurants', 'home_cooks', 'catering', 'bakeries'],
   barbers: ['haircuts', 'beard_care'], beauty: ['braiding', 'nails', 'makeup'],
@@ -10,7 +13,7 @@ const subcategories: Record<string, readonly string[]> = {
   other: ['cleaning', 'handyman', 'childcare'],
 };
 const languages = new Set(['ht', 'en', 'fr', 'es', 'pt']);
-const fields = new Set(['professional_name', 'business_name', 'photo_url', 'category', 'subcategory',
+const fields = new Set(['professional_name', 'business_name', 'category', 'subcategory',
   'city', 'state', 'service_description', 'service_area', 'about', 'services', 'languages_spoken',
   'phone_number', 'whatsapp_number', 'website_url', 'share_url']);
 const required = ['professional_name', 'category', 'subcategory', 'city', 'state', 'service_description'];
@@ -78,6 +81,55 @@ async function countProfiles(status: string): Promise<number> {
 const write = (method: string, body: unknown) => ({method, body: JSON.stringify(body),
   headers: {'Prefer': 'return=representation'}});
 
+
+const MAX_REQUEST_BYTES = 400000;
+
+class RequestTooLarge extends Error {}
+
+async function readBoundedBody(req: Request): Promise<unknown> {
+  const declared = req.headers.get('content-length');
+
+  if (declared !== null && Number(declared) > MAX_REQUEST_BYTES) {
+    throw new RequestTooLarge();
+  }
+
+  if (!req.body) throw new Error('Missing request body');
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+
+      total += value.byteLength;
+
+      if (total > MAX_REQUEST_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new RequestTooLarge();
+      }
+
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return JSON.parse(
+    new TextDecoder('utf-8', {fatal: true}).decode(bytes)
+  );
+}
+
 export async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return response(200, {ok: true});
   if (req.method !== 'POST') return fail(405, 'METHOD_NOT_ALLOWED');
@@ -93,12 +145,22 @@ export async function handle(req: Request): Promise<Response> {
   } catch { return fail(503, 'AUTH_UNAVAILABLE'); }
   if (!isAllowed(user, emails, ids)) return fail(403, 'ADMIN_ACCESS_DENIED');
   let body: Record<string, unknown>;
-  try { body = await req.json(); if (!object(body)) return fail(400, 'INVALID_REQUEST'); }
-  catch { return fail(400, 'INVALID_REQUEST'); }
+  try {
+    const parsed = await readBoundedBody(req);
+    if (!object(parsed)) return fail(400, 'INVALID_REQUEST');
+    body = parsed;
+  } catch (error) {
+    if (error instanceof RequestTooLarge) {
+      return fail(413, 'REQUEST_TOO_LARGE');
+    }
+    return fail(400, 'INVALID_REQUEST');
+  }
   if (typeof body.action !== 'string' || !actions.has(body.action)) return fail(400, 'INVALID_ACTION');
   const action = body.action;
   const id = body.id;
-  if (['get_profile', 'update_profile', 'record_consent', 'publish_profile', 'unpublish_profile', 'archive_profile'].includes(action)
+  if (['get_profile', 'update_profile', 'record_consent', 'publish_profile', 'unpublish_profile', 'archive_profile',
+    'upload_profile_image', 'get_profile_image',
+    'remove_profile_image'].includes(action)
     && (typeof id !== 'string' || !uuid.test(id))) return fail(400, 'INVALID_PROFILE_ID');
   try {
     if (action === 'overview') {
@@ -130,6 +192,146 @@ export async function handle(req: Request): Promise<Response> {
       const rows = await db(profilePath(id as string), write('PATCH', body.profile));
       return response(200, {ok: true, profile: (rows as unknown[])[0]});
     }
+
+    if (action === 'upload_profile_image') {
+      const profileId = id as string;
+
+      if (!await readProfile(profileId)) {
+        return fail(404, 'PROFILE_NOT_FOUND');
+      }
+
+      const encoded = body.image_base64;
+
+      if (
+        typeof encoded !== 'string' ||
+        encoded.length < 4 ||
+        encoded.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 ||
+        encoded.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+      ) {
+        return fail(400, 'INVALID_IMAGE');
+      }
+
+      let bytes: Uint8Array;
+
+      try {
+        bytes = Uint8Array.from(
+          atob(encoded),
+          char => char.charCodeAt(0)
+        );
+      } catch {
+        return fail(400, 'INVALID_IMAGE');
+      }
+
+      const validated = validateCommunityImage(bytes);
+
+      if (!validated) {
+        return fail(400, 'INVALID_IMAGE');
+      }
+
+      const imageBase = Deno.env.get(
+        'COMMUNITY_PUBLIC_IMAGE_BASE_URL'
+      )?.replace(/\/$/, '');
+
+      if (!imageBase) {
+        return fail(503, 'IMAGE_DELIVERY_NOT_CONFIGURED');
+      }
+
+      let photoUrl: string;
+
+      try {
+        const url = new URL(imageBase);
+
+        if (
+          (
+            url.protocol !== 'https:' &&
+            !(
+              Deno.env.get('COMMUNITY_SANDBOX_HTTP_ENABLED') === 'true' &&
+              url.protocol === 'http:' &&
+              ['localhost', '127.0.0.1'].includes(url.hostname)
+            )
+          ) ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash
+        ) {
+          return fail(503, 'IMAGE_DELIVERY_NOT_CONFIGURED');
+        }
+
+        photoUrl = `${imageBase}/${profileId}`;
+      } catch {
+        return fail(503, 'IMAGE_DELIVERY_NOT_CONFIGURED');
+      }
+
+      const hex = Array.from(
+        validated.bytes,
+        byte => byte.toString(16).padStart(2, '0')
+      ).join('');
+
+      await db('rpc/community_store_profile_image', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_profile_id: profileId,
+          p_image_data: '\\x' + hex,
+          p_content_type: validated.contentType,
+          p_photo_url: photoUrl
+        })
+      });
+
+      return response(200, {
+        ok: true,
+        profile: await readProfile(profileId)
+      });
+    }
+
+    if (action === 'get_profile_image') {
+      const profileId = id as string;
+
+      if (!await readProfile(profileId)) {
+        return fail(404, 'PROFILE_NOT_FOUND');
+      }
+
+      const rows = await db(
+        `community_profile_images?profile_id=eq.${profileId}` +
+        '&select=image_data,content_type'
+      ) as {
+        image_data: string;
+        content_type: string;
+      }[];
+
+      return Response.json({
+        ok: true,
+        image: rows[0] ?? null
+      }, {
+        status: 200,
+        headers: {
+          ...cors,
+          'Cache-Control': 'private, no-store'
+        }
+      });
+    }
+
+    if (action === 'remove_profile_image') {
+      const profileId = id as string;
+
+      if (!await readProfile(profileId)) {
+        return fail(404, 'PROFILE_NOT_FOUND');
+      }
+
+      await db('rpc/community_remove_profile_image', {
+        method: 'POST',
+        body: JSON.stringify({
+          p_profile_id: profileId
+        })
+      });
+
+      return response(200, {
+        ok: true,
+        profile: await readProfile(profileId)
+      });
+    }
+
     if (action === 'record_consent') {
       if (!str(body.consent_record, 1000) || typeof body.public_display_consent !== 'boolean' ||
           typeof body.consented_at !== 'string' || !Number.isFinite(Date.parse(body.consented_at))) return fail(400, 'INVALID_CONSENT');

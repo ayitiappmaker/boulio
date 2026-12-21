@@ -34,7 +34,6 @@ export type CommunityAdminLanguage =
 export type CommunityAdminProfileInput = {
   professional_name: string;
   business_name?: string | null;
-  photo_url?: string | null;
   category: CommunityAdminCategory;
   subcategory: string;
   city: string;
@@ -53,11 +52,17 @@ export type CommunityAdminProfileInput = {
 export type CommunityAdminProfile =
   CommunityAdminProfileInput & {
     id: string;
+    photo_url?: string | null;
     publication_status: CommunityPublicationStatus;
     created_at: string;
     services: { name: string; price?: string | null }[];
     languages_spoken: CommunityAdminLanguage[];
   };
+
+export type CommunityAdminImage = {
+  image_data: string;
+  content_type: 'image/jpeg';
+};
 
 export type CommunityAdminConsent = {
   profile_id: string;
@@ -104,6 +109,9 @@ export type CommunityAdminRequest =
   | { action: 'publish_profile'; id: string }
   | { action: 'unpublish_profile'; id: string }
   | { action: 'archive_profile'; id: string }
+  | { action: 'upload_profile_image'; id: string; image_base64: string }
+  | { action: 'get_profile_image'; id: string }
+  | { action: 'remove_profile_image'; id: string }
   | { action: 'set_activation'; enabled: boolean };
 
 const error = (
@@ -171,7 +179,20 @@ function validResponse(
     case 'publish_profile':
     case 'unpublish_profile':
     case 'archive_profile':
+    case 'upload_profile_image':
+    case 'remove_profile_image':
       return isProfile(payload.profile);
+    case 'get_profile_image': {
+      const image = payload.image;
+
+      if (image === null) return true;
+
+      return isObject(image)
+        && image.content_type === 'image/jpeg'
+        && typeof image.image_data === 'string'
+        && image.image_data.length <= 512002
+        && /^\\x(?:[0-9a-fA-F]{2})+$/.test(image.image_data);
+    }
     case 'record_consent':
       return isConsent(payload.consent);
     case 'set_activation':
@@ -328,5 +349,31 @@ export function setAdminCommunityActivation(enabled: boolean) {
   return sendRequest<{ enabled: boolean }>({
     action: 'set_activation',
     enabled,
+  });
+}
+
+
+export function uploadAdminCommunityProfileImage(
+  id: string,
+  imageBase64: string
+) {
+  return sendRequest<{ profile: CommunityAdminProfile }>({
+    action: 'upload_profile_image',
+    id,
+    image_base64: imageBase64,
+  });
+}
+
+export function getAdminCommunityProfileImage(id: string) {
+  return sendRequest<{ image: CommunityAdminImage | null }>({
+    action: 'get_profile_image',
+    id,
+  });
+}
+
+export function removeAdminCommunityProfileImage(id: string) {
+  return sendRequest<{ profile: CommunityAdminProfile }>({
+    action: 'remove_profile_image',
+    id,
   });
 }
