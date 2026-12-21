@@ -190,7 +190,7 @@ export default function RootLayout() {
         <View style={[
             styles.header,
             { paddingTop: insets.top + 8 },
-            isBusinessRoute && {
+            isBusinessRoute && Platform.OS !== 'web' && {
               flexDirection: 'row-reverse',
               minHeight: 78,
               width: '90%',
@@ -199,7 +199,21 @@ export default function RootLayout() {
               borderBottomWidth: 0,
             },
           ]}>
-          <Pressable
+          {Platform.OS === 'web' ? (
+            <View style={styles.webHomeSlot}><Pressable
+              accessibilityRole="link"
+              accessibilityLabel={t('returnToWebsite')}
+              onPress={() => { void Linking.openURL('https://boulio.app'); }}
+              style={styles.homeButton}
+            >
+              <SymbolView
+                name={{ ios: 'house', android: 'home', web: 'home' }}
+                size={22}
+                tintColor={Colors.light.primary}
+              />
+            </Pressable></View>
+          ) : null}
+          {Platform.OS !== 'web' && <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
             onPress={() => setLanguagePickerOpen(true)}
@@ -216,14 +230,18 @@ export default function RootLayout() {
               {compactHeader ? compactLanguageLabel : currentLanguage.label}
             </Text>
             <Text style={styles.languageChevron}>⌄</Text>
-          </Pressable>
+          </Pressable>}
           <View style={[
               styles.brandSlot,
-              isBusinessRoute && {
+              isBusinessRoute && Platform.OS !== 'web' && {
                 alignItems: 'flex-start',
               },
             ]}>
-            {isBusinessRoute ? (
+            {Platform.OS === 'web' ? (
+                <Pressable accessibilityRole="link" accessibilityLabel={t('returnToWebsite')} onPress={() => { void Linking.openURL('https://boulio.app'); }}>
+                  <BrandLogo />
+                </Pressable>
+              ) : isBusinessRoute ? (
                 <Pressable
                   accessibilityRole="link"
                   accessibilityLabel="Boulio home"
@@ -233,24 +251,50 @@ export default function RootLayout() {
                 >
                   <BrandLogo />
                 </Pressable>
-              ) : (
-                <BrandLogo />
-              )}
+              ) : <BrandLogo />}
           </View>
-          {!isBusinessRoute && (
+          {Platform.OS === 'web' ? (
+            <View style={styles.webHeaderActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
+              onPress={() => setLanguagePickerOpen(true)}
+              style={styles.webLanguageButton}
+            >
+              <Text numberOfLines={1} style={styles.languageText}>
+                {compactHeader ? compactLanguageLabel : currentLanguage.label}
+              </Text>
+              <Text style={styles.languageChevron}>⌄</Text>
+            </Pressable>
+            {!isBusinessRoute && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('account')}
+                onPress={() => router.navigate('/account')}
+                style={styles.headerAccountButton}
+              >
+                <TabIcon
+                  color={Colors.light.primary}
+                  name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
+                />
+              </Pressable>
+            )}
+            </View>
+          ) : !isBusinessRoute ? (
             <View style={styles.headerBalance}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t('account')}
                 onPress={() => router.navigate('/account')}
-                style={styles.headerAccountButton}>
+                style={styles.headerAccountButton}
+              >
                 <TabIcon
                   color={Colors.light.primary}
                   name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
                 />
               </Pressable>
             </View>
-          )}
+          ) : null}
         </View>
 
         <Tabs
@@ -473,12 +517,43 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     alignItems: 'flex-end',
+    justifyContent: 'center',
   },
   headerAccountButton: {
     minWidth: Layout.minTouchTarget,
     minHeight: Layout.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  homeButton: {
+    width: 44,
+    height: 44,
+    borderWidth: 1,
+    borderColor: Colors.light.primary,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webHomeSlot: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+  },
+  webHeaderActions: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  webLanguageButton: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
   },
   tabIcon: {
     width: 25,

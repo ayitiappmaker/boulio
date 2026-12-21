@@ -38,3 +38,14 @@ test('web callback still captures payload and clears the URL before router start
   assert.deepEqual(loadWithWindow(window, true), [href]);
   assert.deepEqual(replaced, [[null, '', '/auth/callback']]);
 });
+
+test('commercial web callback captures its token hash before router startup', () => {
+  const href = 'https://app.boulio.app/auth/callback?token_hash=sample&type=email';
+  const replaced = [];
+  const window = {
+    location: { href, search: '?token_hash=sample&type=email', hash: '' },
+    history: { state: null, replaceState: (...args) => replaced.push(args) },
+  };
+  assert.deepEqual(loadWithWindow(window, true), [href]);
+  assert.deepEqual(replaced, [[null, '', '/auth/callback']]);
+});

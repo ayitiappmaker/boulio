@@ -24,6 +24,9 @@ FUNCTIONS = (
     "fulfill-topup",
     "admin-fulfillment-action",
     "kontak-lottery-results",
+    "commercial-registration",
+    "commercial-execute-sale",
+    "commercial-reconcile-sale",
 )
 KONTAK_ENV = {
     "BOULIO_KONTAK_RESULTS_ENABLED",

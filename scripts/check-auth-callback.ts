@@ -10,6 +10,7 @@ import {
   isUnverifiedAppScheme,
   parseAuthCallback,
   PRODUCTION_AUTH_CALLBACK_URL,
+  COMMERCIAL_WEB_AUTH_CALLBACK_URL,
   selectAuthRedirectUrl,
 } from '../src/lib/authCallbackUrl.ts';
 import { isStripePaymentReturnUrl } from '../src/lib/stripeReturnUrl.ts';
@@ -53,6 +54,10 @@ check('invalid link', invalid.kind === 'error' && invalid.reason === 'invalid');
 
 const tokenHash = parseAuthCallback('https://boulio.app/auth/callback?token_hash=hash-sample&type=email');
 check('token hash', tokenHash.kind === 'token_hash' && tokenHash.otpType === 'email' && tokenHash.tokenHash === 'hash-sample');
+const commercialTokenHash = parseAuthCallback('https://app.boulio.app/auth/callback?token_hash=hash-sample&type=email');
+check('commercial web token hash', commercialTokenHash.kind === 'token_hash' && commercialTokenHash.otpType === 'email' && commercialTokenHash.tokenHash === 'hash-sample');
+check('commercial callback rejects missing token type', parseAuthCallback('https://app.boulio.app/auth/callback?token_hash=hash-sample').kind === 'error');
+check('commercial callback rejects empty token', parseAuthCallback('https://app.boulio.app/auth/callback?token_hash=&type=email').kind === 'error');
 
 const code = parseAuthCallback('https://boulio.app/auth/callback?code=code-sample&type=signup');
 check('https pkce code', code.kind === 'code' && code.code === 'code-sample');
@@ -60,6 +65,8 @@ const expoCode = parseAuthCallback('exp://127.0.0.1:8081/--/auth/callback?code=c
 check('expo scheme code is rejected', expoCode.kind === 'error' && expoCode.reason === 'invalid');
 const foreignHost = parseAuthCallback('https://evil.example/auth/callback?token_hash=hash-sample&type=email');
 check('foreign host is rejected', foreignHost.kind === 'error' && foreignHost.reason === 'invalid');
+check('commercial lookalike host is rejected', parseAuthCallback('https://app.boulio.app.evil.example/auth/callback?token_hash=hash-sample&type=email').kind === 'error');
+check('commercial callback rejects alternate port', parseAuthCallback('https://app.boulio.app:444/auth/callback?token_hash=hash-sample&type=email').kind === 'error');
 
 check('stripe payment return is not an auth callback', isStripePaymentReturnUrl('boulio://stripe-redirect') && !isAuthCallbackUrl('boulio://stripe-redirect') && !hasAuthPayload('boulio://safepay?code=not-auth'));
 check('stripe return does not parse as an email callback', parseAuthCallback('boulio://stripe-redirect?code=not-auth').kind === 'error');
@@ -97,10 +104,16 @@ check('gotrue password minimum is 12', compose.includes('GOTRUE_PASSWORD_MIN_LEN
 check('gotrue templates are the one-time email files', compose.includes('https://boulio.app/auth/email/confirmation.html') && compose.includes('https://boulio.app/auth/email/recovery.html'));
 check('production allowlist has no custom scheme', exampleEnv.includes('ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback') && !exampleEnv.includes('boulio://'));
 const allowlist = exampleEnv.split('\n').find((line) => line.startsWith('ADDITIONAL_REDIRECT_URLS=')) ?? '';
-check('production allowlist is only the approved callback', allowlist === 'ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback');
+check('production allowlist has exact consumer and commercial callbacks', allowlist === 'ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback,https://app.boulio.app/auth/callback');
 
 const approved = PRODUCTION_AUTH_CALLBACK_URL;
 check('approved callback constant', approved === 'https://boulio.app/auth/callback');
+check('commercial callback constant', COMMERCIAL_WEB_AUTH_CALLBACK_URL === 'https://app.boulio.app/auth/callback');
+check('commercial web production redirect', selectAuthRedirectUrl('https://api.boulio.app', 'https://app.boulio.app', 'commercial') === COMMERCIAL_WEB_AUTH_CALLBACK_URL);
+check('commercial web redirect survives alternate API origin', selectAuthRedirectUrl('https://boulio.app/api/auth/v1', 'https://app.boulio.app', 'commercial') === COMMERCIAL_WEB_AUTH_CALLBACK_URL);
+check('commercial web redirect ignores untrusted page origin', selectAuthRedirectUrl('https://api.boulio.app', 'https://preview.example', 'commercial') === COMMERCIAL_WEB_AUTH_CALLBACK_URL);
+check('commercial native production redirect keeps consumer callback', selectAuthRedirectUrl('https://api.boulio.app', null, 'commercial') === approved);
+check('commercial local preview stays local', selectAuthRedirectUrl('http://127.0.0.1:8000', 'http://localhost:8081', 'commercial') === 'http://localhost:8081/auth/callback');
 for (const page of [
   'https://boulio.app',
   'http://localhost:8081',
@@ -132,9 +145,18 @@ check('approved callback is a trusted path', parsedApproved.kind === 'error' && 
 check('local callback is a trusted path', parsedLocal.kind === 'error' && parsedLocal.reason === 'missing');
 
 const authSource = read('src/lib/auth.ts');
-check('registration requests the selected callback', authSource.includes('emailRedirectTo: getAuthRedirectUrl()'));
+check('registration requests the selected callback', authSource.includes('emailRedirectTo: getAuthRedirectUrl(flow)'));
+check('resend requests the selected callback', authSource.includes("type: 'signup'") && authSource.includes('emailRedirectTo: getAuthRedirectUrl(flow)'));
 check('recovery requests the selected callback', authSource.includes('redirectTo: getAuthRedirectUrl()'));
-check('callback selection follows the configured api', authSource.includes("selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin)"));
+check('callback selection follows the configured api', authSource.includes("selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin, flow)"));
+const businessRegistration = read('src/app/business/register.tsx');
+const businessLogin = read('src/app/business/login.tsx');
+check('commercial registration selects commercial flow', businessRegistration.includes("password,\n          'commercial'"));
+check('reseller and operator registration remain available', businessRegistration.includes("useState<CommercialAccountType>('retailer')") && businessRegistration.includes("'operator'"));
+check('business login resumes saved registration', businessLogin.includes('getRegistrationDraft(') && businessLogin.includes('registerCommercialAccount(draft)') && businessLogin.includes('clearRegistrationDraft()'));
+check('commercial confirmation and login can resend', businessRegistration.includes("resendSignupConfirmation(verificationEmail, 'commercial')") && businessLogin.includes("resendSignupConfirmation(email.trim().toLowerCase(), 'commercial')"));
+const callbackScreen = read('src/app/auth/callback.tsx');
+check('commercial callback stays in business journey', callbackScreen.includes("window.location.hostname === 'app.boulio.app'") && callbackScreen.includes("isCommercial ? '/business/login' : '/login'"));
 check('web origin is not returned unconditionally', !authSource.includes('return `${window.location.origin}/auth/callback`'));
 check('fallback page does not transmit the address', !callbackPage.includes('fetch(') && !callbackPage.includes('XMLHttpRequest') && !callbackPage.includes('sendBeacon') && !callbackPage.includes('console.'));
 

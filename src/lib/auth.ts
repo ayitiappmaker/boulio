@@ -22,12 +22,12 @@ export type AuthCallbackResult =
   | { status: 'verified'; recovery: boolean }
   | { status: 'error'; reason: AuthLinkFailure };
 
-export function getAuthRedirectUrl(): string {
+export function getAuthRedirectUrl(flow: 'consumer' | 'commercial' = 'consumer'): string {
   const webOrigin =
     Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : null;
-  return selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin);
+  return selectAuthRedirectUrl(readExpoPublicEnv('EXPO_PUBLIC_SUPABASE_URL'), webOrigin, flow);
 }
 
 export function isEmailVerified(session: Session): boolean {
@@ -98,7 +98,7 @@ export async function signInWithEmailPassword(email: string, password: string) {
   return data.session ?? null;
 }
 
-export async function signUpWithEmailPassword(email: string, password: string) {
+export async function signUpWithEmailPassword(email: string, password: string, flow: 'consumer' | 'commercial' = 'consumer') {
   if (!isSupabaseConfigured || !supabase) {
     throw new Error('Supabase is not configured.');
   }
@@ -111,7 +111,7 @@ export async function signUpWithEmailPassword(email: string, password: string) {
     email,
     password,
     options: {
-      emailRedirectTo: getAuthRedirectUrl(),
+      emailRedirectTo: getAuthRedirectUrl(flow),
     },
   });
 
@@ -132,6 +132,18 @@ export async function signUpWithEmailPassword(email: string, password: string) {
   }
 
   return data.session ?? null;
+}
+
+export async function resendSignupConfirmation(email: string, flow: 'consumer' | 'commercial' = 'consumer') {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+    options: { emailRedirectTo: getAuthRedirectUrl(flow) },
+  });
+  if (error) throw new Error(error.message);
 }
 
 export async function sendPasswordResetEmail(email: string) {

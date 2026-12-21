@@ -31,7 +31,7 @@ The app remains compatible through:
 
 - `/auth/v1` for GoTrue;
 - `/rest/v1` for PostgREST tables and RPCs;
-- `/functions/v1` for the four existing Edge Functions;
+- `/functions/v1` for the mounted Edge Functions, including commercial registration, sale execution, and reconciliation;
 - `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` on clients;
 - the existing symmetric JWT/API-key contract for the initial migration.
 
@@ -328,15 +328,18 @@ response carries the session. The link itself does not carry an access token
 or a refresh token. `detectSessionInUrl` stays off. `index.js` saves a trusted
 HTTPS callback and removes it from the address bar before Expo Router loads.
 
-The app accepts that callback only from `https://boulio.app` or a loopback
+The app accepts that callback only from `https://boulio.app`,
+`https://app.boulio.app`, or a loopback
 web preview. It rejects `boulio://`, `exp://`, and any other unverified scheme,
 including a link that contains an access token, a refresh token, or a one-time
 code. A custom scheme is not verified by the operating system, so another
 installed app can register it and receive the link.
 
 When `EXPO_PUBLIC_SUPABASE_URL` is the production API, `https://api.boulio.app`,
-registration and password recovery request `https://boulio.app/auth/callback`
-on web and on native. The page origin is not used, so a preview host cannot
+consumer registration and password recovery request `https://boulio.app/auth/callback`
+on web and on native. Commercial web registration requests
+`https://app.boulio.app/auth/callback`; native registration keeps the consumer
+callback. The page origin is not used, so a preview host cannot
 send a redirect GoTrue will replace with `SITE_URL`. A loopback API keeps the
 loopback web origin plus `/auth/callback`, and that entry belongs only on the
 isolated server. Native registration and recovery that have no web origin use
@@ -351,12 +354,28 @@ Production allowlist, set exactly, with no wildcard and no custom scheme:
 
 ```sh
 SITE_URL=https://boulio.app
-ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback
+ADDITIONAL_REDIRECT_URLS=https://boulio.app/auth/callback,https://app.boulio.app/auth/callback
 ```
 
 Do not add a localhost origin to the production allowlist. A local web preview
 needs its own GoTrue allowlist entry, for example
 `http://127.0.0.1:8081/auth/callback`, only on an isolated server.
+Serve the Expo web app at `https://app.boulio.app` with HTTPS and route
+`/auth/callback` to the app. Keep the apex callback for consumer mobile links.
+
+For the B2B web authentication release, deploy the current Expo web export to
+`app.boulio.app` and ensure `/auth/callback`, `/business/login`, and
+`/business/register` resolve directly. Invalidate any cached JavaScript from
+the previous export. Keep the confirmation template using `{{ .RedirectTo }}`
+and `{{ .TokenHash }}`; the redirect comes from the signup or resend request.
+Confirm the GoTrue allowlist above is active without changing `SITE_URL`.
+Then use fresh reseller and operator email addresses to inspect the rendered
+email links, verify them in the browser, sign in, and complete the saved
+registration drafts. Test a confirmation resend after the GoTrue cooldown.
+Check that consumer mobile confirmation still uses the apex callback and that
+the public-site links return to `https://boulio.app`. If the release fails,
+restore the previous Expo web export and its cached assets; leave the two
+exact GoTrue callback URLs authorized so existing email links remain valid.
 
 Passwords for registration and recovery must be at least 12 characters.
 GoTrue enforces that with `GOTRUE_PASSWORD_MIN_LENGTH=12`. There is no extra

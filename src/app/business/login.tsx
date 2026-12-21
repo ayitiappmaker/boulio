@@ -5,6 +5,8 @@ import {
   TextInput,
   Pressable,
   StyleSheet,
+  Linking,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -25,6 +27,7 @@ import { Radius, Spacing } from '@/constants/theme';
 import {
   signInWithEmailPassword,
   sendPasswordResetEmail,
+  resendSignupConfirmation,
 } from '@/lib/auth';
 import {
   registerCommercialAccount,
@@ -45,6 +48,21 @@ export default function BusinessLoginScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+
+  const handleResend = async () => {
+    if (loading || !needsConfirmation) return;
+    setLoading(true);
+    setMessage('');
+    try {
+      await resendSignupConfirmation(email.trim().toLowerCase(), 'commercial');
+      setMessage(copy.confirmationResent);
+    } catch {
+      setError(copy.confirmationResendFailed);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async () => {
     if (loading) return;
@@ -52,6 +70,7 @@ export default function BusinessLoginScreen() {
     setLoading(true);
     setError('');
     setMessage('');
+    setNeedsConfirmation(false);
 
     try {
       const normalizedEmail = email.trim().toLowerCase();
@@ -91,6 +110,7 @@ export default function BusinessLoginScreen() {
         nextError.message === 'EMAIL_NOT_CONFIRMED'
       ) {
         setError(copy.verifyEmail);
+        setNeedsConfirmation(true);
       } else {
         setError(
           nextError instanceof Error
@@ -108,6 +128,7 @@ export default function BusinessLoginScreen() {
     setPassword('');
     setError('');
     setMessage('');
+    setNeedsConfirmation(false);
   };
 
   return (
@@ -185,6 +206,10 @@ export default function BusinessLoginScreen() {
           <Text style={styles.success}>{message}</Text>
         )}
 
+        {needsConfirmation && !resetMode && <Pressable accessibilityRole="button" disabled={loading} onPress={() => void handleResend()}>
+          <Text style={styles.link}>{copy.resendConfirmation}</Text>
+        </Pressable>}
+
         <PrimaryButton
           style={[
             BusinessStyles.primaryButton,
@@ -234,6 +259,9 @@ export default function BusinessLoginScreen() {
             </View>
           </Pressable>
         )}
+        {Platform.OS === 'web' && <Pressable accessibilityRole="link" onPress={() => void Linking.openURL('https://boulio.app')}>
+          <Text style={styles.link}>{copy.returnToWebsite}</Text>
+        </Pressable>}
 
       </View>
     </BusinessLayout>

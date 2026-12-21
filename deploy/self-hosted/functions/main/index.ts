@@ -51,6 +51,9 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'STRIPE_WEBHOOK_SECRET',
     'STRIPE_EXPECTED_LIVEMODE',
   ],
+  'commercial-registration': [
+    ...COMMON_FUNCTION_ENV,
+  ],
   'commercial-execute-sale': [
     ...COMMON_FUNCTION_ENV,
     'COMMERCIAL_SANDBOX_SALES_ENABLED',

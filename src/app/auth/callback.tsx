@@ -54,7 +54,9 @@ export default function AuthCallbackScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  const [isCommercial, setIsCommercial] = useState(false);
+  const [isCommercial, setIsCommercial] = useState(
+    Platform.OS === 'web' && typeof window !== 'undefined' && window.location.hostname === 'app.boulio.app'
+  );
 
   useEffect(() => {
     setCommercialCallbackPresentation(isCommercial);
@@ -87,7 +89,7 @@ export default function AuthCallbackScreen() {
             ? await hasCommercialRecoveryIntent(email)
             : Boolean(await getRegistrationDraft(email));
 
-          if (active) setIsCommercial(commercial);
+          if (active) setIsCommercial(current => current || commercial);
         }
       } catch {
         // Keep the existing consumer callback fallback.
@@ -196,7 +198,7 @@ export default function AuthCallbackScreen() {
     }
 
     if (view.state === 'error') {
-      router.replace('/login');
+      router.replace(isCommercial ? '/business/login' : '/login');
       return;
     }
 
