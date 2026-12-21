@@ -15,6 +15,7 @@ import { isAcceptableCustomerSession, isEmailConfirmedSession } from '@/lib/cust
 import { isPasswordLongEnough, isPasswordTooShortMessage } from '@/lib/passwordPolicy';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { prepareAnalyticsIdentity, resetAnalyticsIdentity, trackAccountRegistered, trackAccountVerified } from '@/lib/analytics';
+import { CommercialSignupError, classifyCommercialSignupFailure } from '@/lib/commercialSignupOutcome';
 
 export { PRODUCTION_AUTH_CALLBACK_URL };
 
@@ -107,16 +108,26 @@ export async function signUpWithEmailPassword(email: string, password: string, f
     throw new Error('PASSWORD_TOO_SHORT');
   }
 
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      emailRedirectTo: getAuthRedirectUrl(flow),
-    },
-  });
+  let response;
+  try {
+    response = await supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: getAuthRedirectUrl(flow) },
+    });
+  } catch (error) {
+    if (flow === 'commercial') throw new CommercialSignupError('uncertain');
+    throw error;
+  }
+  const { data, error } = response;
 
   if (error) {
+    if (flow === 'commercial') throw new CommercialSignupError(classifyCommercialSignupFailure(error.status));
     throw passwordPolicyError(error.message);
+  }
+
+  if (flow === 'commercial' && (!data.user?.id || !data.user.identities?.length)) {
+    throw new CommercialSignupError('uncertain');
   }
 
   // Supabase may return an obfuscated user for an existing email. An identity
