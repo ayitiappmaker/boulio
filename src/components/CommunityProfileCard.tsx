@@ -30,7 +30,7 @@ export function CommunityProfileCard({ profile, category, demoLabel, onPress }: 
           {profile.publicationStatus === 'demo' ? <Text style={styles.demoBadge}>{demoLabel}</Text> : null}
         </View>
         <Text style={styles.category}>{category} · {profile.subcategory}</Text>
-        <Text style={styles.description}>{profile.description}</Text>
+        <Text numberOfLines={2} style={styles.description}>{profile.description}</Text>
         <Text style={styles.location}>{profile.city}, {profile.state}</Text>
       </View>
       <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
@@ -41,19 +41,17 @@ export function CommunityProfileCard({ profile, category, demoLabel, onPress }: 
 
 const styles = StyleSheet.create({
   card: {
-    minHeight: 112,
+    minHeight: 96,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
-    padding: Spacing.md,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.light.surface,
+    gap: Spacing.md,
+    paddingVertical: Spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
   },
   photo: {
-    width: 72,
-    height: 72,
+    width: 64,
+    height: 64,
     flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
