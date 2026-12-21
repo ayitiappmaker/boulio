@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -36,6 +36,7 @@ import {
   getRegistrationDraft,
   clearRegistrationDraft,
 } from '@/lib/commercialRegistrationDraft';
+import { createLoginSubmissionGate } from '@/lib/loginSubmissionGate';
 
 export default function BusinessLoginScreen() {
   const router = useRouter();
@@ -49,6 +50,7 @@ export default function BusinessLoginScreen() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const submissionGate = useRef(createLoginSubmissionGate());
 
   const handleResend = async () => {
     if (loading || !needsConfirmation) return;
@@ -65,7 +67,7 @@ export default function BusinessLoginScreen() {
   };
 
   const handleSubmit = async () => {
-    if (loading) return;
+    if (loading || !email.trim() || (!resetMode && !password) || !submissionGate.current.enter()) return;
 
     setLoading(true);
     setError('');
@@ -121,6 +123,7 @@ export default function BusinessLoginScreen() {
         );
       }
     } finally {
+      submissionGate.current.leave();
       setLoading(false);
     }
   };
@@ -175,6 +178,7 @@ export default function BusinessLoginScreen() {
               secureTextEntry={!showPassword}
               autoCapitalize="none"
               autoComplete="current-password"
+              onSubmitEditing={Platform.OS === 'web' ? () => void handleSubmit() : undefined}
               accessibilityLabel={copy.password}
               placeholder={copy.password}
             />
