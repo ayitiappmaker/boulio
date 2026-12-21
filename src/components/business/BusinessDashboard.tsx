@@ -12,6 +12,7 @@ import {
 
 import { BusinessLayout } from './BusinessLayout';
 import { CommercialSell } from './CommercialSell';
+import { CommercialTransactionHistory } from './CommercialTransactionHistory';
 import { CommercialAddCredit } from './CommercialAddCredit';
 import { CommercialRefundRequests } from './CommercialRefundRequests';
 import {
@@ -367,7 +368,7 @@ export function BusinessDashboard({
   onSwitchBusiness,
 }: Props) {
   const [activeSection, setActiveSection] =
-    useState<'overview' | 'sell'>('overview');
+    useState<'overview' | 'sell' | 'transactions'>('overview');
 
   const [wallet, setWallet] =
     useState<CommercialWalletBalance | null>(null);
@@ -602,22 +603,24 @@ export function BusinessDashboard({
             {navigation.map(item => (
               <Pressable
                 key={item.label}
-                disabled={item.label !== d.sell}
+                disabled={item.label !== d.sell && item.label !== d.transactions}
                 onPress={() => {
                   if (item.label === d.sell) {
                     setActiveSection('sell');
+                  } else if (item.label === d.transactions) {
+                    setActiveSection('transactions');
                   }
                 }}
                 accessibilityRole="button"
                 accessibilityState={{
-                  disabled: item.label !== d.sell,
+                  disabled: item.label !== d.sell && item.label !== d.transactions,
                   selected:
-                    item.label === d.sell &&
-                    activeSection === 'sell',
+                    (item.label === d.sell && activeSection === 'sell') ||
+                    (item.label === d.transactions && activeSection === 'transactions'),
                 }}
                 style={
-                  item.label === d.sell &&
-                  activeSection === 'sell'
+                  (item.label === d.sell && activeSection === 'sell') ||
+                  (item.label === d.transactions && activeSection === 'transactions')
                     ? s.activeNav
                     : s.navItem
                 }
@@ -630,15 +633,15 @@ export function BusinessDashboard({
                   }}
                   size={20}
                   tintColor={
-                    item.label === d.sell &&
-                    activeSection === 'sell'
+                    (item.label === d.sell && activeSection === 'sell') ||
+                    (item.label === d.transactions && activeSection === 'transactions')
                       ? C.primary
                       : C.muted
                   }
                 />
                 <Text style={
-                  item.label === d.sell &&
-                  activeSection === 'sell'
+                  (item.label === d.sell && activeSection === 'sell') ||
+                  (item.label === d.transactions && activeSection === 'transactions')
                     ? s.activeNavText
                     : s.navText
                 }>
@@ -697,6 +700,8 @@ export function BusinessDashboard({
                   : null
               }
             />
+          ) : activeSection === 'transactions' ? (
+            <CommercialTransactionHistory key={account.id} accountId={account.id} />
           ) : (
             <>
           <View style={s.heading}>
