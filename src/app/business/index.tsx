@@ -97,6 +97,9 @@ export default function BusinessPortalScreen() {
     return (
       <BusinessDashboard
         account={account}
+        onBusinessNameChange={(businessName) => setAccounts(current => current.map(item =>
+          item.id === account.id ? { ...item, business_name: businessName } : item
+        ))}
         onSignOut={() => void handleSignOut()}
         onSwitchBusiness={
           accounts.length > 1
