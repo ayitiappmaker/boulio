@@ -254,6 +254,7 @@ export default function RootLayout() {
               ) : <BrandLogo />}
           </View>
           {Platform.OS === 'web' ? (
+            <View style={styles.webHeaderActions}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
@@ -265,7 +266,35 @@ export default function RootLayout() {
               </Text>
               <Text style={styles.languageChevron}>⌄</Text>
             </Pressable>
-          ) : !isBusinessRoute ? <View style={styles.headerBalance} /> : null}
+            {!isBusinessRoute && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('account')}
+                onPress={() => router.navigate('/account')}
+                style={styles.headerAccountButton}
+              >
+                <TabIcon
+                  color={Colors.light.primary}
+                  name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
+                />
+              </Pressable>
+            )}
+            </View>
+          ) : !isBusinessRoute ? (
+            <View style={styles.headerBalance}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('account')}
+                onPress={() => router.navigate('/account')}
+                style={styles.headerAccountButton}
+              >
+                <TabIcon
+                  color={Colors.light.primary}
+                  name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
+                />
+              </Pressable>
+            </View>
+          ) : null}
         </View>
 
         <Tabs
@@ -360,6 +389,7 @@ export default function RootLayout() {
           <Tabs.Screen
             name="account"
             options={{
+              href: null,
               title: t('account'),
               tabBarLabel: ({ color, focused }) => (
                 <Text style={[styles.tabLabel, focused && styles.tabLabelActive, { color }]}>{t('account')}</Text>
@@ -489,6 +519,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
+  headerAccountButton: {
+    minWidth: Layout.minTouchTarget,
+    minHeight: Layout.minTouchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   homeButton: {
     width: 44,
     height: 44,
@@ -502,6 +538,13 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     alignItems: 'flex-start',
+  },
+  webHeaderActions: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
   },
   webLanguageButton: {
     flex: 1,

@@ -1,15 +1,18 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { CommunityProfileCard } from '@/components/CommunityProfileCard';
+import { HomeLotteryPreview } from '@/components/HomeLotteryPreview';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
 import { communityCopy } from '@/lib/communityCopy';
 import { getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
 import { useCommunityAccess } from '@/lib/communityAccess';
+import { fetchLotteryResultsFeed, getDrawDate, type PublicLotteryResult } from '@/lib/publicData';
+import { selectHomeLotteryResults } from '@/lib/homeLotteryPreview';
 import { listPublishedCommunityProfiles } from '@/lib/communityData';
 import type { CommunityProfile } from '@/lib/communityDiscovery';
 import { type LanguageCode, t, useLanguage } from '@/lib/i18n';
@@ -173,9 +176,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const communityAccess = useCommunityAccess();
   const language = useLanguage();
-  const { width } = useWindowDimensions();
   const copy = homeCopy[language];
-  const twoColumns = width >= Layout.desktopBreakpoint;
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(true);
   const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
@@ -184,6 +185,44 @@ export default function HomeScreen() {
   const hasSavedRecipients = !savedRecipientsLoading && !savedRecipientsError && visibleRecipients.length > 0;
   const destinations: HomeDestination[] = communityAccess === 'allowed' ? ['airtime', 'results', 'community'] : ['airtime', 'results'];
   const featuredProfiles = getPublishedFeaturedProfiles(communityProfiles);
+
+  const [lotteryPreview, setLotteryPreview] = useState<PublicLotteryResult[]>([]);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    let loading = false;
+
+    const refresh = async () => {
+      if (loading || !active) return;
+      loading = true;
+
+      try {
+        const date = getDrawDate();
+        const feed = await fetchLotteryResultsFeed({}, date);
+
+        if (active) {
+          setLotteryPreview(
+            feed.unavailableReason || date !== getDrawDate()
+              ? []
+              : selectHomeLotteryResults(feed.results, date)
+          );
+        }
+      } catch {
+        if (active) setLotteryPreview([]);
+      } finally {
+        loading = false;
+      }
+    };
+
+    setLotteryPreview([]);
+    void refresh();
+    const timer = setInterval(() => { void refresh(); }, 60_000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []));
 
   useFocusEffect(useCallback(() => {
     if (communityAccess !== 'allowed') { setCommunityProfiles([]); return; }
@@ -246,6 +285,11 @@ export default function HomeScreen() {
             {hasSavedRecipients ? copy.returningInstruction : copy.instruction}
           </Text>
         </View>
+
+        <HomeLotteryPreview
+          results={lotteryPreview}
+          onPress={() => router.push('/results')}
+        />
 
         {savedRecipientsLoading && visibleRecipients.length === 0 ? (
           <ActivityIndicator accessibilityLabel={t('loadingSavedRecipients')} color={Colors.light.primary} />
@@ -313,13 +357,12 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        <View style={[styles.destinationList, twoColumns && styles.destinationListWide]}>
+        <View style={styles.destinationList}>
           {destinations.map((destination) => (
             <DestinationCard
               key={destination}
               {...copy.destinations[destination]}
               icon={serviceIcons[destination]}
-              wide={twoColumns}
               onPress={() => {
                 if (destination === 'airtime') {
                   trackAnalyticsEvent('home_phone_credit_clicked');
@@ -357,14 +400,12 @@ function DestinationCard({
   description,
   hint,
   icon,
-  wide,
   onPress,
 }: {
   title: string;
   description: string;
   hint: string;
   icon: { ios: 'iphone' | 'list.number' | 'person.3'; android: 'smartphone' | 'format_list_numbered' | 'groups'; web: 'smartphone' | 'format_list_numbered' | 'groups' };
-  wide: boolean;
   onPress: () => void;
 }) {
   return (
@@ -373,20 +414,14 @@ function DestinationCard({
       accessibilityLabel={`${title}. ${description}`}
       accessibilityHint={hint}
       onPress={onPress}
-      style={({ pressed }) => [styles.destinationCard, wide && styles.destinationCardWide, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.destinationCard, pressed && styles.pressed]}>
       <View style={styles.destinationIconTile}>
         <SymbolView name={icon} size={24} tintColor={Colors.light.primary} style={styles.destinationIcon} />
       </View>
       <View style={styles.destinationText}>
         <Text style={styles.destinationTitle}>{title}</Text>
-        <Text style={styles.destinationDescription}>{description}</Text>
       </View>
-      <SymbolView
-        name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }}
-        size={22}
-        tintColor={Colors.light.textSecondary}
-        style={styles.chevron}
-      />
+
     </Pressable>
   );
 }
@@ -395,7 +430,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.lg,
+    paddingTop: Spacing.md,
     paddingBottom: Spacing.xxxl,
     backgroundColor: Colors.light.background,
   },
@@ -403,14 +438,15 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: Layout.contentMaxWidth,
     alignSelf: 'center',
-    gap: Spacing.xl,
+    gap: Spacing.md,
   },
   intro: {
     maxWidth: Layout.readingMaxWidth,
     gap: Spacing.xs,
   },
   greeting: {
-    ...Typography.display,
+    fontSize: 26,
+    lineHeight: 32,
     fontFamily: Fonts.semiBold,
     fontWeight: '600',
     color: Colors.light.text,
@@ -530,32 +566,24 @@ const styles = StyleSheet.create({
     color: Colors.light.primary,
   },
   destinationList: {
-    gap: Spacing.md,
-  },
-  destinationListWide: {
     flexDirection: 'row',
     alignItems: 'stretch',
+    gap: Spacing.sm,
   },
   destinationCard: {
-    minHeight: 96,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.md,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
-  },
-  destinationCardWide: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: 4,
   },
   destinationIconTile: {
-    width: 48,
-    height: 48,
-    flexShrink: 0,
-    borderRadius: 14,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.light.surfaceMuted,
@@ -565,28 +593,15 @@ const styles = StyleSheet.create({
     height: 24,
   },
   destinationText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
+    alignItems: 'center',
+    width: '100%',
   },
   destinationTitle: {
     fontFamily: Fonts.medium,
-    fontSize: 18,
-    lineHeight: 24,
-    fontWeight: '500',
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
     color: Colors.light.text,
-  },
-  destinationDescription: {
-    fontFamily: Fonts.regular,
-    fontSize: 15,
-    lineHeight: 21,
-    fontWeight: '400',
-    color: Colors.light.textSecondary,
-  },
-  chevron: {
-    width: 22,
-    height: 22,
-    flexShrink: 0,
   },
   pressed: {
     opacity: 0.72,

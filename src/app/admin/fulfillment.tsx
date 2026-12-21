@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import CommercialOperations from '@/components/admin/CommercialOperations';
+import CommunityOperations from '@/components/admin/CommunityOperations';
 import {
   ActivityIndicator,
   Modal,
@@ -419,6 +420,7 @@ export default function AdminFulfillmentScreen() {
           </View>
         </View>
         <CommercialOperations />
+        <CommunityOperations />
       </ScrollView>
 
       <Modal
