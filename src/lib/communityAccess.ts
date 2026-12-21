@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { COMMUNITY_DEMO_ENABLED } from './communityDiscovery';
 import { supabase } from './supabase';
 import { acceptCommunityAvailability } from './communityBetaPolicy';
 
@@ -20,11 +19,10 @@ export type CommunityAccessStatus = 'checking' | 'allowed' | 'denied';
 
 export function useCommunityAccess(): CommunityAccessStatus {
   const [status, setStatus] = useState<CommunityAccessStatus>(
-    COMMUNITY_DEMO_ENABLED ? 'allowed' : 'checking',
+    'checking',
   );
 
   useEffect(() => {
-    if (COMMUNITY_DEMO_ENABLED) return;
 
     let mounted = true;
     let request = 0;
