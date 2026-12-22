@@ -17,6 +17,7 @@ function loadTs(path) {
 }
 const diagnostics = loadTs('./commercialRegistrationDiagnostics.ts');
 const recovery = loadTs('./commercialRegistrationRecovery.ts');
+const submissionGate = loadTs('./loginSubmissionGate.ts');
 
 async function run({ failure, retry = false, draftState = 'legacy', sessionEmail = null } = {}) {
   const states = [];
@@ -31,7 +32,7 @@ async function run({ failure, retry = false, draftState = 'legacy', sessionEmail
   const fail = stage => { if (failure === stage) throw Error('PRIVATE_PROVIDER_ERROR'); };
   const stub = () => null;
   const modules = {
-    react: { useState(initial) { const id = cursor++; if (!(id in states)) states[id] = initial; return [states[id], value => { states[id] = typeof value === 'function' ? value(states[id]) : value; }]; } },
+    react: { useRef: initial => ({ current: initial }), useState(initial) { const id = cursor++; if (!(id in states)) states[id] = initial; return [states[id], value => { states[id] = typeof value === 'function' ? value(states[id]) : value; }]; } },
     'react/jsx-runtime': { jsx: stub, jsxs: stub },
     'react-native': { View: stub, Text: stub, TextInput: stub, Pressable: stub, Linking: {}, Platform: { OS: 'web' }, StyleSheet: { create: x => x } },
     'expo-router': { useRouter: () => ({ replace: stub }) },
@@ -50,6 +51,7 @@ async function run({ failure, retry = false, draftState = 'legacy', sessionEmail
     '@/lib/commercialSignupOutcome': { CommercialSignupError: class extends Error {} },
     '@/lib/commercialRegistrationDiagnostics': diagnostics,
     '@/lib/commercialRegistrationRecovery': recovery,
+    '@/lib/loginSubmissionGate': submissionGate,
     '@/lib/commercial': {
       createRegistrationRequestId: () => { fail('id'); return 'new-id'; },
       registerCommercialAccount: async () => { calls.register++; },

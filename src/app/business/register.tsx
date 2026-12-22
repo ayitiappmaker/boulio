@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -26,6 +26,7 @@ import {
   resendSignupConfirmation,
 } from '@/lib/auth';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
+import { createLoginSubmissionGate } from '@/lib/loginSubmissionGate';
 import { CommercialSignupError } from '@/lib/commercialSignupOutcome';
 import {
   RegistrationDiagnosticError,
@@ -64,6 +65,7 @@ export default function BusinessRegistrationScreen() {
   const [resending, setResending] = useState(false);
   const [resendMessage, setResendMessage] = useState('');
   const [retryAvailable, setRetryAvailable] = useState(false);
+  const submissionGate = useRef(createLoginSubmissionGate());
 
   const handleResend = async () => {
     if (resending || !verificationEmail) return;
@@ -93,6 +95,7 @@ export default function BusinessRegistrationScreen() {
       return;
     }
 
+    if (!submissionGate.current.enter()) return;
     setLoading(true);
 
     try {
@@ -194,6 +197,7 @@ export default function BusinessRegistrationScreen() {
               ? copy.passwordMismatch
               : copy.signupFailedRetry);
     } finally {
+      submissionGate.current.leave();
       setLoading(false);
     }
   };
@@ -395,6 +399,7 @@ export default function BusinessRegistrationScreen() {
           autoComplete="new-password"
           accessibilityLabel={copy.confirmPassword}
           placeholder={copy.confirmPassword}
+          onSubmitEditing={Platform.OS === 'web' ? () => void handleSubmit() : undefined}
         />
           <Pressable
             accessibilityRole="button"
