@@ -19,6 +19,7 @@ DECLARE
     v_seller uuid;
     v_target uuid;
     v_case integer;
+    v_balance jsonb;
 BEGIN
     IF current_database() <> 'b2b_h11_invite' THEN
         RAISE EXCEPTION 'isolated H11 database required';
@@ -90,6 +91,23 @@ BEGIN
 
     RAISE NOTICE 'PASS: Pending, outsider and anonymous sellers denied';
 
+    -- Pending agent cannot read shared credit.
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    BEGIN
+        PERFORM public.commercial_get_wallet_balance(v_account);
+        RAISE EXCEPTION 'pending wallet access accepted';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM <> 'COMMERCIAL_ACCESS_DENIED' THEN
+            RAISE;
+        END IF;
+    END;
+
+    RAISE NOTICE 'PASS: Pending agent wallet access denied';
+
+
     PERFORM set_config(
         'request.jwt.claim.sub',v_owner::text,true
     );
@@ -121,6 +139,52 @@ BEGIN
     END LOOP;
 
     RAISE NOTICE 'PASS: Owner and active agent reach product validation';
+
+    -- Owner and agent see the same available credit.
+    FOR v_case IN 1..2 LOOP
+        v_seller := CASE
+            WHEN v_case = 1 THEN v_owner
+            ELSE v_agent_user
+        END;
+
+        PERFORM set_config(
+            'request.jwt.claim.sub',v_seller::text,true
+        );
+
+        v_balance :=
+            public.commercial_get_wallet_balance(v_account);
+
+        IF (v_balance->>'available_cents')::bigint
+                IS DISTINCT FROM 5000::bigint
+           OR (v_balance->>'spending_restricted')::boolean
+                IS DISTINCT FROM false
+           OR (v_balance->>'membership_role')
+                IS DISTINCT FROM (CASE
+                    WHEN v_case = 1 THEN 'owner'
+                    ELSE 'agent'
+                END)
+           OR (v_case = 2 AND
+               (v_balance->>'can_fund')::boolean
+                   IS DISTINCT FROM false)
+        THEN
+            RAISE EXCEPTION 'incorrect shared wallet: %',v_balance;
+        END IF;
+    END LOOP;
+
+    RAISE NOTICE 'PASS: Owner and agent share available credit';
+    RAISE NOTICE 'PASS: Agent funding permission denied';
+
+    BEGIN
+        PERFORM public.commercial_get_wallet_balance(v_other_account);
+        RAISE EXCEPTION 'cross-operator wallet access accepted';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM <> 'COMMERCIAL_ACCESS_DENIED' THEN
+            RAISE;
+        END IF;
+    END;
+
+    RAISE NOTICE 'PASS: Cross-operator wallet access denied';
+
 
     BEGIN
         PERFORM public.commercial_prepare_sale(
@@ -161,6 +225,22 @@ BEGIN
     END;
 
     RAISE NOTICE 'PASS: Suspended agent denied';
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    BEGIN
+        PERFORM public.commercial_get_wallet_balance(v_account);
+        RAISE EXCEPTION 'suspended wallet access accepted';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM <> 'COMMERCIAL_ACCESS_DENIED' THEN
+            RAISE;
+        END IF;
+    END;
+
+    RAISE NOTICE 'PASS: Suspended agent wallet access denied';
+
 
     IF EXISTS (
         SELECT 1 FROM public.commercial_transactions
@@ -262,6 +342,44 @@ BEGIN
     END IF;
 
     RAISE NOTICE 'PASS: Operator wallet reserved correctly';
+
+    -- Agent sees updated credit but not reserved funds.
+    v_balance :=
+        public.commercial_get_wallet_balance(v_account);
+
+    IF (v_balance->>'available_cents')::bigint
+            IS DISTINCT FROM 4850::bigint
+       OR (v_balance->>'reserved_cents')::bigint
+            IS DISTINCT FROM 0::bigint
+       OR (v_balance->>'deficit_cents')::bigint
+            IS DISTINCT FROM 0::bigint
+    THEN
+        RAISE EXCEPTION 'incorrect agent wallet response: %',v_balance;
+    END IF;
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_owner::text,true
+    );
+
+    v_balance :=
+        public.commercial_get_wallet_balance(v_account);
+
+    IF (v_balance->>'available_cents')::bigint
+            IS DISTINCT FROM 4850::bigint
+       OR (v_balance->>'reserved_cents')::bigint
+            IS DISTINCT FROM 150::bigint
+    THEN
+        RAISE EXCEPTION 'owner wallet regression: %',v_balance;
+    END IF;
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    RAISE NOTICE 'PASS: Shared credit updated after reservation';
+    RAISE NOTICE 'PASS: Agent reserved funds masked';
+    RAISE NOTICE 'PASS: Owner reserved funds preserved';
+
 
     -- Repeat identical request.
     IF public.commercial_reserve_transaction(
@@ -375,6 +493,83 @@ BEGIN
     END IF;
 
     RAISE NOTICE 'PASS: Existing owner sale workflow preserved';
+
+    -- Simulate a restricted business wallet.
+    UPDATE public.commercial_wallets
+    SET deficit_cents = 100
+    WHERE id = v_wallet;
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_owner::text,true
+    );
+
+    v_balance :=
+        public.commercial_get_wallet_balance(v_account);
+
+    IF (v_balance->>'deficit_cents')::bigint
+            IS DISTINCT FROM 100::bigint
+       OR (v_balance->>'spending_restricted')::boolean
+            IS DISTINCT FROM true
+    THEN
+        RAISE EXCEPTION 'owner deficit visibility failed';
+    END IF;
+
+    RAISE NOTICE 'PASS: Owner deficit visibility preserved';
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    v_balance :=
+        public.commercial_get_wallet_balance(v_account);
+
+    IF (v_balance->>'deficit_cents')::bigint
+            IS DISTINCT FROM 0::bigint
+       OR (v_balance->>'spending_restricted')::boolean
+            IS DISTINCT FROM true
+       OR (v_balance->>'can_fund')::boolean
+            IS DISTINCT FROM false
+    THEN
+        RAISE EXCEPTION 'agent deficit privacy failed';
+    END IF;
+
+    RAISE NOTICE 'PASS: Agent deficit masked and restriction visible';
+
+    BEGIN
+        PERFORM public.commercial_prepare_sale(
+            v_agent_user,v_account,gen_random_uuid(),
+            v_product,'+50912345678',
+            150,250,'Digicel',true,'production'
+        );
+
+        RAISE EXCEPTION 'restricted agent sale accepted';
+
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM <> 'OUTSTANDING_BUSINESS_DEFICIT' THEN
+            RAISE;
+        END IF;
+    END;
+
+    RAISE NOTICE 'PASS: Restricted agent sale blocked';
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_wallets
+        WHERE id = v_wallet
+          AND available_cents = 4850
+          AND reserved_cents = 150
+          AND deficit_cents = 100
+    ) OR (
+        SELECT count(*)
+        FROM public.commercial_credit_ledger
+        WHERE wallet_id = v_wallet
+          AND entry_type = 'reserve'
+    ) <> 1 THEN
+        RAISE EXCEPTION 'restricted sale mutated wallet';
+    END IF;
+
+    RAISE NOTICE 'PASS: Restricted sale caused no financial mutation';
+
 
 
 
