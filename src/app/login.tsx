@@ -152,7 +152,7 @@ export default function LoginScreen() {
                 secureTextEntry
                 textContentType={mode === 'signUp' ? 'newPassword' : 'password'}
                 passwordRules={mode === 'signUp' ? 'minlength: 12;' : undefined}
-                onSubmitEditing={Platform.OS === 'web' && mode === 'signIn' ? () => void handleSubmit() : undefined}
+                onSubmitEditing={Platform.OS === 'web' && (mode === 'signIn' || mode === 'signUp') ? () => void handleSubmit() : undefined}
                 style={styles.input}
               />
             </View>
