@@ -171,6 +171,8 @@ services:
       - ../../supabase/functions/fulfill-topup:/home/deno/functions/fulfill-topup:ro
       - ../../supabase/functions/admin-fulfillment-action:/home/deno/functions/admin-fulfillment-action:ro
       - ../../supabase/functions/admin-community-action:/home/deno/functions/admin-community-action:ro
+      - ../../supabase/functions/community-profile-image:/home/deno/functions/community-profile-image:ro
+      - ../../supabase/functions/community-gallery-image:/home/deno/functions/community-gallery-image:ro
       - ../../supabase/functions/commercial-registration:/home/deno/functions/commercial-registration:ro
       - ../../supabase/functions/commercial-execute-sale:/home/deno/functions/commercial-execute-sale:ro
       - ../../supabase/functions/commercial-reconcile-sale:/home/deno/functions/commercial-reconcile-sale:ro
@@ -205,6 +207,8 @@ services:
       BOULIO_AUTO_RECONCILE_MODE: ${BOULIO_AUTO_RECONCILE_MODE:-allowlist}
       FULFILLMENT_ADMIN_EMAILS: ${FULFILLMENT_ADMIN_EMAILS:-}
       FULFILLMENT_ADMIN_USER_IDS: ${FULFILLMENT_ADMIN_USER_IDS:-}
+      COMMUNITY_PUBLIC_IMAGE_BASE_URL: ${COMMUNITY_PUBLIC_IMAGE_BASE_URL:-}
+      COMMUNITY_SANDBOX_HTTP_ENABLED: ${COMMUNITY_SANDBOX_HTTP_ENABLED:-false}
       DTONE_API_BASE_URL: ${DTONE_API_BASE_URL:-}
       DTONE_API_USERNAME: ${DTONE_API_USERNAME:-}
       DTONE_API_PASSWORD: ${DTONE_API_PASSWORD:-}

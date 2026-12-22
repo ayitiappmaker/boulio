@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import CommunityProfileEditor from '@/components/admin/CommunityProfileEditor';
+import CommunityProfileImage from '@/components/admin/CommunityProfileImage';
+import CommunityProfileGallery from '@/components/admin/CommunityProfileGallery';
 import {
   ActivityIndicator,
   Pressable,
@@ -652,6 +654,38 @@ export default function CommunityOperations() {
           <Text style={styles.muted}>
             {selected.service_description}
           </Text>
+
+          <CommunityProfileImage
+            key={selected.id}
+            profileId={selected.id}
+            disabled={
+              busy ||
+              consentEditing ||
+              publicationAction !== null ||
+              selected.publication_status === 'archived'
+            }
+            onChanged={profile => {
+              setSelected(current =>
+                current?.id === profile.id ? profile : current
+              );
+              setProfiles(current =>
+                current.map(item =>
+                  item.id === profile.id ? profile : item
+                )
+              );
+            }}
+          />
+
+          <CommunityProfileGallery
+            key={`gallery-${selected.id}`}
+            profileId={selected.id}
+            disabled={
+              busy ||
+              consentEditing ||
+              publicationAction !== null ||
+              selected.publication_status === 'archived'
+            }
+          />
 
           <Text style={styles.status}>
             Publication: {selected.publication_status}

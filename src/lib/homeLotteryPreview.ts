@@ -24,3 +24,26 @@ export function selectHomeLotteryResults(
       Date.parse(a.publishedAt!)
     );
 }
+
+
+export function selectLatestHomeLotteryDraw(
+  results: PublicLotteryResult[],
+  drawDate: string,
+): PublicLotteryResult[] {
+  const eligible = selectHomeLotteryResults(results, drawDate);
+  const latest = eligible[0];
+
+  if (!latest) return [];
+
+  const matching = eligible.filter(
+    (result) =>
+      result.state === latest.state &&
+      result.draw === latest.draw &&
+      result.date === latest.date
+  );
+
+  return ['Pick 3', 'Pick 4'].flatMap((game) => {
+    const result = matching.find((item) => item.game === game);
+    return result ? [result] : [];
+  });
+}

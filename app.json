@@ -37,6 +37,11 @@
               "scheme": "https",
               "host": "boulio.app",
               "pathPrefix": "/auth/callback"
+            },
+            {
+              "scheme": "https",
+              "host": "boulio.app",
+              "pathPrefix": "/community/"
             }
           ],
           "category": [

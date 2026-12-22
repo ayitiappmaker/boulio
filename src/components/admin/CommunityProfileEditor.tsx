@@ -37,7 +37,6 @@ type TextField =
   | 'service_description'
   | 'service_area'
   | 'about'
-  | 'photo_url'
   | 'phone_number'
   | 'whatsapp_number'
   | 'website_url'
@@ -56,7 +55,6 @@ const fields: {
   { key: 'service_description', label: 'Service description', required: true, multiline: true },
   { key: 'service_area', label: 'Service area' },
   { key: 'about', label: 'About', multiline: true },
-  { key: 'photo_url', label: 'Photo URL (HTTPS)' },
   { key: 'phone_number', label: 'Phone number' },
   { key: 'whatsapp_number', label: 'WhatsApp number' },
   { key: 'website_url', label: 'Website URL (HTTPS)' },
@@ -86,7 +84,6 @@ export default function CommunityProfileEditor({
     service_description: initial?.service_description ?? '',
     service_area: initial?.service_area ?? null,
     about: initial?.about ?? null,
-    photo_url: initial?.photo_url ?? null,
     phone_number: initial?.phone_number ?? null,
     whatsapp_number: initial?.whatsapp_number ?? null,
     website_url: initial?.website_url ?? null,

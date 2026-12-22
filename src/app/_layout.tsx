@@ -77,6 +77,15 @@ export default function RootLayout() {
       commercialCallback
     );
   const hideTabs = pathname === '/business' || pathname.startsWith('/business/') || pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
+  const mobileConsumerHeader =
+    !isBusinessRoute &&
+    !hideTabs &&
+    (Platform.OS !== 'web' || width < Layout.desktopBreakpoint);
+
+  const hideProfileHeader =
+    mobileConsumerHeader &&
+    /^\/community\/[^/]+\/?$/.test(pathname);
+
   const languageCode = useLanguage();
   const [languagePickerOpen, setLanguagePickerOpen] = useState(false);
   const [analyticsIdentityReady, setAnalyticsIdentityReady] = useState(false);
@@ -187,6 +196,9 @@ export default function RootLayout() {
     <AppStripeProvider>
       <PostHogProvider client={analyticsClient} autocapture={false}>
       <View style={styles.shell}>
+        {hideProfileHeader ? (
+          <View style={{ height: insets.top }} />
+        ) : (
         <View style={[
             styles.header,
             { paddingTop: insets.top + 8 },
@@ -199,7 +211,7 @@ export default function RootLayout() {
               borderBottomWidth: 0,
             },
           ]}>
-          {Platform.OS === 'web' ? (
+          {Platform.OS === 'web' && !mobileConsumerHeader ? (
             <View style={styles.webHomeSlot}><Pressable
               accessibilityRole="link"
               accessibilityLabel={t('returnToWebsite')}
@@ -213,7 +225,7 @@ export default function RootLayout() {
               />
             </Pressable></View>
           ) : null}
-          {Platform.OS !== 'web' && <Pressable
+          {Platform.OS !== 'web' && !mobileConsumerHeader && <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
             onPress={() => setLanguagePickerOpen(true)}
@@ -233,6 +245,9 @@ export default function RootLayout() {
           </Pressable>}
           <View style={[
               styles.brandSlot,
+              mobileConsumerHeader && {
+                alignItems: 'flex-start',
+              },
               isBusinessRoute && Platform.OS !== 'web' && {
                 alignItems: 'flex-start',
               },
@@ -253,8 +268,11 @@ export default function RootLayout() {
                 </Pressable>
               ) : <BrandLogo />}
           </View>
-          {Platform.OS === 'web' ? (
-            <View style={styles.webHeaderActions}>
+          {Platform.OS === 'web' || mobileConsumerHeader ? (
+            <View style={[
+              styles.webHeaderActions,
+              mobileConsumerHeader && { flex: 1.5 },
+            ]}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${t('language')}: ${currentLanguage.label}`}
@@ -296,6 +314,7 @@ export default function RootLayout() {
             </View>
           ) : null}
         </View>
+        )}
 
         <Tabs
           screenOptions={{
