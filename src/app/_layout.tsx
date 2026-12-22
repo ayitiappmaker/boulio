@@ -42,6 +42,7 @@ import { isStripePaymentReturnUrl } from '@/lib/stripeReturnUrl';
 import { hydrateLanguage, setLanguage, supportedLanguages, t, useLanguage } from '@/lib/i18n';
 import { analyticsClient, prepareAnalyticsIdentity, reportApplicationError, trackAnalyticsEvent, trackAppLaunch, trackAppStateChange } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
+import { isAuthenticationScreenPath } from '@/lib/authHeaderVisibility';
 import {
   useCommercialCallbackPresentation,
 } from '@/lib/commercialCallbackPresentation';
@@ -76,8 +77,10 @@ export default function RootLayout() {
       pathname === '/auth/callback' &&
       commercialCallback
     );
+  const isAuthenticationScreen = isAuthenticationScreenPath(pathname);
   const hideTabs = pathname === '/business' || pathname.startsWith('/business/') || pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const mobileConsumerHeader =
+    !isAuthenticationScreen &&
     !isBusinessRoute &&
     !hideTabs &&
     (Platform.OS !== 'web' || width < Layout.desktopBreakpoint);
@@ -284,7 +287,7 @@ export default function RootLayout() {
               </Text>
               <Text style={styles.languageChevron}>⌄</Text>
             </Pressable>
-            {!isBusinessRoute && (
+            {!isBusinessRoute && !isAuthenticationScreen && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t('account')}
@@ -300,17 +303,19 @@ export default function RootLayout() {
             </View>
           ) : !isBusinessRoute ? (
             <View style={styles.headerBalance}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t('account')}
-                onPress={() => router.navigate('/account')}
-                style={styles.headerAccountButton}
-              >
-                <TabIcon
-                  color={Colors.light.primary}
-                  name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
-                />
-              </Pressable>
+              {!isAuthenticationScreen && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('account')}
+                  onPress={() => router.navigate('/account')}
+                  style={styles.headerAccountButton}
+                >
+                  <TabIcon
+                    color={Colors.light.primary}
+                    name={{ ios: 'person.circle', android: 'account_circle', web: 'account_circle' }}
+                  />
+                </Pressable>
+              )}
             </View>
           ) : null}
         </View>
