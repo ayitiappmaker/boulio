@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLanguage } from '@/lib/i18n';
-import { getCommercialAgents } from '@/lib/commercial';
+import { getCommercialAgents, setCommercialAgentStatus } from '@/lib/commercial';
 import type { CommercialAgent } from '@/lib/commercial';
 import { createAgentInvitation } from '@/lib/commercialAgentInvitations';
 import { BusinessColors as C, BusinessFonts as F } from './businessTheme';
@@ -14,12 +14,22 @@ const copy = {
   pt: { title: 'Agentes', total: 'Total de agentes', active: 'Ativos', pending: 'Pendentes', suspended: 'Suspensos', created: 'Criado em', empty: 'Ainda não há agentes.', error: 'Não foi possível carregar os agentes.', retry: 'Tentar novamente', previous: 'Anterior', next: 'Próximo', page: 'Página', invite: 'Convidar agente', name: 'Nome do agente', email: 'E-mail', send: 'Enviar convite', cancel: 'Cancelar', sent: 'O SMTP aceitou o e-mail. A entrega não está confirmada.', failed: 'O e-mail foi recusado. Você pode tentar novamente.', unknown: 'Entrega incerta. Aguarde o convite expirar.', invalid: 'Informe um nome e e-mail válidos.', invitation: 'Convites', sending: 'Enviando', invited: 'Convidado', deliveryFailed: 'Falha na entrega', deliveryUnknown: 'Entrega incerta', expires: 'Expira' },
 };
 
+const lifecycleCopy = {
+  en: { activate: 'Activate', suspend: 'Suspend', reactivate: 'Reactivate', updated: 'Agent status updated.', failed: 'Could not update agent status.' },
+  ht: { activate: 'Aktive', suspend: 'Sispann', reactivate: 'Reaktive', updated: 'Estati ajan an mete ajou.', failed: 'Pa kapab mete estati ajan an ajou.' },
+  fr: { activate: 'Activer', suspend: 'Suspendre', reactivate: 'Réactiver', updated: 'Statut de l’agent mis à jour.', failed: 'Impossible de modifier le statut.' },
+  es: { activate: 'Activar', suspend: 'Suspender', reactivate: 'Reactivar', updated: 'Estado del agente actualizado.', failed: 'No se pudo actualizar el estado.' },
+  pt: { activate: 'Ativar', suspend: 'Suspender', reactivate: 'Reativar', updated: 'Estado do agente atualizado.', failed: 'Não foi possível atualizar o estado.' },
+};
+
 type AgentPage = Awaited<ReturnType<typeof getCommercialAgents>>;
 
 export function CommercialAgents({ accountId }: { accountId: string }) {
   const language = useLanguage();
   const locale = language in copy ? language as keyof typeof copy : 'ht';
   const d = copy[locale];
+  const lifecycle = lifecycleCopy[locale];
+  const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [result, setResult] = useState<AgentPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,8 +51,26 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
 
   const statusLabel = (status: CommercialAgent['status']) => d[status];
 
+  const updateAgent = async (agent: CommercialAgent) => {
+    if (updatingAgent || submitting) return;
+
+    const target = agent.status === 'active' ? 'suspended' : 'active';
+    setUpdatingAgent(agent.id);
+    setNotice('');
+
+    try {
+      await setCommercialAgentStatus(accountId, agent.id, target);
+      setNotice(lifecycle.updated);
+    } catch {
+      setNotice(lifecycle.failed);
+    } finally {
+      await load();
+      setUpdatingAgent(null);
+    }
+  };
+
   const submit = async () => {
-    if (submitting) return;
+    if (submitting || updatingAgent) return;
     if (!name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setNotice(d.invalid); return; }
     setSubmitting(true); setNotice('');
     try {
@@ -78,6 +106,25 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
         <Text style={s.name}>{agent.display_name}</Text>
         <Text style={s.muted}>{statusLabel(agent.status)}</Text>
         <Text style={s.muted}>{d.created}: {new Date(agent.created_at).toLocaleDateString(locale)}</Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={updatingAgent !== null || submitting}
+          onPress={() => void updateAgent(agent)}
+          style={[
+            s.button,
+            s.lifecycleButton,
+            agent.status === 'active' && s.suspendButton,
+            (updatingAgent !== null || submitting) && s.disabled,
+          ]}
+        >
+          {updatingAgent === agent.id
+            ? <ActivityIndicator color={C.white} />
+            : <Text style={s.buttonText}>
+                {agent.status === 'pending' ? lifecycle.activate
+                  : agent.status === 'active' ? lifecycle.suspend
+                  : lifecycle.reactivate}
+              </Text>}
+        </Pressable>
       </View>)}
       {result.invitations.map(invitation => <View key={invitation.id} style={s.agentCard}>
         <Text style={s.name}>{invitation.display_name}</Text>
@@ -107,6 +154,8 @@ const s = StyleSheet.create({
   pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 },
   button: { backgroundColor: C.primary, borderRadius: 100, paddingHorizontal: 18, paddingVertical: 11 },
   buttonText: { color: C.white, fontFamily: F.medium, fontSize: 14 },
+  lifecycleButton: { alignSelf: 'flex-start', marginTop: 8 },
+  suspendButton: { backgroundColor: '#B91C1C' },
   disabled: { opacity: 0.5 },
   input: { minHeight: 48, borderWidth: 1, borderColor: C.border, borderRadius: 10, paddingHorizontal: 12, color: C.ink },
 });
