@@ -1,6 +1,7 @@
 import { validateCommercialCatalog } from './commercialCatalogValidation';
 import { supabase } from '@/lib/supabase';
 import { getCurrentSession } from '@/lib/auth';
+import { getAgentInvitations } from '@/lib/commercialAgentInvitations';
 
 export type CommercialAccountType = 'retailer' | 'operator';
 
@@ -194,7 +195,7 @@ export async function getCommercialAgents(accountId: string, page: number) {
     .from('commercial_agents')
     .select('id', { count: 'exact', head: true })
     .eq('operator_account_id', accountId);
-  const [totalResult, activeResult, pendingResult, suspendedResult, listResult] = await Promise.all([
+  const [totalResult, activeResult, pendingResult, suspendedResult, listResult, invitationResult] = await Promise.all([
     base(),
     base().eq('status', 'active'),
     base().eq('status', 'pending'),
@@ -205,6 +206,7 @@ export async function getCommercialAgents(accountId: string, page: number) {
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .range(page * 25, page * 25 + 24),
+    getAgentInvitations(accountId),
   ]);
   if ([totalResult, activeResult, pendingResult, suspendedResult, listResult].some(result => result.error)) {
     throw new Error('AGENTS_UNAVAILABLE');
@@ -215,6 +217,8 @@ export async function getCommercialAgents(accountId: string, page: number) {
     active: activeResult.count ?? 0,
     pending: pendingResult.count ?? 0,
     suspended: suspendedResult.count ?? 0,
+    invitations: invitationResult.items,
+    pendingInvitationCount: invitationResult.pendingCount,
   };
 }
 

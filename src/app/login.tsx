@@ -11,6 +11,7 @@ import { getCommercialAccounts } from '@/lib/commercial';
 import { getRegistrationDraft } from '@/lib/commercialRegistrationDraft';
 import { resolveWebLoginDestination } from '@/lib/webLoginDestination';
 import { createLoginSubmissionGate } from '@/lib/loginSubmissionGate';
+import { getAgentInvitationToken } from '@/lib/commercialAgentInvitationIntent';
 
 type AuthMode = 'signIn' | 'signUp' | 'resetPassword';
 
@@ -40,9 +41,12 @@ export default function LoginScreen() {
           return;
         }
 
-        const session = await signUpWithEmailPassword(email.trim(), password);
+        const session = await signUpWithEmailPassword(
+          email.trim(), password,
+          Platform.OS === 'web' && getAgentInvitationToken() ? 'commercial' : 'consumer'
+        );
         if (session) {
-          router.replace('/account');
+          router.replace(Platform.OS === 'web' && getAgentInvitationToken() ? '/business/invite' : '/account');
           return;
         }
 
@@ -60,6 +64,11 @@ export default function LoginScreen() {
       if (session) {
         if (Platform.OS !== 'web') {
           router.replace('/account');
+          return;
+        }
+
+        if (getAgentInvitationToken()) {
+          router.replace('/business/invite');
           return;
         }
 

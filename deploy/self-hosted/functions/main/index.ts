@@ -54,6 +54,16 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
   'commercial-registration': [
     ...COMMON_FUNCTION_ENV,
   ],
+  'commercial-agent-invitation': [
+    ...COMMON_FUNCTION_ENV,
+    'COMMERCIAL_INVITE_SMTP_HOST',
+    'COMMERCIAL_INVITE_SMTP_PORT',
+    'COMMERCIAL_INVITE_SMTP_USER',
+    'COMMERCIAL_INVITE_SMTP_PASSWORD',
+    'COMMERCIAL_INVITE_SMTP_SENDER',
+    'COMMERCIAL_INVITE_SMTP_MODE',
+    'COMMERCIAL_INVITE_WEB_ORIGIN',
+  ],
   'commercial-execute-sale': [
     ...COMMON_FUNCTION_ENV,
     'COMMERCIAL_SANDBOX_SALES_ENABLED',
