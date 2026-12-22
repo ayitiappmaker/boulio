@@ -14,6 +14,7 @@ import { BusinessLayout } from './BusinessLayout';
 import { CommercialSell } from './CommercialSell';
 import { CommercialBusinessSettings } from './CommercialBusinessSettings';
 import { CommercialTransactionHistory } from './CommercialTransactionHistory';
+import { CommercialAgents } from './CommercialAgents';
 import { CommercialAddCredit } from './CommercialAddCredit';
 import { CommercialRefundRequests } from './CommercialRefundRequests';
 import {
@@ -371,7 +372,7 @@ export function BusinessDashboard({
   onBusinessNameChange,
 }: Props) {
   const [activeSection, setActiveSection] =
-    useState<'overview' | 'sell' | 'transactions' | 'settings'>('overview');
+    useState<'overview' | 'sell' | 'transactions' | 'agents' | 'settings'>('overview');
 
   const [wallet, setWallet] =
     useState<CommercialWalletBalance | null>(null);
@@ -606,27 +607,31 @@ export function BusinessDashboard({
             {navigation.map(item => (
               <Pressable
                 key={item.label}
-                disabled={item.label !== d.sell && item.label !== d.transactions && item.label !== d.settings}
+                disabled={item.label !== d.sell && item.label !== d.transactions && item.label !== d.agents && item.label !== d.settings}
                 onPress={() => {
                   if (item.label === d.sell) {
                     setActiveSection('sell');
                   } else if (item.label === d.transactions) {
                     setActiveSection('transactions');
+                  } else if (item.label === d.agents && operatorOwner) {
+                    setActiveSection('agents');
                   } else if (item.label === d.settings && owner) {
                     setActiveSection('settings');
                   }
                 }}
                 accessibilityRole="button"
                 accessibilityState={{
-                  disabled: item.label !== d.sell && item.label !== d.transactions && item.label !== d.settings,
+                  disabled: item.label !== d.sell && item.label !== d.transactions && item.label !== d.agents && item.label !== d.settings,
                   selected:
                     (item.label === d.sell && activeSection === 'sell') ||
                     (item.label === d.transactions && activeSection === 'transactions') ||
+                    (item.label === d.agents && activeSection === 'agents') ||
                     (item.label === d.settings && activeSection === 'settings'),
                 }}
                 style={
                   (item.label === d.sell && activeSection === 'sell') ||
                   (item.label === d.transactions && activeSection === 'transactions') ||
+                  (item.label === d.agents && activeSection === 'agents') ||
                   (item.label === d.settings && activeSection === 'settings')
                     ? s.activeNav
                     : s.navItem
@@ -642,6 +647,7 @@ export function BusinessDashboard({
                   tintColor={
                     (item.label === d.sell && activeSection === 'sell') ||
                     (item.label === d.transactions && activeSection === 'transactions') ||
+                    (item.label === d.agents && activeSection === 'agents') ||
                     (item.label === d.settings && activeSection === 'settings')
                       ? C.primary
                       : C.muted
@@ -650,6 +656,7 @@ export function BusinessDashboard({
                 <Text style={
                   (item.label === d.sell && activeSection === 'sell') ||
                   (item.label === d.transactions && activeSection === 'transactions') ||
+                  (item.label === d.agents && activeSection === 'agents') ||
                   (item.label === d.settings && activeSection === 'settings')
                     ? s.activeNavText
                     : s.navText
@@ -711,6 +718,8 @@ export function BusinessDashboard({
             />
           ) : activeSection === 'transactions' ? (
             <CommercialTransactionHistory key={account.id} accountId={account.id} />
+          ) : activeSection === 'agents' && operatorOwner ? (
+            <CommercialAgents key={account.id} accountId={account.id} />
           ) : activeSection === 'settings' && owner ? (
             <CommercialBusinessSettings key={account.id} accountId={account.id} onSaved={onBusinessNameChange} />
           ) : (
