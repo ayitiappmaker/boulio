@@ -164,6 +164,60 @@ export async function getActiveAgentCount(
   return count;
 }
 
+export type CommercialAgent = {
+  id: string;
+  display_name: string;
+  status: 'active' | 'pending' | 'suspended';
+  created_at: string;
+};
+
+export async function getCommercialAgents(accountId: string, page: number) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  if (!Number.isSafeInteger(page) || page < 0) throw new Error('INVALID_AGENT_PAGE');
+
+  const { data: allowed, error: accessError } = await supabase.rpc(
+    'commercial_has_access',
+    { p_account_id: accountId, p_owner_only: true }
+  );
+  if (accessError || allowed !== true) throw new Error('COMMERCIAL_ACCESS_DENIED');
+
+  const { data: account, error: accountError } = await supabase
+    .from('commercial_accounts')
+    .select('account_type')
+    .eq('id', accountId)
+    .single();
+  if (accountError || account?.account_type !== 'operator') {
+    throw new Error('COMMERCIAL_ACCESS_DENIED');
+  }
+
+  const base = () => supabase!
+    .from('commercial_agents')
+    .select('id', { count: 'exact', head: true })
+    .eq('operator_account_id', accountId);
+  const [totalResult, activeResult, pendingResult, suspendedResult, listResult] = await Promise.all([
+    base(),
+    base().eq('status', 'active'),
+    base().eq('status', 'pending'),
+    base().eq('status', 'suspended'),
+    supabase.from('commercial_agents')
+      .select('id, display_name, status, created_at')
+      .eq('operator_account_id', accountId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(page * 25, page * 25 + 24),
+  ]);
+  if ([totalResult, activeResult, pendingResult, suspendedResult, listResult].some(result => result.error)) {
+    throw new Error('AGENTS_UNAVAILABLE');
+  }
+  return {
+    items: (listResult.data ?? []) as CommercialAgent[],
+    total: totalResult.count ?? 0,
+    active: activeResult.count ?? 0,
+    pending: pendingResult.count ?? 0,
+    suspended: suspendedResult.count ?? 0,
+  };
+}
+
 export type CommercialRecipientBenefit = {
   type: string;
   unit: string;
