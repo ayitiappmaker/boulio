@@ -53,7 +53,7 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/branding/boulio-app-icon.png"
+      "favicon": "./assets/images/branding/boulio-header-logo.png"
     },
     "plugins": [
       "expo-router",
