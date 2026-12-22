@@ -3,6 +3,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, Text
 import { Redirect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
+import { HorizontalCarousel } from '@/components/HorizontalCarousel';
 import { CommunityProfileCard } from '@/components/CommunityProfileCard';
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
 import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
@@ -19,6 +20,42 @@ export default function CommunityScreen() {
   if (access === 'checking') return <View style={styles.shell}><ActivityIndicator color={Colors.light.primary} /></View>;
   return access === 'allowed' ? <DiscoveryScreen /> : <Redirect href="/" />;
 }
+
+const shortCategoryLabels = {
+  ht: {
+    all: 'Tout', food: 'Manje', barbers: 'Kwafè',
+    beauty: 'Bote', automotive: 'Machin',
+    professional: 'Pwofesyonèl', other: 'Lòt sèvis',
+  },
+  en: {
+    all: 'All', food: 'Food', barbers: 'Barbers',
+    beauty: 'Beauty', automotive: 'Auto',
+    professional: 'Professional', other: 'Other',
+  },
+  fr: {
+    all: 'Tout', food: 'Cuisine', barbers: 'Coiffure',
+    beauty: 'Beauté', automotive: 'Auto',
+    professional: 'Services pro', other: 'Autres',
+  },
+  es: {
+    all: 'Todos', food: 'Comida', barbers: 'Barberos',
+    beauty: 'Belleza', automotive: 'Autos',
+    professional: 'Profesionales', other: 'Otros',
+  },
+  pt: {
+    all: 'Todos', food: 'Comida', barbers: 'Barbeiros',
+    beauty: 'Beleza', automotive: 'Autos',
+    professional: 'Profissionais', other: 'Outros',
+  },
+};
+
+const scrollLabels = {
+  ht: { left: 'Ale agoch', right: 'Ale adwat' },
+  en: { left: 'Scroll left', right: 'Scroll right' },
+  fr: { left: 'Défiler à gauche', right: 'Défiler à droite' },
+  es: { left: 'Desplazar a la izquierda', right: 'Desplazar a la derecha' },
+  pt: { left: 'Rolar para a esquerda', right: 'Rolar para a direita' },
+};
 
 function DiscoveryScreen() {
   const router = useRouter();
@@ -99,6 +136,53 @@ function DiscoveryScreen() {
               </Pressable>
             </View>
           </View>
+          <HorizontalCarousel
+            leftLabel={scrollLabels[language].left}
+            rightLabel={scrollLabels[language].right}
+            contentContainerStyle={styles.categoryTiles}>
+            {communityCategories.map((item) => {
+              const selected = category === item;
+
+              return (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  accessibilityLabel={shortCategoryLabels[language][item]}
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    const next = changeCommunityCategory(item);
+                    setCategory(next.category);
+                    setSubcategory(next.subcategory);
+                  }}
+                  style={styles.categoryTile}>
+                  <View style={[
+                    styles.categoryIconBox,
+                    selected && styles.categoryIconBoxSelected,
+                  ]}>
+                    <SymbolView
+                      name={communityCategoryIcons[item]}
+                      size={26}
+                      tintColor={
+                        selected
+                          ? '#FFFFFF'
+                          : Colors.light.primary
+                      }
+                      style={styles.categoryTileIcon}
+                    />
+                  </View>
+                  <Text
+                    numberOfLines={2}
+                    style={[
+                      styles.categoryTileLabel,
+                      selected && styles.categoryTileLabelSelected,
+                    ]}>
+                    {shortCategoryLabels[language][item]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </HorizontalCarousel>
+
           {selectedFilter ? <Text style={styles.selectedFilter}>{copy.filters}: {selectedFilter}</Text> : null}
 
           {loadState === 'loading' ? <ActivityIndicator accessibilityLabel={copy.loading} color={Colors.light.primary} /> : null}
@@ -221,6 +305,42 @@ const styles = StyleSheet.create({
   filterButtonActive: { backgroundColor: Colors.light.primary },
   filterButtonText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.light.primary },
   filterButtonTextActive: { color: Colors.light.background },
+  categoryTiles: {
+    gap: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    paddingRight: Spacing.xs,
+  },
+  categoryTile: {
+    width: 88,
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  categoryIconBox: {
+    width: 62,
+    height: 62,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.light.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryIconBoxSelected: {
+    backgroundColor: Colors.light.primary,
+  },
+  categoryTileIcon: {
+    width: 26,
+    height: 26,
+  },
+  categoryTileLabel: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    color: Colors.light.textSecondary,
+  },
+  categoryTileLabelSelected: {
+    color: Colors.light.primary,
+    fontFamily: Fonts.semiBold,
+  },
   selectedFilter: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 19, color: Colors.light.primary },
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15, 23, 42, 0.3)' },
   sheet: { width: '100%', backgroundColor: Colors.light.surface, borderTopLeftRadius: Radius.lg,

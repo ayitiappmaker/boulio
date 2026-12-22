@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import CommunityProfileEditor from '@/components/admin/CommunityProfileEditor';
 import CommunityProfileImage from '@/components/admin/CommunityProfileImage';
+import CommunityProfileGallery from '@/components/admin/CommunityProfileGallery';
 import {
   ActivityIndicator,
   Pressable,
@@ -673,6 +674,17 @@ export default function CommunityOperations() {
                 )
               );
             }}
+          />
+
+          <CommunityProfileGallery
+            key={`gallery-${selected.id}`}
+            profileId={selected.id}
+            disabled={
+              busy ||
+              consentEditing ||
+              publicationAction !== null ||
+              selected.publication_status === 'archived'
+            }
           />
 
           <Text style={styles.status}>

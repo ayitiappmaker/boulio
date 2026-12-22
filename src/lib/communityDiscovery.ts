@@ -3,6 +3,12 @@ export type CommunitySubcategory = 'all' | 'restaurants' | 'home_cooks' | 'cater
   | 'haircuts' | 'beard_care' | 'braiding' | 'nails' | 'makeup' | 'auto_repair' | 'detailing'
   | 'tax_accounting' | 'tax_services' | 'legal' | 'consulting' | 'cleaning' | 'handyman' | 'childcare';
 
+export type CommunityGalleryImage = {
+  id: string;
+  position: number;
+  uri: string;
+};
+
 export type CommunityProfile = {
   id: string;
   name: string;
@@ -13,6 +19,7 @@ export type CommunityProfile = {
   city: string;
   state: string;
   photoUri?: string;
+  galleryImages?: CommunityGalleryImage[];
   businessName?: string;
   serviceArea?: string;
   about?: string;
@@ -92,7 +99,9 @@ export function getCommunityProfileActions(profile: CommunityProfile) {
     call: phone && /^\+?\d{7,15}$/.test(phone) ? `tel:${phone}` : null,
     whatsapp: whatsapp && /^\d{7,15}$/.test(whatsapp) ? `https://wa.me/${whatsapp}` : null,
     website: publicUrl(profile.website),
-    share: publicUrl(profile.shareUrl),
+    share: /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(profile.id)
+      ? `https://boulio.app/community/${profile.id.toLowerCase()}`
+      : null,
   };
 }
 
@@ -113,4 +122,48 @@ export function filterCommunityProfiles(
     (!query || [profile.name, profile.subcategory, profile.description, profile.city, profile.state]
       .some((value) => value.toLocaleLowerCase().includes(query)))
   );
+}
+
+
+export type FeaturedCommunityCity = {
+  key: string;
+  city: string;
+  state: string;
+};
+
+export function getFeaturedCommunityCities(
+  profiles: CommunityProfile[],
+): FeaturedCommunityCity[] {
+  const cities = new Map<string, FeaturedCommunityCity>();
+
+  for (const profile of profiles) {
+    if (profile.publicationStatus !== 'published') continue;
+
+    const city = profile.city.trim();
+    const state = profile.state.trim().toUpperCase();
+
+    if (!city || !state) continue;
+
+    const key = `${city.toLowerCase()}|${state}`;
+
+    if (!cities.has(key)) {
+      cities.set(key, { key, city, state });
+    }
+  }
+
+  return [...cities.values()].sort(
+    (a, b) =>
+      a.city.localeCompare(b.city) ||
+      a.state.localeCompare(b.state)
+  );
+}
+
+export function getFeaturedProfilesByCity(
+  profiles: CommunityProfile[],
+  cityKey: string,
+): CommunityProfile[] {
+  return profiles.filter((profile) =>
+    profile.publicationStatus === 'published' &&
+    `${profile.city.trim().toLowerCase()}|${profile.state.trim().toUpperCase()}` === cityKey
+  ).slice(0, 10);
 }

@@ -71,11 +71,15 @@ test('demo profiles never expose contact or public sharing actions', () => {
     assert.equal(profile.photoUri, undefined);
     assert.equal(profile.website, undefined);
   }
-  const published = { ...profiles[0], publicationStatus: 'published', phone: '+1 812 555 0100',
+  const published = { ...profiles[0], id: '200dd9d9-438e-4aa9-be62-ee47b856a4b9', publicationStatus: 'published', phone: '+1 812 555 0100',
     whatsapp: '18125550100', website: 'https://example.com', shareUrl: 'https://example.com/profile' };
   assert.deepEqual(getCommunityProfileActions(published), {
     call: 'tel:+18125550100', whatsapp: 'https://wa.me/18125550100',
-    website: 'https://example.com', share: 'https://example.com/profile',
+    website: 'https://example.com', share: 'https://boulio.app/community/200dd9d9-438e-4aa9-be62-ee47b856a4b9',
   });
-  assert.equal(getCommunityProfileActions({ ...published, shareUrl: 'javascript:alert(1)' }).share, null);
+  assert.equal(getCommunityProfileActions({ ...published, shareUrl: 'javascript:alert(1)' }).share, 'https://boulio.app/community/200dd9d9-438e-4aa9-be62-ee47b856a4b9');
+  assert.equal(getCommunityProfileActions({ ...published, shareUrl: undefined }).share, 'https://boulio.app/community/200dd9d9-438e-4aa9-be62-ee47b856a4b9');
+  assert.equal(getCommunityProfileActions({ ...published, id: '../invalid' }).share, null);
+  assert.equal(getCommunityProfileActions({ ...published, publicationStatus: 'draft' }).share, null);
+  assert.equal(getCommunityProfileActions({ ...published, publicationStatus: 'archived' }).share, null);
 });

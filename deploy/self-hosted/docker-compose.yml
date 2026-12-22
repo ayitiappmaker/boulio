@@ -172,6 +172,7 @@ services:
       - ../../supabase/functions/admin-fulfillment-action:/home/deno/functions/admin-fulfillment-action:ro
       - ../../supabase/functions/admin-community-action:/home/deno/functions/admin-community-action:ro
       - ../../supabase/functions/community-profile-image:/home/deno/functions/community-profile-image:ro
+      - ../../supabase/functions/community-gallery-image:/home/deno/functions/community-gallery-image:ro
       - ../../supabase/functions/commercial-registration:/home/deno/functions/commercial-registration:ro
       - ../../supabase/functions/commercial-execute-sale:/home/deno/functions/commercial-execute-sale:ro
       - ../../supabase/functions/commercial-reconcile-sale:/home/deno/functions/commercial-reconcile-sale:ro

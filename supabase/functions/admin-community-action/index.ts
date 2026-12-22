@@ -4,7 +4,10 @@ import { validateCommunityImage, MAX_IMAGE_BYTES } from '../_shared/communityIma
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (request: Request) => Promise<Response>): void };
 const actions = new Set(['overview', 'list_profiles', 'get_profile', 'create_profile', 'update_profile',
   'record_consent', 'publish_profile', 'unpublish_profile', 'archive_profile', 'set_activation',
-  'upload_profile_image', 'get_profile_image', 'remove_profile_image']);
+  'upload_profile_image', 'get_profile_image', 'remove_profile_image',
+  'list_gallery_images', 'add_gallery_image', 'get_gallery_image',
+  'replace_gallery_image', 'remove_gallery_image',
+  'reorder_gallery_images']);
 const subcategories: Record<string, readonly string[]> = {
   food: ['restaurants', 'home_cooks', 'catering', 'bakeries'],
   barbers: ['haircuts', 'beard_care'], beauty: ['braiding', 'nails', 'makeup'],
@@ -82,9 +85,46 @@ const write = (method: string, body: unknown) => ({method, body: JSON.stringify(
   headers: {'Prefer': 'return=representation'}});
 
 
+function validateImagePayload(encoded: unknown) {
+  if (
+    typeof encoded !== 'string' ||
+    encoded.length < 4 ||
+    encoded.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 ||
+    encoded.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+  ) {
+    return null;
+  }
+
+  let bytes: Uint8Array;
+
+  try {
+    bytes = Uint8Array.from(
+      atob(encoded),
+      char => char.charCodeAt(0)
+    );
+  } catch {
+    return null;
+  }
+
+  const validated = validateCommunityImage(bytes);
+
+  if (!validated) {
+    return null;
+  }
+
+  return validated;
+}
+
 const MAX_REQUEST_BYTES = 400000;
 
 class RequestTooLarge extends Error {}
+
+class GalleryActionError extends Error {
+  constructor(public readonly code: string) {
+    super(code);
+  }
+}
 
 async function readBoundedBody(req: Request): Promise<unknown> {
   const declared = req.headers.get('content-length');
@@ -160,9 +200,42 @@ export async function handle(req: Request): Promise<Response> {
   const id = body.id;
   if (['get_profile', 'update_profile', 'record_consent', 'publish_profile', 'unpublish_profile', 'archive_profile',
     'upload_profile_image', 'get_profile_image',
-    'remove_profile_image'].includes(action)
+    'remove_profile_image',
+    'list_gallery_images', 'add_gallery_image', 'get_gallery_image',
+    'replace_gallery_image', 'remove_gallery_image',
+    'reorder_gallery_images'].includes(action)
     && (typeof id !== 'string' || !uuid.test(id))) return fail(400, 'INVALID_PROFILE_ID');
   try {
+    if ([
+      'get_gallery_image',
+      'replace_gallery_image',
+      'remove_gallery_image'
+    ].includes(action)) {
+      if (
+        typeof body.image_id !== 'string' ||
+        !uuid.test(body.image_id)
+      ) {
+        return fail(400, 'INVALID_GALLERY_IMAGE_ID');
+      }
+    }
+
+    if (action === 'reorder_gallery_images') {
+      const imageIds = body.image_ids;
+
+      if (
+        !Array.isArray(imageIds) ||
+        imageIds.length > 5 ||
+        imageIds.some(
+          value => typeof value !== 'string' || !uuid.test(value)
+        ) ||
+        new Set(
+          imageIds.map(value => value.toLowerCase())
+        ).size !== imageIds.length
+      ) {
+        return fail(400, 'INVALID_GALLERY_ORDER');
+      }
+    }
+
     if (action === 'overview') {
       const [activation, draft, published, archived] = await Promise.all([
         db('community_activation_controls?singleton=eq.true&select=enabled'),
@@ -200,30 +273,7 @@ export async function handle(req: Request): Promise<Response> {
         return fail(404, 'PROFILE_NOT_FOUND');
       }
 
-      const encoded = body.image_base64;
-
-      if (
-        typeof encoded !== 'string' ||
-        encoded.length < 4 ||
-        encoded.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 ||
-        encoded.length % 4 !== 0 ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
-      ) {
-        return fail(400, 'INVALID_IMAGE');
-      }
-
-      let bytes: Uint8Array;
-
-      try {
-        bytes = Uint8Array.from(
-          atob(encoded),
-          char => char.charCodeAt(0)
-        );
-      } catch {
-        return fail(400, 'INVALID_IMAGE');
-      }
-
-      const validated = validateCommunityImage(bytes);
+      const validated = validateImagePayload(body.image_base64);
 
       if (!validated) {
         return fail(400, 'INVALID_IMAGE');
@@ -332,6 +382,163 @@ export async function handle(req: Request): Promise<Response> {
       });
     }
 
+    if ([
+      'list_gallery_images',
+      'add_gallery_image',
+      'get_gallery_image',
+      'replace_gallery_image',
+      'remove_gallery_image',
+      'reorder_gallery_images'
+    ].includes(action)) {
+      const profileId = id as string;
+      const profile = await readProfile(profileId);
+
+      if (!profile) {
+        return fail(404, 'PROFILE_NOT_FOUND');
+      }
+
+      const galleryResponse = (data: unknown) =>
+        Response.json(data, {
+          status: 200,
+          headers: {
+            ...cors,
+            'Cache-Control': 'private, no-store'
+          }
+        });
+
+      const galleryRpc = async (
+        name: string,
+        params: Record<string, unknown>
+      ) => {
+        const result = await fetch(
+          `${base}/rest/v1/rpc/${name}`,
+          {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify(params),
+            signal: AbortSignal.timeout(8000)
+          }
+        );
+
+        if (!result.ok) {
+          const error = await result.json().catch(() => null);
+
+          if (error?.code === 'P0001') {
+            const knownErrors: Record<string, string> = {
+              'Gallery image limit reached':
+                'GALLERY_LIMIT_REACHED',
+              'Community profile not found or archived':
+                'PROFILE_ARCHIVED',
+              'Gallery image not found':
+                'GALLERY_IMAGE_NOT_FOUND',
+              'Invalid gallery ordering':
+                'INVALID_GALLERY_ORDER',
+              'Invalid gallery image identifiers':
+                'INVALID_GALLERY_ORDER'
+            };
+
+            const code = knownErrors[error.message];
+
+            if (typeof code === 'string') {
+              throw new GalleryActionError(code);
+            }
+          }
+
+          throw new Error('Gallery database unavailable');
+        }
+
+        if (result.status === 204) return null;
+
+        return await result.json();
+      };
+
+      const readGallery = () =>
+        galleryRpc('community_get_admin_gallery', {
+          p_profile_id: profileId
+        });
+
+      if (action === 'list_gallery_images') {
+        return galleryResponse({
+          ok: true,
+          images: await readGallery()
+        });
+      }
+
+      if (action === 'get_gallery_image') {
+        const imageId = body.image_id as string;
+
+        const rows = await db(
+          `community_profile_gallery_images?profile_id=eq.${profileId}` +
+          `&id=eq.${imageId}` +
+          '&select=image_data,content_type'
+        ) as {
+          image_data: string;
+          content_type: string;
+        }[];
+
+        if (!rows.length) {
+          return fail(404, 'GALLERY_IMAGE_NOT_FOUND');
+        }
+
+        return galleryResponse({
+          ok: true,
+          image: rows[0]
+        });
+      }
+
+      if (profile.publication_status === 'archived') {
+        return fail(409, 'PROFILE_ARCHIVED');
+      }
+
+      if (
+        action === 'add_gallery_image' ||
+        action === 'replace_gallery_image'
+      ) {
+        const validated = validateImagePayload(body.image_base64);
+
+        if (!validated) {
+          return fail(400, 'INVALID_IMAGE');
+        }
+
+        const hex = Array.from(
+          validated.bytes,
+          byte => byte.toString(16).padStart(2, '0')
+        ).join('');
+
+        if (action === 'add_gallery_image') {
+          await galleryRpc('community_add_gallery_image', {
+            p_profile_id: profileId,
+            p_image_data: '\\x' + hex
+          });
+        } else {
+          await galleryRpc('community_replace_gallery_image', {
+            p_profile_id: profileId,
+            p_image_id: body.image_id,
+            p_image_data: '\\x' + hex
+          });
+        }
+      }
+
+      if (action === 'remove_gallery_image') {
+        await galleryRpc('community_remove_gallery_image', {
+          p_profile_id: profileId,
+          p_image_id: body.image_id
+        });
+      }
+
+      if (action === 'reorder_gallery_images') {
+        await galleryRpc('community_reorder_gallery_images', {
+          p_profile_id: profileId,
+          p_image_ids: body.image_ids
+        });
+      }
+
+      return galleryResponse({
+        ok: true,
+        images: await readGallery()
+      });
+    }
+
     if (action === 'record_consent') {
       if (!str(body.consent_record, 1000) || typeof body.public_display_consent !== 'boolean' ||
           typeof body.consented_at !== 'string' || !Number.isFinite(Date.parse(body.consented_at))) return fail(400, 'INVALID_CONSENT');
@@ -364,7 +571,20 @@ export async function handle(req: Request): Promise<Response> {
     const rows = await db('community_activation_controls?singleton=eq.true', write('PATCH', {enabled: body.enabled}));
     if (!(rows as unknown[]).length) return fail(503, 'ACTIVATION_UNAVAILABLE');
     return response(200, {ok: true, enabled: body.enabled});
-  } catch { return fail(503, 'COMMUNITY_ADMIN_UNAVAILABLE'); }
+  } catch (error) {
+    if (error instanceof GalleryActionError) {
+      const statuses: Record<string, number> = {
+        GALLERY_LIMIT_REACHED: 409,
+        PROFILE_ARCHIVED: 409,
+        GALLERY_IMAGE_NOT_FOUND: 404,
+        INVALID_GALLERY_ORDER: 400
+      };
+
+      return fail(statuses[error.code] ?? 503, error.code);
+    }
+
+    return fail(503, 'COMMUNITY_ADMIN_UNAVAILABLE');
+  }
 }
 
 if ((import.meta as ImportMeta & {main?: boolean}).main) Deno.serve(handle);

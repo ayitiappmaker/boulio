@@ -59,3 +59,66 @@ files, including the retained LICENSE and VERSION files.
 - Archived-image public access returns HTTP 404.
 - Sandbox SQL reapplication.
 - Community activation restored to disabled.
+
+
+## Community gallery configuration
+
+Apply migrations 000084 through 000087 in order.
+
+Gallery limits:
+
+- Maximum five additional images per profile.
+- JPEG only after image sanitization.
+- Maximum 256000 bytes per image.
+- Separate storage from the main profile image.
+
+Additional required function directory:
+
+    supabase/functions/community-gallery-image
+
+Mount it read-only at:
+
+    /home/deno/functions/community-gallery-image
+
+Create the destination directory before mounting into
+the read-only runtime parent.
+
+Gallery delivery URLs are derived from image identifiers.
+No additional sandbox URL support SQL is required.
+
+## Sandbox runtime isolation
+
+The sandbox Compose override must preserve:
+
+- Functions container: boulio-sandbox-functions
+- Backend network: boulio-sandbox-backend
+- Deno cache volume: boulio-sandbox-deno-cache
+
+Use the boulio-sandbox Compose project and .env.sandbox.
+Recreate only the functions service when updating mounts.
+
+## Gallery sandbox validation
+
+- Five-image limit and concurrent upload protection.
+- Upload, replacement, removal and atomic reordering.
+- Cross-profile mutation protection.
+- Archived-profile mutation protection.
+- Activation and publication-controlled public access.
+- Consent-controlled public access.
+- Public JPEG delivery through the gateway.
+- Administrator gallery management in the browser.
+- Public carousel and full-screen image viewer.
+
+## Current sandbox activation
+
+Community activation is temporarily enabled for visual
+acceptance testing.
+
+The Ramsha Corp test profile contains synthetic gallery
+images under sandbox-only publication authorization.
+
+Remove synthetic gallery data and restore the intended
+sandbox activation state when acceptance testing ends.
+
+This authorization does not permit production activation.
+Native mobile validation remains pending.

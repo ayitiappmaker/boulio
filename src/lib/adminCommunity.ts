@@ -64,6 +64,14 @@ export type CommunityAdminImage = {
   content_type: 'image/jpeg';
 };
 
+export type CommunityAdminGalleryImage = {
+  image_id: string;
+  position: number;
+  content_type: 'image/jpeg';
+  created_at: string;
+  updated_at: string;
+};
+
 export type CommunityAdminConsent = {
   profile_id: string;
   consent_record: string;
@@ -112,6 +120,17 @@ export type CommunityAdminRequest =
   | { action: 'upload_profile_image'; id: string; image_base64: string }
   | { action: 'get_profile_image'; id: string }
   | { action: 'remove_profile_image'; id: string }
+  | { action: 'list_gallery_images'; id: string }
+  | { action: 'add_gallery_image'; id: string; image_base64: string }
+  | { action: 'get_gallery_image'; id: string; image_id: string }
+  | {
+      action: 'replace_gallery_image';
+      id: string;
+      image_id: string;
+      image_base64: string;
+    }
+  | { action: 'remove_gallery_image'; id: string; image_id: string }
+  | { action: 'reorder_gallery_images'; id: string; image_ids: string[] }
   | { action: 'set_activation'; enabled: boolean };
 
 const error = (
@@ -150,6 +169,43 @@ function isConsent(value: unknown): boolean {
     && typeof value.consent_record === 'string'
     && typeof value.consented_at === 'string'
     && typeof value.public_display_consent === 'boolean';
+}
+
+function isGalleryList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > 5) {
+    return false;
+  }
+
+  const ids = new Set<string>();
+  const positions = new Set<number>();
+
+  for (const image of value) {
+    if (
+      !isObject(image) ||
+      typeof image.image_id !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(image.image_id) ||
+      typeof image.position !== 'number' ||
+      !Number.isInteger(image.position) ||
+      image.position < 1 ||
+      image.position > 5 ||
+      image.content_type !== 'image/jpeg' ||
+      typeof image.created_at !== 'string' ||
+      typeof image.updated_at !== 'string'
+    ) {
+      return false;
+    }
+
+    const id = image.image_id.toLowerCase();
+
+    if (ids.has(id) || positions.has(image.position)) {
+      return false;
+    }
+
+    ids.add(id);
+    positions.add(image.position);
+  }
+
+  return true;
 }
 
 function validResponse(
@@ -193,6 +249,23 @@ function validResponse(
         && image.image_data.length <= 512002
         && /^\\x(?:[0-9a-fA-F]{2})+$/.test(image.image_data);
     }
+    case 'list_gallery_images':
+    case 'add_gallery_image':
+    case 'replace_gallery_image':
+    case 'remove_gallery_image':
+    case 'reorder_gallery_images':
+      return isGalleryList(payload.images);
+
+    case 'get_gallery_image': {
+      const image = payload.image;
+
+      return isObject(image)
+        && image.content_type === 'image/jpeg'
+        && typeof image.image_data === 'string'
+        && image.image_data.length <= 512002
+        && /^\\x(?:[0-9a-fA-F]{2})+$/.test(image.image_data);
+    }
+
     case 'record_consent':
       return isConsent(payload.consent);
     case 'set_activation':
@@ -375,5 +448,69 @@ export function removeAdminCommunityProfileImage(id: string) {
   return sendRequest<{ profile: CommunityAdminProfile }>({
     action: 'remove_profile_image',
     id,
+  });
+}
+
+export function listAdminCommunityGalleryImages(id: string) {
+  return sendRequest<{ images: CommunityAdminGalleryImage[] }>({
+    action: 'list_gallery_images',
+    id,
+  });
+}
+
+export function addAdminCommunityGalleryImage(
+  id: string,
+  imageBase64: string
+) {
+  return sendRequest<{ images: CommunityAdminGalleryImage[] }>({
+    action: 'add_gallery_image',
+    id,
+    image_base64: imageBase64,
+  });
+}
+
+export function getAdminCommunityGalleryImage(
+  id: string,
+  imageId: string
+) {
+  return sendRequest<{ image: CommunityAdminImage }>({
+    action: 'get_gallery_image',
+    id,
+    image_id: imageId,
+  });
+}
+
+export function replaceAdminCommunityGalleryImage(
+  id: string,
+  imageId: string,
+  imageBase64: string
+) {
+  return sendRequest<{ images: CommunityAdminGalleryImage[] }>({
+    action: 'replace_gallery_image',
+    id,
+    image_id: imageId,
+    image_base64: imageBase64,
+  });
+}
+
+export function removeAdminCommunityGalleryImage(
+  id: string,
+  imageId: string
+) {
+  return sendRequest<{ images: CommunityAdminGalleryImage[] }>({
+    action: 'remove_gallery_image',
+    id,
+    image_id: imageId,
+  });
+}
+
+export function reorderAdminCommunityGalleryImages(
+  id: string,
+  imageIds: string[]
+) {
+  return sendRequest<{ images: CommunityAdminGalleryImage[] }>({
+    action: 'reorder_gallery_images',
+    id,
+    image_ids: imageIds,
   });
 }

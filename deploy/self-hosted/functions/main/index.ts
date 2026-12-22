@@ -101,6 +101,10 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'SUPABASE_URL',
     'SUPABASE_SERVICE_ROLE_KEY',
   ],
+  'community-gallery-image': [
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
+  ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,
     // Read-only Stripe refund verification for reconcile_refund. Never creates refunds.
@@ -444,7 +448,17 @@ Deno.serve({ onError }, async (req: Request) => {
     service_name === 'community-profile-image' &&
     /^\/community-profile-image\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pathname)
 
-  if (req.method !== 'OPTIONS' && VERIFY_JWT && !isPublicProfileImage) {
+  const isPublicGalleryImage =
+    req.method === 'GET' &&
+    service_name === 'community-gallery-image' &&
+    /^\/community-gallery-image\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pathname)
+
+  if (
+    req.method !== 'OPTIONS' &&
+    VERIFY_JWT &&
+    !isPublicProfileImage &&
+    !isPublicGalleryImage
+  ) {
     const token = getAuthToken(req)
     if (typeof token !== 'string') {
       return logResponse(getAuthErrorResponse(token))

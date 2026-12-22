@@ -29,6 +29,11 @@ type CommunityCopy = {
     back: string; about: string; services: string; serviceArea: string; languages: string;
     call: string; whatsapp: string; share: string; website: string; independentNotice: string;
     report: string; reportUnavailable: string; missingTitle: string; missingDetail: string;
+    gallery: string;
+    galleryImage: string;
+    galleryPrevious: string;
+    galleryNext: string;
+    galleryUnavailable: string;
     languageNames: Record<LanguageCode, string>;
   };
 };
@@ -41,7 +46,7 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
     loading: 'Pwofil yo ap chaje…', loadError: 'Nou pa ka chaje pwofil yo kounye a.',
     emptyDetail: 'Eseye yon lòt vil, kategori oswa rechèch.', clearFilters: 'Efase filtè yo', close: 'Fèmen',
     featured: 'Pwofil kominote a',
-    categories: { all: 'Tout', food: 'Manje ak traiteur', barbers: 'Babye', beauty: 'Bote',
+    categories: { all: 'Tout', food: 'Manje ak traiteur', barbers: 'Kwafè', beauty: 'Bote',
       automotive: 'Otomobil', professional: 'Sèvis pwofesyonèl', other: 'Lòt sèvis' },
     filters: 'Filtè', categoryLabel: 'Kategori', subcategoryLabel: 'Soukategori',
     reset: 'Reyajiste', showResults: 'Montre rezilta yo',
@@ -57,7 +62,10 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
       'demo-mechanic': { name: 'Mekanisyen endepandan', subcategory: 'Reparasyon machin', description: 'Antretyen ak reparasyon machin.', services: [{ name: 'Antretyen machin' }, { name: 'Reparasyon machin' }] },
       'demo-braider': { name: 'Trezè cheve', subcategory: 'Tresi', description: 'Sèvis tresi sou randevou.', services: [{ name: 'Tresi cheve' }] },
     },
-    profile: { back: 'Tounen', about: 'Konsènan', services: 'Sèvis yo', serviceArea: 'Zòn sèvis',
+    profile: { back: 'Tounen', about: 'Sou nou', services: 'Sèvis nou yo', serviceArea: 'Zòn sèvis',
+      gallery: 'Foto pwodwi ak sèvis', galleryImage: 'Foto',
+      galleryUnavailable: 'Foto a pa disponib.',
+      galleryPrevious: 'Foto anvan an', galleryNext: 'Foto apre a',
       languages: 'Lang yo pale', call: 'Rele', whatsapp: 'WhatsApp', share: 'Pataje', website: 'Sit entènèt',
       independentNotice: 'Pwofil endepandan. Boulio pa bay sèvis sa yo.', report: 'Rapòte pwofil sa a',
       reportUnavailable: 'Rapò yo poko disponib.',
@@ -88,6 +96,9 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
       'demo-braider': { name: 'Hair braider', subcategory: 'Braiding', description: 'Hair braiding by appointment.', services: [{ name: 'Hair braiding' }] },
     },
     profile: { back: 'Back', about: 'About', services: 'Services offered', serviceArea: 'Service area',
+      gallery: 'Product & Service Photos', galleryImage: 'Photo',
+      galleryUnavailable: 'Photo unavailable.',
+      galleryPrevious: 'Previous photo', galleryNext: 'Next photo',
       languages: 'Languages spoken', call: 'Call', whatsapp: 'WhatsApp', share: 'Share', website: 'Website',
       independentNotice: 'Independent profile. Boulio does not provide these services.', report: 'Report profile',
       reportUnavailable: 'Reporting is not available yet.',
@@ -118,6 +129,9 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
       'demo-braider': { name: 'Tresseuse', subcategory: 'Tresses', description: 'Coiffure tressée sur rendez-vous.', services: [{ name: 'Tresses' }] },
     },
     profile: { back: 'Retour', about: 'À propos', services: 'Services proposés', serviceArea: 'Zone desservie',
+      gallery: 'Photos des produits et services', galleryImage: 'Photo',
+      galleryUnavailable: 'Photo indisponible.',
+      galleryPrevious: 'Photo précédente', galleryNext: 'Photo suivante',
       languages: 'Langues parlées', call: 'Appeler', whatsapp: 'WhatsApp', share: 'Partager', website: 'Site web',
       independentNotice: 'Profil indépendant. Boulio ne fournit pas ces services.', report: 'Signaler ce profil',
       reportUnavailable: 'Le signalement n’est pas encore disponible.',
@@ -148,6 +162,9 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
       'demo-braider': { name: 'Trenzadora', subcategory: 'Trenzas', description: 'Trenzado de cabello con cita.', services: [{ name: 'Trenzado de cabello' }] },
     },
     profile: { back: 'Volver', about: 'Acerca de', services: 'Servicios ofrecidos', serviceArea: 'Área de servicio',
+      gallery: 'Fotos de productos y servicios', galleryImage: 'Foto',
+      galleryUnavailable: 'Foto no disponible.',
+      galleryPrevious: 'Foto anterior', galleryNext: 'Foto siguiente',
       languages: 'Idiomas', call: 'Llamar', whatsapp: 'WhatsApp', share: 'Compartir', website: 'Sitio web',
       independentNotice: 'Perfil independiente. Boulio no presta estos servicios.', report: 'Reportar perfil',
       reportUnavailable: 'Los reportes aún no están disponibles.',
@@ -178,6 +195,9 @@ export const communityCopy: Record<LanguageCode, CommunityCopy> = {
       'demo-braider': { name: 'Trancista', subcategory: 'Tranças', description: 'Tranças com agendamento.', services: [{ name: 'Tranças' }] },
     },
     profile: { back: 'Voltar', about: 'Sobre', services: 'Serviços oferecidos', serviceArea: 'Área de atendimento',
+      gallery: 'Fotos de produtos e serviços', galleryImage: 'Foto',
+      galleryUnavailable: 'Foto indisponível.',
+      galleryPrevious: 'Foto anterior', galleryNext: 'Próxima foto',
       languages: 'Idiomas falados', call: 'Ligar', whatsapp: 'WhatsApp', share: 'Compartilhar', website: 'Site',
       independentNotice: 'Perfil independente. O Boulio não oferece esses serviços.', report: 'Denunciar perfil',
       reportUnavailable: 'Denúncias ainda não estão disponíveis.',

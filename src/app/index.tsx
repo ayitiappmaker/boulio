@@ -4,15 +4,18 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 
 import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
-import { CommunityProfileCard } from '@/components/CommunityProfileCard';
+import { FeaturedCommunityCard } from '@/components/FeaturedCommunityCard';
 import { HomeLotteryPreview } from '@/components/HomeLotteryPreview';
 import { trackAnalyticsEvent } from '@/lib/analytics';
 import { getCurrentSession } from '@/lib/auth';
 import { communityCopy } from '@/lib/communityCopy';
-import { getPublishedFeaturedProfiles } from '@/lib/communityDiscovery';
+import {
+  getFeaturedCommunityCities,
+  getFeaturedProfilesByCity,
+} from '@/lib/communityDiscovery';
 import { useCommunityAccess } from '@/lib/communityAccess';
 import { fetchLotteryResultsFeed, getDrawDate, type PublicLotteryResult } from '@/lib/publicData';
-import { selectHomeLotteryResults } from '@/lib/homeLotteryPreview';
+import { selectLatestHomeLotteryDraw } from '@/lib/homeLotteryPreview';
 import { listPublishedCommunityProfiles } from '@/lib/communityData';
 import type { CommunityProfile } from '@/lib/communityDiscovery';
 import { type LanguageCode, t, useLanguage } from '@/lib/i18n';
@@ -41,9 +44,9 @@ const homeCopy: Record<
   }
 > = {
   ht: {
-    greeting: 'Byenveni!',
+    greeting: 'Bonjou!',
     returningGreeting: 'Byenveni ankò!',
-    instruction: 'Kisa ou vle fè jodi a?',
+    instruction: 'Kominote Ayisyen an nan yon sèl aplikasyon.',
     returningInstruction: 'Kontinye voye minit byen vit.',
     savedTitle: 'Moun mwen deja voye yo',
     seeAll: 'Wè tout',
@@ -67,9 +70,9 @@ const homeCopy: Record<
     },
   },
   en: {
-    greeting: 'Welcome!',
+    greeting: 'Hello!',
     returningGreeting: 'Welcome back!',
-    instruction: 'What would you like to do today?',
+    instruction: 'The Haitian community in one app.',
     returningInstruction: 'Continue sending minutes quickly.',
     savedTitle: 'People you already send to',
     seeAll: 'See all',
@@ -93,9 +96,9 @@ const homeCopy: Record<
     },
   },
   fr: {
-    greeting: 'Bienvenue !',
+    greeting: 'Bonjour !',
     returningGreeting: 'Bon retour !',
-    instruction: 'Que souhaitez-vous faire aujourd’hui ?',
+    instruction: 'La communauté haïtienne dans une seule application.',
     returningInstruction: 'Continuez à envoyer des minutes rapidement.',
     savedTitle: 'Les personnes à qui vous envoyez déjà',
     seeAll: 'Voir tout',
@@ -119,9 +122,9 @@ const homeCopy: Record<
     },
   },
   es: {
-    greeting: '¡Te damos la bienvenida!',
+    greeting: '¡Hola!',
     returningGreeting: '¡Qué bueno tenerte de vuelta!',
-    instruction: '¿Qué quieres hacer hoy?',
+    instruction: 'La comunidad haitiana en una sola aplicación.',
     returningInstruction: 'Sigue enviando minutos rápidamente.',
     savedTitle: 'Personas a las que ya envías',
     seeAll: 'Ver todo',
@@ -145,9 +148,9 @@ const homeCopy: Record<
     },
   },
   pt: {
-    greeting: 'Boas-vindas!',
+    greeting: 'Olá!',
     returningGreeting: 'Que bom ter você de volta!',
-    instruction: 'O que você quer fazer hoje?',
+    instruction: 'A comunidade haitiana em um só aplicativo.',
     returningInstruction: 'Continue enviando minutos rapidamente.',
     savedTitle: 'Pessoas para quem você já envia',
     seeAll: 'Ver tudo',
@@ -172,6 +175,14 @@ const homeCopy: Record<
   },
 };
 
+const featuredHeading: Record<LanguageCode, (city: string) => string> = {
+  ht: (city) => `Sa k nan ${city}?`,
+  en: (city) => `What's in ${city}?`,
+  fr: (city) => `Quoi découvrir à ${city} ?`,
+  es: (city) => `¿Qué hay en ${city}?`,
+  pt: (city) => `O que tem em ${city}?`,
+};
+
 export default function HomeScreen() {
   const router = useRouter();
   const communityAccess = useCommunityAccess();
@@ -184,7 +195,15 @@ export default function HomeScreen() {
   const visibleRecipients = savedRecipients;
   const hasSavedRecipients = !savedRecipientsLoading && !savedRecipientsError && visibleRecipients.length > 0;
   const destinations: HomeDestination[] = communityAccess === 'allowed' ? ['airtime', 'results', 'community'] : ['airtime', 'results'];
-  const featuredProfiles = getPublishedFeaturedProfiles(communityProfiles);
+  const [selectedCityKey, setSelectedCityKey] = useState('');
+  const featuredCities = getFeaturedCommunityCities(communityProfiles);
+  const selectedCity =
+    featuredCities.find((city) => city.key === selectedCityKey) ??
+    featuredCities[0];
+
+  const featuredProfiles = selectedCity
+    ? getFeaturedProfilesByCity(communityProfiles, selectedCity.key)
+    : [];
 
   const [lotteryPreview, setLotteryPreview] = useState<PublicLotteryResult[]>([]);
 
@@ -200,21 +219,62 @@ export default function HomeScreen() {
         const date = getDrawDate();
         const feed = await fetchLotteryResultsFeed({}, date);
 
-        if (active) {
-          setLotteryPreview(
-            feed.unavailableReason || date !== getDrawDate()
-              ? []
-              : selectHomeLotteryResults(feed.results, date)
-          );
+        if (!active || date !== getDrawDate()) return;
+
+        // Preserve the last verified preview on source failure.
+        if (feed.unavailableReason) return;
+
+        const latest = selectLatestHomeLotteryDraw(
+          feed.results,
+          date
+        );
+
+        if (latest.length > 0) {
+          setLotteryPreview(latest);
+          return;
         }
+
+        // Use yesterday's verified results until today's
+        // first eligible draw becomes available.
+        const previousDate = new Date(
+          `${date}T00:00:00Z`
+        );
+        previousDate.setUTCDate(
+          previousDate.getUTCDate() - 1
+        );
+        const yesterday = previousDate
+          .toISOString()
+          .slice(0, 10);
+
+        const previousFeed = await fetchLotteryResultsFeed(
+          {},
+          yesterday
+        );
+
+        if (!active || date !== getDrawDate()) return;
+
+        if (previousFeed.unavailableReason) {
+          // Today's successful response contained no
+          // eligible results. Do not retain today's group.
+          setLotteryPreview((current) =>
+            current[0]?.date === yesterday ? current : []
+          );
+          return;
+        }
+
+        setLotteryPreview(
+          selectLatestHomeLotteryDraw(
+            previousFeed.results,
+            yesterday
+          )
+        );
       } catch {
-        if (active) setLotteryPreview([]);
+        // Preserve the last known preview on transient errors.
       } finally {
         loading = false;
       }
     };
 
-    setLotteryPreview([]);
     void refresh();
     const timer = setInterval(() => { void refresh(); }, 60_000);
 
@@ -279,10 +339,10 @@ export default function HomeScreen() {
       <View style={styles.content}>
         <View style={styles.intro}>
           <Text accessibilityRole="header" style={styles.greeting}>
-            {hasSavedRecipients ? copy.returningGreeting : copy.greeting}
+            {copy.greeting}
           </Text>
           <Text style={styles.instruction}>
-            {hasSavedRecipients ? copy.returningInstruction : copy.instruction}
+            {copy.instruction}
           </Text>
         </View>
 
@@ -357,37 +417,66 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        <View style={styles.destinationList}>
-          {destinations.map((destination) => (
-            <DestinationCard
-              key={destination}
-              {...copy.destinations[destination]}
-              icon={serviceIcons[destination]}
-              onPress={() => {
-                if (destination === 'airtime') {
-                  trackAnalyticsEvent('home_phone_credit_clicked');
-                  router.push({ pathname: '/topup', params: { mode: 'airtime' } });
-                  return;
-                }
-                if (destination === 'community') {
-                  router.push('/community');
-                  return;
-                }
-                router.push('/results');
-              }}
-            />
-          ))}
-        </View>
-        {communityAccess === 'allowed' && featuredProfiles.length > 0 ? (
+        {communityAccess === 'allowed' && selectedCity ? (
           <View style={styles.featuredSection}>
-            <Text style={styles.savedTitle}>{communityCopy[language].featured}</Text>
-            {featuredProfiles.map((profile) => (
-              <CommunityProfileCard key={profile.id} profile={{ ...profile, subcategory: communityCopy[language].subcategories[profile.subcategoryKey] }}
-                category={communityCopy[language].categories[profile.category]}
-                demoLabel={communityCopy[language].demoBadge} onPress={() => router.push({
-                  pathname: '/community/[id]', params: { id: profile.id },
-                })} />
-            ))}
+            <View style={styles.featuredHeader}>
+              <Text accessibilityRole="header" style={styles.featuredTitle}>
+                {featuredHeading[language](selectedCity.city)}
+              </Text>
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push('/community')}
+                style={styles.seeAllButton}>
+                <Text style={styles.seeAllText}>{copy.seeAll}</Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.cityList}>
+              {featuredCities.map((city) => {
+                const selected = city.key === selectedCity.key;
+
+                return (
+                  <Pressable
+                    key={city.key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setSelectedCityKey(city.key)}
+                    style={[
+                      styles.cityChip,
+                      selected && styles.cityChipSelected,
+                    ]}>
+                    <Text style={[
+                      styles.cityChipText,
+                      selected && styles.cityChipTextSelected,
+                    ]}>
+                      {city.city}, {city.state}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <ScrollView
+              key={selectedCity.key}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.featuredCards}>
+              {featuredProfiles.map((profile) => (
+                <FeaturedCommunityCard
+                  key={profile.id}
+                  profile={profile}
+                  category={communityCopy[language].subcategories[profile.subcategoryKey]}
+                  onPress={() => router.push({
+                    pathname: '/community/[id]',
+                    params: { id: profile.id },
+                  })}
+                />
+              ))}
+            </ScrollView>
           </View>
         ) : null}
       </View>
@@ -466,7 +555,52 @@ const styles = StyleSheet.create({
   savedSection: {
     gap: Spacing.md,
   },
-  featuredSection: { gap: Spacing.sm },
+  featuredSection: {
+    gap: Spacing.md,
+    marginTop: Spacing.sm,
+  },
+  featuredHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  featuredTitle: {
+    flex: 1,
+    fontFamily: Fonts.semiBold,
+    fontSize: 20,
+    lineHeight: 27,
+    color: Colors.light.text,
+  },
+  cityList: {
+    gap: Spacing.sm,
+    paddingRight: Spacing.xs,
+  },
+  cityChip: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.round,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  cityChipSelected: {
+    backgroundColor: Colors.light.primary,
+    borderColor: Colors.light.primary,
+  },
+  cityChipText: {
+    fontFamily: Fonts.medium,
+    fontSize: 13,
+    color: Colors.light.text,
+  },
+  cityChipTextSelected: {
+    color: '#FFFFFF',
+  },
+  featuredCards: {
+    gap: Spacing.sm,
+    paddingRight: Spacing.xs,
+  },
   savedHeader: {
     flexDirection: 'row',
     alignItems: 'center',

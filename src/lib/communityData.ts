@@ -1,11 +1,12 @@
-import { supabase } from './supabase';
-import { communityCategories, communitySubcategories, type CommunityProfile } from './communityDiscovery';
+import { supabase, supabaseUrl } from './supabase';
+import { communityCategories, communitySubcategories, type CommunityProfile, type CommunityGalleryImage } from './communityDiscovery';
 
 const columns = 'id,professional_name,business_name,photo_url,category,subcategory,city,state,service_description,service_area,about,services,languages_spoken,phone_number,whatsapp_number,website_url,share_url,publication_status';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type CommunityReadClient = {
   from(table: string): any;
+  rpc?(name: string, args: { p_profile_id: string }): any;
 };
 
 export function mapCommunityProfile(row: any): CommunityProfile | null {
@@ -37,10 +38,82 @@ export async function listPublishedCommunityProfiles(client: CommunityReadClient
   return (data ?? []).map(mapCommunityProfile).filter((profile: CommunityProfile | null): profile is CommunityProfile => !!profile);
 }
 
+export async function getPublishedCommunityGallery(
+  id: string,
+  client: CommunityReadClient | null = supabase,
+  baseUrl: string | undefined | null = supabaseUrl,
+): Promise<CommunityGalleryImage[]> {
+  if (!uuid.test(id) || !client?.rpc || !baseUrl) return [];
+
+  try {
+    const base = new URL(baseUrl);
+
+    if (
+      base.protocol !== 'https:' &&
+      !(base.protocol === 'http:' &&
+        ['localhost', '127.0.0.1'].includes(base.hostname))
+    ) return [];
+
+    if (base.username || base.password || base.search || base.hash) {
+      return [];
+    }
+
+    const { data, error } = await client.rpc(
+      'community_get_public_gallery',
+      { p_profile_id: id }
+    );
+
+    if (error || !Array.isArray(data) || data.length > 5) {
+      return [];
+    }
+
+    const images: CommunityGalleryImage[] = [];
+    const ids = new Set<string>();
+    const positions = new Set<number>();
+
+    for (const row of data) {
+      if (
+        typeof row?.image_id !== 'string' ||
+        !uuid.test(row.image_id) ||
+        !Number.isInteger(row.position) ||
+        row.position < 1 ||
+        row.position > 5
+      ) return [];
+
+      const imageId = row.image_id.toLowerCase();
+
+      if (ids.has(imageId) || positions.has(row.position)) {
+        return [];
+      }
+
+      ids.add(imageId);
+      positions.add(row.position);
+
+      images.push({
+        id: imageId,
+        position: row.position,
+        uri: baseUrl.replace(/\/+$/, '') +
+          '/functions/v1/community-gallery-image/' + imageId,
+      });
+    }
+
+    return images.sort((a, b) => a.position - b.position);
+  } catch {
+    return [];
+  }
+}
+
 export async function getPublishedCommunityProfile(id: string, client: CommunityReadClient | null = supabase): Promise<CommunityProfile | null> {
   if (!uuid.test(id) || !client) return null;
   const { data, error } = await client.from('community_profiles').select(columns)
     .eq('id', id).eq('publication_status', 'published').maybeSingle();
   if (error) throw new Error('community_unavailable');
-  return mapCommunityProfile(data);
+  const profile = mapCommunityProfile(data);
+
+  if (!profile) return null;
+
+  return {
+    ...profile,
+    galleryImages: await getPublishedCommunityGallery(id, client),
+  };
 }

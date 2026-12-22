@@ -11,7 +11,7 @@ registerHooks({
   },
 });
 
-const { selectHomeLotteryResults } =
+const { selectHomeLotteryResults, selectLatestHomeLotteryDraw } =
   await import('../src/lib/homeLotteryPreview.ts');
 
 const date = '2026-12-21';
@@ -67,4 +67,74 @@ test('sorts newest published results first', () => {
 
 test('returns no preview when results are unavailable', () => {
   assert.deepEqual(selectHomeLotteryResults([], date), []);
+});
+
+
+const pick4 = {
+  ...valid,
+  game: 'Pick 4',
+  winningNumbers: ['0', '1', '9', '3'],
+};
+
+test('groups matching Pick 3 and Pick 4 results', () => {
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([pick4, valid], date),
+    [valid, pick4],
+  );
+});
+
+test('never combines results from different states', () => {
+  const other = { ...pick4, state: 'New York' };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([valid, other], date),
+    [valid],
+  );
+});
+
+test('never combines different draw sessions', () => {
+  const other = { ...pick4, draw: 'Evening' };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([valid, other], date),
+    [valid],
+  );
+});
+
+test('selects the latest published eligible group', () => {
+  const newer = {
+    ...pick4,
+    state: 'Georgia',
+    draw: 'Evening',
+    publishedAt: `${date}T23:00:00Z`,
+  };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([valid, pick4, newer], date),
+    [newer],
+  );
+});
+
+test('selects the newest eligible record per game', () => {
+  const newer = {
+    ...valid,
+    winningNumbers: ['0', '8', '2'],
+    publishedAt: `${date}T19:00:00Z`,
+  };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([valid, pick4, newer], date),
+    [newer, pick4],
+  );
+});
+
+test('excludes unverified companion results', () => {
+  const unverified = { ...pick4, trustStatus: 'sample' };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([valid, unverified], date),
+    [valid],
+  );
+});
+
+test('returns no group when results are unavailable', () => {
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([], date),
+    [],
+  );
 });
