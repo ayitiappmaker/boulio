@@ -11,6 +11,7 @@ import { t, useLanguage } from '@/lib/i18n';
 import { isPasswordLongEnough } from '@/lib/passwordPolicy';
 import { getCurrentSession } from '@/lib/auth';
 import { getRegistrationDraft } from '@/lib/commercialRegistrationDraft';
+import { getAgentInvitationToken } from '@/lib/commercialAgentInvitationIntent';
 import {
   setCommercialCallbackPresentation,
 } from '@/lib/commercialCallbackPresentation';
@@ -186,6 +187,10 @@ export default function AuthCallbackScreen() {
   };
 
   const continueAfterAuthentication = async () => {
+    if (Platform.OS === 'web' && view.state === 'verified' && getAgentInvitationToken()) {
+      router.replace('/login');
+      return;
+    }
     if (isCommercial && view.state === 'password-saved') {
       await clearCommercialRecoveryIntent();
       router.replace('/business');
