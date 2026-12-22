@@ -172,6 +172,29 @@ export type CommercialAgent = {
   created_at: string;
 };
 
+export async function setCommercialAgentStatus(
+  accountId: string,
+  agentId: string,
+  status: 'active' | 'suspended',
+): Promise<'active' | 'suspended'> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  const { data, error } = await supabase.rpc(
+    'commercial_set_agent_status',
+    {
+      p_account_id: accountId,
+      p_agent_id: agentId,
+      p_status: status,
+    },
+  );
+
+  if (error || data !== status) {
+    throw new Error('AGENT_STATUS_UPDATE_FAILED');
+  }
+
+  return status;
+}
+
 export async function getCommercialAgents(accountId: string, page: number) {
   if (!supabase) throw new Error('Supabase is not configured.');
   if (!Number.isSafeInteger(page) || page < 0) throw new Error('INVALID_AGENT_PAGE');
