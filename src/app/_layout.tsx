@@ -422,6 +422,7 @@ export default function RootLayout() {
           <Tabs.Screen name="checkout-success" options={{ href: null }} />
           <Tabs.Screen name="notifications" options={{ href: null }} />
           <Tabs.Screen name="login" options={{ href: null }} />
+          <Tabs.Screen name="register-choice" options={{ href: null }} />
             <Tabs.Screen name="business/index" options={{ href: null }} />
             <Tabs.Screen name="business/login" options={{ href: null }} />
             <Tabs.Screen name="business/register" options={{ href: null }} />
