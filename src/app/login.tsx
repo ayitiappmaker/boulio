@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Colors, Layout, Radius, Spacing } from '@/constants/theme';
@@ -16,9 +16,10 @@ type AuthMode = 'signIn' | 'signUp' | 'resetPassword';
 
 export default function LoginScreen() {
   const router = useRouter();
+  const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
   useLanguage();
 
-  const [mode, setMode] = useState<AuthMode>('signIn');
+  const [mode, setMode] = useState<AuthMode>(initialMode === 'signUp' ? 'signUp' : 'signIn');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -173,7 +174,13 @@ export default function LoginScreen() {
             <>
               <View style={styles.inlinePrompt}>
                 <Text style={styles.helper}>{t('newHere')}</Text>
-                <Pressable accessibilityRole="button" onPress={() => changeMode('signUp')} style={styles.linkButton}>
+                <Pressable accessibilityRole="button" onPress={() => {
+                  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                    window.location.assign('/register-choice');
+                  } else {
+                    router.push('/register-choice');
+                  }
+                }} style={styles.linkButton}>
                   <Text style={styles.link}>{t('signUp')}</Text>
                 </Pressable>
               </View>
