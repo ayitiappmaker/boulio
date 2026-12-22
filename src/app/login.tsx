@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -102,8 +102,8 @@ export default function LoginScreen() {
         <View style={styles.topRow}>
           <Text accessibilityRole="header" style={styles.title}>{title}</Text>
           <Pressable accessibilityLabel={t('close')} accessibilityRole="button" onPress={() => {
-            if (Platform.OS === 'web') {
-              void Linking.openURL('https://boulio.app');
+            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+              window.location.assign('https://boulio.app');
             } else {
               router.back();
             }

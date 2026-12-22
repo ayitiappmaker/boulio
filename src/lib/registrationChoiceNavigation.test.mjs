@@ -84,3 +84,17 @@ test('native registration navigation retains router history', () => {
     ['back'],
   ]);
 });
+
+test('web login close navigates to the public website in the same tab', () => {
+  calls.length = 0;
+  const login = render('../app/login.tsx');
+  find(login, node => node.type === 'Pressable' && node.props.accessibilityLabel === 'close').props.onPress();
+  assert.deepEqual(calls, [['assign', 'https://boulio.app']]);
+});
+
+test('native login close keeps router back navigation', () => {
+  calls.length = 0;
+  const login = render('../app/login.tsx', { 'react-native': { ...native, Platform: { OS: 'ios' } } });
+  find(login, node => node.type === 'Pressable' && node.props.accessibilityLabel === 'close').props.onPress();
+  assert.deepEqual(calls, [['back']]);
+});
