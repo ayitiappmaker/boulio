@@ -349,8 +349,14 @@ function SellWorkspace({
     purchaseCents !== null &&
     wallet.available_cents >= purchaseCents;
 
+  const eligibleSeller =
+    account.membership_role === 'owner' ||
+    account.membership_role === 'agent';
+
   const canSend =
-    account.membership_role === 'owner' &&
+    eligibleSeller &&
+    validWallet &&
+    !wallet.spending_restricted &&
     confirmed &&
     canConfirm &&
     storageReady &&
@@ -1221,7 +1227,8 @@ function SellWorkspace({
             </View>
 
             <Text style={s.muted}>
-              {account.membership_role !== 'owner'
+              {!eligibleSeller ||
+                (validWallet && wallet.spending_restricted)
                 ? t.sendUnavailable
                 : validWallet && !sufficientCredit
                   ? t.insufficientCredit
