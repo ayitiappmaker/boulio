@@ -332,7 +332,9 @@ function SellWorkspace({
 
   if (selected) {
     try {
-      purchaseCents = usdToCents(selected.purchase_price_usd);
+      purchaseCents = selected.purchase_price_usd === null
+        ? null
+        : usdToCents(selected.purchase_price_usd);
       sellingCents = usdToCents(selected.selling_price_usd);
     } catch {
       purchaseCents = null;
@@ -344,10 +346,18 @@ function SellWorkspace({
     wallet?.account_id === account.id &&
     wallet.membership_role === account.membership_role;
 
+  const restrictedAgentPricing =
+    account.membership_role === 'agent' &&
+    selected?.purchase_price_usd === null;
+
   const sufficientCredit =
     validWallet &&
-    purchaseCents !== null &&
-    wallet.available_cents >= purchaseCents;
+    (
+      purchaseCents !== null
+        ? wallet.available_cents >= purchaseCents
+        : restrictedAgentPricing &&
+          wallet.available_cents > 0
+    );
 
   const eligibleSeller =
     account.membership_role === 'owner' ||
@@ -367,9 +377,12 @@ function SellWorkspace({
     !saleError &&
     !submitting &&
     sufficientCredit &&
-    purchaseCents !== null &&
     sellingCents !== null &&
-    sellingCents >= purchaseCents;
+    (
+      purchaseCents !== null
+        ? sellingCents >= purchaseCents
+        : restrictedAgentPricing
+    );
 
   const saleLocked =
     !storageReady ||
@@ -386,7 +399,7 @@ function SellWorkspace({
       !saleUserId ||
       !selected ||
       !carrier ||
-      purchaseCents === null ||
+      (purchaseCents === null && !restrictedAgentPricing) ||
       sellingCents === null
     ) {
       return;
@@ -956,21 +969,25 @@ function SellWorkspace({
                           submittedSale.expected_selling_cents / 100
                         ),
                       ],
-                      [
-                        t.creditDeduction,
-                        money(
-                          submittedSale.expected_purchase_cents / 100
-                        ),
-                      ],
-                      [
-                        t.grossProfit,
-                        money(
-                          (
-                            submittedSale.expected_selling_cents -
-                            submittedSale.expected_purchase_cents
-                          ) / 100
-                        ),
-                      ],
+                      ...(submittedSale.expected_purchase_cents !== null
+                        ? [
+                            [
+                              t.creditDeduction,
+                              money(
+                                submittedSale.expected_purchase_cents / 100
+                              ),
+                            ],
+                            [
+                              t.grossProfit,
+                              money(
+                                (
+                                  submittedSale.expected_selling_cents -
+                                  submittedSale.expected_purchase_cents
+                                ) / 100
+                              ),
+                            ],
+                          ]
+                        : []),
                     ].map(([label, value]) => (
                       <View key={label} style={s.detail}>
                         <Text style={s.muted}>{label}</Text>
@@ -1000,17 +1017,21 @@ function SellWorkspace({
                       t.sellingPrice,
                       money(recoveredSale.selling_cents / 100),
                     ],
-                    [
-                      t.creditDeduction,
-                      money(recoveredSale.purchase_cents / 100),
-                    ],
-                    [
-                      t.grossProfit,
-                      money(
-                        (recoveredSale.selling_cents -
-                          recoveredSale.purchase_cents) / 100
-                      ),
-                    ],
+                    ...(recoveredSale.purchase_cents !== null
+                      ? [
+                          [
+                            t.creditDeduction,
+                            money(recoveredSale.purchase_cents / 100),
+                          ],
+                          [
+                            t.grossProfit,
+                            money(
+                              (recoveredSale.selling_cents -
+                                recoveredSale.purchase_cents) / 100
+                            ),
+                          ],
+                        ]
+                      : []),
                   ].filter(() =>
                     recoveredSale.status === 'completed'
                   ).map(([label, value]) => (
@@ -1175,19 +1196,19 @@ function SellWorkspace({
               [t.operator, carrier ?? ''],
               [t.sellingPrice,
                 money(selected.selling_price_usd)],
-              [t.creditDeduction,
-                money(selected.purchase_price_usd)],
-              [t.grossProfit,
-                money(selected.gross_profit_usd)],
-              [t.grossMargin,
-                `${selected.gross_margin_percent.toFixed(2)}%`],
-              ...(typeof selected.operator_gross_profit_usd
-                === 'number'
-                ? [[
-                    t.operatorProfit,
-                    money(selected.operator_gross_profit_usd),
-                  ]]
+              ...(selected.purchase_price_usd !== null
+                ? [[t.creditDeduction,
+                    money(selected.purchase_price_usd)]]
                 : []),
+              ...(selected.gross_profit_usd !== null
+                ? [[t.grossProfit,
+                    money(selected.gross_profit_usd)]]
+                : []),
+              ...(selected.gross_margin_percent !== null
+                ? [[t.grossMargin,
+                    `${selected.gross_margin_percent.toFixed(2)}%`]]
+                : []),
+
             ].map(([label, value]) => (
               <View key={label} style={s.detail}>
                 <Text style={s.muted}>{label}</Text>

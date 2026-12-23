@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { Colors } from '@/constants/theme';
 import { readAdminCommercial } from '@/lib/adminCommercial';
+import CommercialPricing from './CommercialPricing';
 
 const color = Colors.light;
 const money = (value: unknown) => `$${(Number(value ?? 0) / 100).toFixed(2)}`;
@@ -100,7 +101,9 @@ export default function CommercialOperations() {
   </View>;
   return <View style={{ marginTop: 28 }}>
     <Text style={{ color: color.text, fontSize: 24, fontWeight: '700' }}>Commercial Operations</Text>
-    <Text style={muted}>Read-only business accounts and sales</Text>
+    <Text style={muted}>Business accounts, pricing and commercial operations</Text>
+
+    <CommercialPricing />
     {loading && <ActivityIndicator style={{ marginTop: 18 }} />}
     {error && <Text style={{ color: color.danger, marginTop: 12 }}>{error}</Text>}
     {recoveryMessage && <Text style={{ color: color.text, marginTop: 12 }}>{recoveryMessage}</Text>}

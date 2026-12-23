@@ -41,7 +41,10 @@ type AdminAction =
   | 'commercial_refund_queue'
   | 'commercial_refund_decide'
   | 'commercial_controls'
-  | 'commercial_shutdown';
+  | 'commercial_shutdown'
+  | 'commercial_pricing'
+  | 'commercial_set_wholesale_markup'
+  | 'commercial_remove_wholesale_override';
 
 type AdminFulfillmentRequest = {
   action?: AdminAction;
@@ -58,6 +61,9 @@ type AdminFulfillmentRequest = {
   capability?: string;
   shutdown_reason?: string;
   confirmation?: string;
+  supplier_environment?: string;
+  supplier_product_id?: string | null;
+  markup?: number;
 };
 
 type SupabaseUser = {
@@ -174,6 +180,15 @@ Deno.serve(async (req) => {
           message: 'Action is required.',
         },
         corsHeaders,
+      );
+    }
+
+    if (
+      action === 'commercial_set_wholesale_markup' ||
+      action === 'commercial_remove_wholesale_override'
+    ) {
+      return await handleCommercialPricingMutation(
+        baseUrl, serviceRoleKey, adminUser, body
       );
     }
 
@@ -963,6 +978,42 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
     if (!response.ok) throw new Error('COMMERCIAL_QUERY_FAILED');
     return await response.json();
   };
+  if (action === 'commercial_pricing') {
+    const environment = body.supplier_environment;
+
+    if (
+      environment !== 'preproduction' &&
+      environment !== 'production'
+    ) {
+      throw new Error('INVALID_SUPPLIER_ENVIRONMENT');
+    }
+
+    const [products, rules] = await Promise.all([
+      read(
+        'commercial_supplier_products?' +
+        new URLSearchParams({
+          select: 'id,supplier_product_id,carrier,product_name,product_type,supplier_cost_usd,supplier_fee_usd,active,verified_at',
+          supplier_environment: `eq.${environment}`,
+          order: 'carrier.asc,product_name.asc',
+        })
+      ),
+      read(
+        'commercial_wholesale_pricing_rules?' +
+        new URLSearchParams({
+          select: 'id,supplier_product_id,pricing_method,pricing_value,updated_at',
+          supplier_environment: `eq.${environment}`,
+          active: 'eq.true',
+        })
+      ),
+    ]);
+
+    return {
+      supplier_environment: environment,
+      products,
+      rules,
+    };
+  }
+
   if (action === 'commercial_controls') return { controls: await read('rpc/commercial_get_activation_controls') };
   if (action === 'commercial_refund_queue') {
     const select = 'id,account_id,funding_id,requested_cents,refunded_before_cents,reason,status,decision_note,created_at,commercial_accounts!commercial_refund_requests_account_id_fkey(business_name),commercial_credit_fundings!commercial_refund_requests_funding_id_fkey(credit_cents,status,stripe_environment,stripe_payment_intent_id,commercial_funding_refunds(amount_cents))';
@@ -1057,6 +1108,100 @@ async function handleCommercialRefundDecision(baseUrl: string, key: string, admi
   if (!response.ok) return jsonResponse(409, { ok: false, code: 'REFUND_DECISION_REJECTED' }, corsHeaders);
   await insertFulfillmentActionLog(baseUrl, key, { adminUserId: adminUser.id, adminEmail: adminUser.email, action: `commercial_refund_${decision}`, targetType: 'commercial_refund_request', targetId: requestId, orderBefore: null, orderAfter: null, response: { ok: true, code: 'REFUND_DECISION_RECORDED', status: decision } });
   return jsonResponse(200, { ok: true, request: result }, corsHeaders);
+}
+
+async function handleCommercialPricingMutation(
+  baseUrl: string,
+  key: string,
+  adminUser: SupabaseUser,
+  body: AdminFulfillmentRequest | null,
+) {
+  const environment = body?.supplier_environment;
+  const productId = body?.supplier_product_id;
+  const markup = body?.markup;
+  const remove =
+    body?.action === 'commercial_remove_wholesale_override';
+
+  if (
+    (environment !== 'preproduction' &&
+      environment !== 'production') ||
+    (productId !== null &&
+      (typeof productId !== 'string' || !isUuid(productId))) ||
+    (remove && productId === null) ||
+    (!remove &&
+      (typeof markup !== 'number' ||
+        !Number.isFinite(markup) ||
+        markup < 0 ||
+        markup > 99999999.9999))
+  ) {
+    return jsonResponse(
+      400,
+      { ok: false, code: 'INVALID_PRICING_REQUEST' },
+      corsHeaders,
+    );
+  }
+
+  const rpc = remove
+    ? 'commercial_admin_remove_wholesale_override'
+    : 'commercial_admin_set_wholesale_markup';
+
+  const parameters = {
+    p_admin_user_id: adminUser.id,
+    p_environment: environment,
+    p_product_id: productId,
+    ...(remove ? {} : { p_markup: markup }),
+  };
+
+  try {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/rpc/${rpc}`,
+      {
+        method: 'POST',
+        headers: buildServiceHeaders(key),
+        body: JSON.stringify(parameters),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+
+    const result = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const knownErrors = [
+        'INVALID_MARKUP',
+        'INVALID_SUPPLIER_PRODUCT',
+        'INVALID_SUPPLIER_ENVIRONMENT',
+        'PRODUCT_OVERRIDE_REQUIRED',
+        'DEFAULT_PRICING_REQUIRED',
+      ];
+
+      const code = knownErrors.includes(result?.message)
+        ? result.message
+        : 'PRICING_UPDATE_REJECTED';
+
+      return jsonResponse(
+        409,
+        { ok: false, code },
+        corsHeaders,
+      );
+    }
+
+    if (!result || typeof result !== 'object') {
+      throw new Error('INVALID_PRICING_RESPONSE');
+    }
+
+    return jsonResponse(
+      200,
+      { ok: true, result },
+      corsHeaders,
+    );
+  } catch {
+    return jsonResponse(
+      503,
+      { ok: false, code: 'PRICING_UPDATE_UNAVAILABLE' },
+      corsHeaders,
+    );
+  }
 }
 
 async function handleCommercialShutdown(baseUrl: string, key: string, adminUser: SupabaseUser, body: AdminFulfillmentRequest | null) {

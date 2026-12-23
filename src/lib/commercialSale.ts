@@ -9,7 +9,7 @@ export type CommercialSaleRequest = {
   recipient_phone: string;
   confirmed_carrier: 'Digicel' | 'Natcom';
   recipient_confirmed: true;
-  expected_purchase_cents: number;
+  expected_purchase_cents: number | null;
   expected_selling_cents: number;
 };
 
@@ -68,10 +68,17 @@ export function validateSaleRequest(
       r.confirmed_carrier === 'Natcom'
     ) &&
     r.recipient_confirmed === true &&
-    Number.isSafeInteger(r.expected_purchase_cents) &&
     Number.isSafeInteger(r.expected_selling_cents) &&
-    r.expected_purchase_cents > 0 &&
-    r.expected_selling_cents >= r.expected_purchase_cents
+    r.expected_selling_cents > 0 &&
+    (
+      r.expected_purchase_cents === null ||
+      (
+        typeof r.expected_purchase_cents === 'number' &&
+        Number.isSafeInteger(r.expected_purchase_cents) &&
+        r.expected_purchase_cents > 0 &&
+        r.expected_selling_cents >= r.expected_purchase_cents
+      )
+    )
   );
 }
 
@@ -328,7 +335,7 @@ export type CommercialRecoveredSale = CommercialSaleResult & {
   carrier: 'Digicel' | 'Natcom';
   product_type: 'airtime' | 'data';
   recipient_benefits: unknown[];
-  purchase_cents: number;
+  purchase_cents: number | null;
   selling_cents: number;
   created_at: string;
 };
@@ -359,10 +366,17 @@ function validateRecoveredSale(
     !['Digicel', 'Natcom'].includes(r.carrier) ||
     !['airtime', 'data'].includes(r.product_type) ||
     !Array.isArray(r.recipient_benefits) ||
-    !Number.isSafeInteger(r.purchase_cents) ||
     !Number.isSafeInteger(r.selling_cents) ||
-    r.purchase_cents <= 0 ||
-    r.selling_cents < r.purchase_cents ||
+    r.selling_cents <= 0 ||
+    (
+      r.purchase_cents !== null &&
+      (
+        typeof r.purchase_cents !== 'number' ||
+        !Number.isSafeInteger(r.purchase_cents) ||
+        r.purchase_cents <= 0 ||
+        r.selling_cents < r.purchase_cents
+      )
+    ) ||
     !['reserved', 'processing', 'unresolved',
       'completed', 'failed'].includes(r.status) ||
     typeof r.created_at !== 'string' ||
@@ -455,8 +469,12 @@ export async function restoreCommercialSale(
     if (
       localResult.product_id !== localRequest.product_id ||
       localResult.carrier !== localRequest.confirmed_carrier ||
-      localResult.purchase_cents !==
-        localRequest.expected_purchase_cents ||
+      (
+        localResult.purchase_cents !== null &&
+        localRequest.expected_purchase_cents !== null &&
+        localResult.purchase_cents !==
+          localRequest.expected_purchase_cents
+      ) ||
       localResult.selling_cents !==
         localRequest.expected_selling_cents
     ) {
@@ -506,7 +524,11 @@ export async function acknowledgeRecoveredSale(
     result.reconciliation_required ||
     result.product_id !== request.product_id ||
     result.carrier !== request.confirmed_carrier ||
-    result.purchase_cents !== request.expected_purchase_cents ||
+    (
+      result.purchase_cents !== null &&
+      request.expected_purchase_cents !== null &&
+      result.purchase_cents !== request.expected_purchase_cents
+    ) ||
     result.selling_cents !== request.expected_selling_cents
   ) {
     throw new Error('SALE_RECOVERY_UNCONFIRMED');

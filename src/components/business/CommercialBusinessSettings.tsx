@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLanguage } from '@/lib/i18n';
+import { CommercialOwnerPricing } from './CommercialOwnerPricing';
+import { CommercialAgentProfitVisibility } from './CommercialAgentProfitVisibility';
 import { sendPasswordResetEmail } from '@/lib/auth';
 import { saveCommercialRecoveryIntent } from '@/lib/commercialAuthIntent';
 import { getCommercialBusinessProfile, updateCommercialBusinessProfile, validateBusinessProfile, type CommercialBusinessProfile } from '@/lib/commercialBusinessProfile';
@@ -17,6 +19,7 @@ const translations = {
 export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: string; onSaved: (businessName: string) => void }) {
   const language = useLanguage();
   const d = translations[language as keyof typeof translations] ?? translations.ht;
+  const [section, setSection] = useState<'general' | 'pricing'>('general');
   const [profile, setProfile] = useState<CommercialBusinessProfile | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -63,8 +66,59 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
     finally { setResetting(false); }
   };
 
+  const sectionLabels = {
+    en: { general: 'General', pricing: 'Pricing & Profit' },
+    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi' },
+    fr: { general: 'Général', pricing: 'Prix et bénéfices' },
+    es: { general: 'General', pricing: 'Precios y ganancias' },
+    pt: { general: 'Geral', pricing: 'Preços e lucros' }
+  };
+
+  const labels = sectionLabels[
+    language as keyof typeof sectionLabels
+  ] ?? sectionLabels.ht;
+
   return <View style={styles.container}>
     <Text style={styles.title}>{d.title}</Text>
+
+    <View style={styles.tabs}>
+      {(['general', 'pricing'] as const).map(item => (
+        <Pressable
+          key={item}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: section === item }}
+          disabled={saving || resetting}
+          onPress={() => setSection(item)}
+          style={[
+            styles.tab,
+            section === item && styles.activeTab
+          ]}
+        >
+          <Text style={[
+            styles.tabText,
+            section === item && styles.activeTabText
+          ]}>
+            {labels[item]}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+
+    {section === 'pricing' ? (
+      <>
+        {profile?.account_type === 'operator' && (
+          <CommercialAgentProfitVisibility
+            key={`visibility-${accountId}`}
+            accountId={accountId}
+          />
+        )}
+
+        <CommercialOwnerPricing
+          key={accountId}
+          accountId={accountId}
+        />
+      </>
+    ) : <>
     {loading ? <ActivityIndicator color={C.primary} /> : null}
     {!loading && !profile ? <View style={styles.section}><Text accessibilityRole="alert" style={styles.error}>{error || d.loadError}</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={BusinessStyles.primaryButton}><Text style={BusinessStyles.primaryButtonText}>{d.retry}</Text></Pressable></View> : null}
     {!loading && profile ? <>
@@ -88,10 +142,36 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {!!message && <Text accessibilityRole="alert" style={styles.success}>{message}</Text>}
     </> : null}
+    </>}
   </View>;
 }
 
 const styles = StyleSheet.create({
+  tabs: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8
+  },
+  tab: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: C.border,
+    backgroundColor: C.white
+  },
+  activeTab: {
+    backgroundColor: C.primary,
+    borderColor: C.primary
+  },
+  tabText: {
+    color: C.ink,
+    fontFamily: F.medium,
+    fontSize: 14
+  },
+  activeTabText: {
+    color: C.white
+  },
   container: { flex: 1, paddingVertical: 24, gap: 18 },
   title: { color: C.ink, fontFamily: F.semiBold, fontSize: 28 },
   section: { backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 20, gap: 16 },

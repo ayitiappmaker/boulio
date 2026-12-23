@@ -8,7 +8,7 @@ export type CommercialSaleRequest = {
   recipient_phone: string;
   confirmed_carrier: "Digicel" | "Natcom";
   recipient_confirmed: true;
-  expected_purchase_cents: number;
+  expected_purchase_cents: number | null;
   expected_selling_cents: number;
 };
 
@@ -79,12 +79,18 @@ export function validateCommercialSaleRequest(
   const selling = body.expected_selling_cents;
 
   if (
-    typeof purchase !== "number" ||
     typeof selling !== "number" ||
-    !Number.isSafeInteger(purchase) ||
     !Number.isSafeInteger(selling) ||
-    purchase <= 0 ||
-    selling < purchase
+    selling <= 0 ||
+    (
+      purchase !== null &&
+      (
+        typeof purchase !== "number" ||
+        !Number.isSafeInteger(purchase) ||
+        purchase <= 0 ||
+        selling < purchase
+      )
+    )
   ) {
     throw new Error("INVALID_SALE_PRICING");
   }
