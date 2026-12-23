@@ -25,6 +25,25 @@ import {
   verifyExistingStripeRefundForReconcile,
 } from '../_shared/manualRefundReconciliation.ts';
 
+
+import {
+  executePreparedCommercialSale,
+  type PreparedCommercialSale,
+} from '../_shared/commercialSaleExecution.ts';
+import {
+  submitCommercialDtone,
+  lookupCommercialDtone,
+} from '../_shared/commercialDtoneClient.ts';
+import {
+  getCommercialDtoneConfig,
+} from '../_shared/commercialDtoneConfig.ts';
+import {
+  interpretSupplierLookup,
+} from '../_shared/supplierRecovery.ts';
+import {
+  interpretCommercialSupplierOutcome,
+} from '../_shared/commercialSupplierOutcome.ts';
+
 type AdminAction =
   | 'list'
   | 'list_logs'
@@ -38,6 +57,7 @@ type AdminAction =
   | 'commercial_account_detail'
   | 'commercial_unresolved'
   | 'commercial_recover'
+  | 'commercial_reprocess'
   | 'commercial_refund_queue'
   | 'commercial_refund_decide'
   | 'commercial_controls'
@@ -55,6 +75,7 @@ type AdminFulfillmentRequest = {
   page?: number;
   account_id?: string;
   transaction_id?: string;
+  reprocessing_reason?: string;
   request_id?: string;
   decision?: 'approved' | 'rejected';
   decision_note?: string;
@@ -198,6 +219,12 @@ Deno.serve(async (req) => {
 
     if (action === 'commercial_refund_decide') {
       return await handleCommercialRefundDecision(baseUrl, serviceRoleKey, adminUser, body);
+    }
+
+    if (action === 'commercial_reprocess') {
+      return await handleCommercialReprocessing(
+        baseUrl, serviceRoleKey, adminUser, body
+      );
     }
 
     if (action === 'commercial_recover') {
@@ -1037,17 +1064,293 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
   if (action === 'commercial_account_detail' && accountId) {
     const [fundings, transactions] = await Promise.all([
       read(`commercial_credit_fundings?select=id,credit_cents,fee_cents,status,stripe_environment,created_at,credited_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
-      read(`commercial_transactions?select=id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
+      read(`commercial_transactions?select=id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at,reprocessing_as_original:commercial_transaction_reprocessings!commercial_transaction_reprocessin_original_transaction_id_fkey(replacement_transaction_id),reprocessing_as_replacement:commercial_transaction_reprocessings!commercial_transaction_reproces_replacement_transaction_id_fkey(original_transaction_id)&account_id=eq.${accountId}&order=created_at.desc&limit=25`),
     ]);
     return { fundings, transactions };
   }
   if (action === 'commercial_unresolved') {
-    const params = new URLSearchParams({ select: 'id,account_id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at,commercial_accounts!commercial_transactions_account_id_fkey(business_name)', status: 'in.(unresolved,processing,reserved)', order: 'created_at.asc', limit: '25', offset: String(page * 25) });
+    const params = new URLSearchParams({ select: 'id,account_id,product_name,selling_cents,status,supplier_environment,supplier_external_reference,supplier_transaction_id,settlement_ledger_id,failure_code,created_at,reprocessing_as_original:commercial_transaction_reprocessings!commercial_transaction_reprocessin_original_transaction_id_fkey(replacement_transaction_id),reprocessing_as_replacement:commercial_transaction_reprocessings!commercial_transaction_reproces_replacement_transaction_id_fkey(original_transaction_id),commercial_accounts!commercial_transactions_account_id_fkey(business_name)', status: 'in.(unresolved,processing,reserved)', order: 'created_at.asc', limit: '25', offset: String(page * 25) });
     if (search && /^[0-9a-f-]{36}$/i.test(search)) params.set('id', `eq.${search}`);
     else if (search) return { transactions: [], page };
     return { transactions: await read(`commercial_transactions?${params}`), page };
   }
   throw new Error('INVALID_COMMERCIAL_ACTION');
+}
+
+
+async function handleCommercialReprocessing(
+  baseUrl: string,
+  key: string,
+  adminUser: SupabaseUser,
+  body: AdminFulfillmentRequest | null,
+) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  const transactionId = body?.transaction_id;
+  const requestId = body?.request_id;
+  const reason = typeof body?.reprocessing_reason === 'string'
+    ? body.reprocessing_reason.trim()
+    : '';
+
+  const fail = (status: number, code: string) =>
+    jsonResponse(status, { ok: false, code }, corsHeaders);
+
+  if (
+    typeof transactionId !== 'string' ||
+    !uuid.test(transactionId) ||
+    typeof requestId !== 'string' ||
+    !uuid.test(requestId) ||
+    reason.length < 5 ||
+    reason.length > 1000
+  ) {
+    return fail(400, 'INVALID_REPROCESSING_REQUEST');
+  }
+
+  const audit = (response: Record<string, unknown>) =>
+    insertFulfillmentActionLog(baseUrl, key, {
+      adminUserId: adminUser.id,
+      adminEmail: adminUser.email,
+      action: 'commercial_reprocess',
+      targetType: 'commercial_transaction',
+      targetId: transactionId,
+      orderBefore: null,
+      orderAfter: null,
+      response,
+    });
+
+  const rpc = async (
+    name: string,
+    args: Record<string, unknown>,
+  ) => {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/rpc/${name}`,
+      {
+        method: 'POST',
+        headers: buildServiceHeaders(key),
+        body: JSON.stringify(args),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error('REPROCESSING_RPC_REJECTED');
+    }
+
+    return await response.json();
+  };
+
+  try {
+    const started = await audit({
+      ok: true,
+      code: 'REPROCESSING_REQUESTED',
+    });
+
+    if (!started.ok) {
+      return fail(503, 'REPROCESSING_AUDIT_UNAVAILABLE');
+    }
+
+    const response = await fetch(
+      `${baseUrl}/rest/v1/commercial_transactions` +
+      `?id=eq.${transactionId}` +
+      '&select=id,status,supplier,supplier_environment,' +
+      'supplier_transaction_id,supplier_external_reference,' +
+      'failure_code&limit=1',
+      {
+        headers: buildServiceHeaders(key),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+
+    if (!response.ok) {
+      throw new Error('ORIGINAL_TRANSACTION_LOOKUP_FAILED');
+    }
+
+    const rows = await response.json();
+    const original = Array.isArray(rows) ? rows[0] : null;
+
+    if (
+      !original ||
+      original.status !== 'failed' ||
+      original.supplier !== 'dtone' ||
+      original.failure_code !== 'SUPPLIER_REJECTED' ||
+      typeof original.supplier_transaction_id !== 'string' ||
+      !original.supplier_transaction_id.trim() ||
+      typeof original.supplier_external_reference !== 'string' ||
+      !uuid.test(original.supplier_external_reference)
+    ) {
+      await audit({
+        ok: false,
+        code: 'REPROCESSING_NOT_ELIGIBLE',
+      });
+
+      return fail(409, 'REPROCESSING_NOT_ELIGIBLE');
+    }
+
+    const environment = await rpc(
+      'commercial_sale_environment',
+      {},
+    );
+
+    if (
+      !['preproduction', 'production'].includes(environment) ||
+      environment !== original.supplier_environment
+    ) {
+      return fail(409, 'SUPPLIER_ENVIRONMENT_MISMATCH');
+    }
+
+    if (
+      environment === 'preproduction' &&
+      Deno.env.get('COMMERCIAL_SANDBOX_SALES_ENABLED') !== 'true'
+    ) {
+      return fail(503, 'COMMERCIAL_SALES_NOT_ENABLED');
+    }
+
+    getCommercialDtoneConfig(environment);
+
+    const lookup = async (externalId: string) => {
+      const result = await lookupCommercialDtone(
+        externalId,
+        environment,
+      );
+
+      return interpretSupplierLookup({
+        httpStatus: result.httpStatus,
+        body: result.body,
+        totalCount: result.totalCount,
+        totalHeaderInvalid: result.totalHeaderInvalid,
+        externalId,
+      });
+    };
+
+    const evidence = interpretCommercialSupplierOutcome(
+      await lookup(original.supplier_external_reference),
+      original.supplier_external_reference,
+    );
+
+    if (
+      evidence.action !== 'release' ||
+      evidence.supplierTransactionId !==
+        original.supplier_transaction_id
+    ) {
+      await audit({
+        ok: false,
+        code: 'SUPPLIER_REJECTION_NOT_CONFIRMED',
+      });
+
+      return fail(409, 'SUPPLIER_REJECTION_NOT_CONFIRMED');
+    }
+
+    const prepared = await rpc(
+      'commercial_prepare_reprocessing',
+      {
+        p_admin_user_id: adminUser.id,
+        p_original_transaction_id: transactionId,
+        p_request_id: requestId,
+        p_reason: reason,
+        p_verified_supplier_transaction_id:
+          evidence.supplierTransactionId,
+        p_verified_external_reference:
+          original.supplier_external_reference,
+      },
+    ) as PreparedCommercialSale;
+
+    if (
+      !prepared ||
+      typeof prepared.transaction_id !== 'string' ||
+      !uuid.test(prepared.transaction_id) ||
+      typeof prepared.submission_authorized !== 'boolean'
+    ) {
+      throw new Error('INVALID_PREPARATION_RESPONSE');
+    }
+
+    if (prepared.submission_authorized === false) {
+      await audit({
+        ok: true,
+        code: 'EXISTING_REPLACEMENT_RETURNED',
+        status: prepared.status,
+        replacement_transaction_id: prepared.transaction_id,
+      });
+
+      return jsonResponse(200, {
+        ok: true,
+        transaction_id: prepared.transaction_id,
+        status: prepared.status,
+        idempotent: true,
+        reconciliation_required:
+          !['completed', 'failed'].includes(prepared.status),
+      }, corsHeaders);
+    }
+
+    if (prepared.supplier_environment !== environment) {
+      throw new Error('SUPPLIER_ENVIRONMENT_MISMATCH');
+    }
+
+    const result = await executePreparedCommercialSale(
+      prepared,
+      {
+        submit: (payload) =>
+          submitCommercialDtone(payload, environment),
+
+        lookup,
+
+        settle: async (
+          replacementId,
+          externalReference,
+          supplierTransactionId,
+          outcome,
+        ) => {
+          const settlement = await rpc(
+            'commercial_record_supplier_outcome',
+            {
+              p_transaction_id: replacementId,
+              p_external_reference: externalReference,
+              p_supplier_transaction_id: supplierTransactionId,
+              p_outcome: outcome,
+            },
+          );
+
+          if (
+            typeof settlement !== 'string' ||
+            !uuid.test(settlement)
+          ) {
+            throw new Error('INVALID_SETTLEMENT_RESPONSE');
+          }
+
+          return settlement;
+        },
+      },
+    );
+
+    const terminal = ['completed', 'failed'].includes(
+      result.status,
+    );
+
+    await audit({
+      ok: true,
+      code: terminal
+        ? 'REPROCESSING_FINISHED'
+        : 'REPROCESSING_PENDING',
+      status: result.status,
+      replacement_transaction_id: result.transaction_id,
+    });
+
+    return jsonResponse(terminal ? 200 : 202, {
+      ok: true,
+      transaction_id: result.transaction_id,
+      status: result.status,
+      reconciliation_required: !terminal,
+    }, corsHeaders);
+
+  } catch {
+    await audit({
+      ok: false,
+      code: 'REPROCESSING_UNAVAILABLE',
+    });
+
+    return fail(503, 'REPROCESSING_UNAVAILABLE');
+  }
 }
 
 async function handleCommercialRecovery(baseUrl: string, key: string, adminSecret: string, adminUser: SupabaseUser, transactionId: unknown) {

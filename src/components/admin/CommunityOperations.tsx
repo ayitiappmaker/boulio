@@ -4,6 +4,7 @@ import CommunityProfileImage from '@/components/admin/CommunityProfileImage';
 import CommunityProfileGallery from '@/components/admin/CommunityProfileGallery';
 import {
   ActivityIndicator,
+  useWindowDimensions,
   Pressable,
   StyleSheet,
   Text,
@@ -42,6 +43,9 @@ const filters: Filter[] = [
 ];
 
 export default function CommunityOperations() {
+  const { width } = useWindowDimensions();
+  const compactDirectory = width < 1100;
+
   const [overview, setOverview] =
     useState<CommunityAdminOverview | null>(null);
 
@@ -58,10 +62,18 @@ export default function CommunityOperations() {
     useState<'create' | 'edit' | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [profileImageStatus, setProfileImageStatus] = useState<{
+    profileId: string;
+    status: 'checking' | 'uploaded' | 'missing' | 'unavailable';
+  } | null>(null);
+
   const [activationTarget, setActivationTarget] =
     useState<boolean | null>(null);
   const [activationConfirmation, setActivationConfirmation] =
     useState('');
+  const [profileTab, setProfileTab] =
+    useState<'overview' | 'photos' | 'publication'>('overview');
+
   const [consentEditing, setConsentEditing] = useState(false);
   const [consentEvidence, setConsentEvidence] = useState('');
   const [consentDate, setConsentDate] = useState('');
@@ -111,6 +123,7 @@ export default function CommunityOperations() {
   }
 
   async function openProfile(id: string) {
+    setProfileTab('overview');
     setDetailLoading(true);
     setSelected(null);
     setConsent(null);
@@ -388,10 +401,35 @@ export default function CommunityOperations() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.heading}>Community</Text>
-      <Text style={styles.muted}>
-        Manage business listings and publication consent.
-      </Text>
+      <View style={styles.managementHeader}>
+        <Text style={styles.managementTitle}>
+          Community Management
+        </Text>
+        <View style={styles.managementActions}>
+<Pressable
+        disabled={busy || editorMode !== null || consentEditing || publicationAction !== null || activationTarget !== null}
+        onPress={() => void load()}
+        style={styles.managementRefresh}
+      >
+        <Text style={styles.buttonText}>Refresh</Text>
+      </Pressable>
+      {overview && !editorMode && !consentEditing && !publicationAction && activationTarget === null && (
+        <Pressable
+          disabled={busy}
+          onPress={() => {
+            setSelected(null);
+            setConsent(null);
+            setError(null);
+            setMessage(null);
+            setEditorMode('create');
+          }}
+          style={styles.managementCreate}
+        >
+          <Text style={styles.managementCreateText}>+ Create profile</Text>
+        </Pressable>
+      )}
+        </View>
+      </View>
 
       {busy && <ActivityIndicator color={color.primary} />}
 
@@ -403,51 +441,46 @@ export default function CommunityOperations() {
         <Text style={styles.error}>{error}</Text>
       )}
 
-      <Pressable
-        disabled={busy || editorMode !== null || consentEditing || publicationAction !== null || activationTarget !== null}
-        onPress={() => void load()}
-        style={styles.button}
-      >
-        <Text style={styles.buttonText}>Refresh Community</Text>
-      </Pressable>
 
-      {overview && (
-        <View style={styles.card}>
-          <Text style={styles.title}>Overview</Text>
 
-          <Text style={styles.muted}>
-            Community access: {
-              overview.enabled ? 'Enabled' : 'Disabled'
-            }
-          </Text>
-
-          <View style={styles.stats}>
-            {(['draft', 'published', 'archived'] as const)
-              .map(status => (
-                <View key={status} style={styles.stat}>
-                  <Text style={styles.statNumber}>
-                    {overview.counts[status]}
-                  </Text>
-                  <Text style={styles.muted}>{status}</Text>
-                </View>
-              ))}
-          </View>
+      {overview && !selected && !editorMode && (
+        <View style={styles.managementMetrics}>
+          {[
+            {
+              label: 'Total profiles',
+              value: overview.counts.draft +
+                overview.counts.published +
+                overview.counts.archived,
+            },
+            { label: 'Published', value: overview.counts.published },
+            { label: 'Draft', value: overview.counts.draft },
+            { label: 'Archived', value: overview.counts.archived },
+          ].map(metric => (
+            <View key={metric.label} style={styles.managementMetric}>
+              <Text style={styles.managementMetricLabel}>
+                {metric.label}
+              </Text>
+              <Text style={styles.statNumber}>{metric.value}</Text>
+            </View>
+          ))}
         </View>
       )}
 
-      {overview && !editorMode && !consentEditing && !publicationAction && (
+      {overview && !selected && !editorMode && !consentEditing && !publicationAction && (
         <View style={styles.card}>
-          <Text style={styles.title}>Community activation</Text>
-
-          <Text style={styles.status}>
-            Current status: {overview.enabled ? 'Enabled' : 'Disabled'}
-          </Text>
-
-          <Text style={styles.muted}>
-            Activation controls public Community access.
-            It does not change individual profile publication status.
-          </Text>
-
+          <View style={styles.activationHeading}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title}>Community activation</Text>
+              <Text style={[
+                styles.activationStatus,
+                { color: overview.enabled ? color.primary : color.muted },
+              ]}>
+                {overview.enabled ? '● Enabled' : '● Disabled'}
+              </Text>
+              <Text style={styles.muted}>
+                Controls public access, not individual publication status.
+              </Text>
+            </View>
           {activationTarget === null ? (
             <Pressable
               disabled={busy}
@@ -457,10 +490,10 @@ export default function CommunityOperations() {
                 setActivationConfirmation('');
                 setActivationTarget(!overview.enabled);
               }}
-              style={styles.button}
+              style={styles.managementRefresh}
             >
               <Text style={
-                overview.enabled ? styles.error : styles.buttonText
+                overview.enabled ? styles.activationDanger : styles.buttonText
               }>
                 {overview.enabled
                   ? 'Disable Community'
@@ -521,23 +554,10 @@ export default function CommunityOperations() {
             </View>
           )}
         </View>
+          </View>
       )}
 
-      {overview && !editorMode && !consentEditing && !publicationAction && activationTarget === null && (
-        <Pressable
-          disabled={busy}
-          onPress={() => {
-            setSelected(null);
-            setConsent(null);
-            setError(null);
-            setMessage(null);
-            setEditorMode('create');
-          }}
-          style={styles.button}
-        >
-          <Text style={styles.buttonText}>Create profile</Text>
-        </Pressable>
-      )}
+
 
       {editorMode && (
         <CommunityProfileEditor
@@ -552,19 +572,17 @@ export default function CommunityOperations() {
         />
       )}
 
-      {overview && !editorMode && !consentEditing && !publicationAction && activationTarget === null && (
+      {overview && !selected && !editorMode && !consentEditing && !publicationAction && activationTarget === null && (
         <View style={styles.card}>
-          <Text style={styles.title}>Profile directory</Text>
-
-          <TextInput
-            value={search}
-            onChangeText={setSearch}
-            placeholder="Search name, business or city"
-            placeholderTextColor={color.muted}
-            style={styles.input}
-          />
-
-          <View style={styles.filters}>
+          <View style={styles.directoryToolbar}>
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search profiles..."
+              placeholderTextColor={color.muted}
+              accessibilityLabel="Search profiles"
+              style={styles.directorySearch}
+            />
             {filters.map(status => (
               <Pressable
                 key={status}
@@ -582,6 +600,16 @@ export default function CommunityOperations() {
                 </Text>
               </Pressable>
             ))}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              style={{ padding: 8 }}
+            >
+              <Text style={styles.buttonText}>Reset</Text>
+            </Pressable>
           </View>
 
           <Text style={styles.muted}>
@@ -599,33 +627,69 @@ export default function CommunityOperations() {
             <Text style={styles.muted}>No matching profiles.</Text>
           )}
 
+          {!compactDirectory && visibleProfiles.length > 0 && (
+            <View style={styles.directoryHeader}>
+              {[
+                ['Profile', 1.4],
+                ['Business', 1.4],
+                ['Location', 1.2],
+                ['Category', 1],
+                ['Status', 0.8],
+              ].map(([heading, flex]) => (
+                <Text key={String(heading)}
+                  style={[styles.directoryColumn, {
+                    flex: Number(flex),
+                  }]}>
+                  {heading}
+                </Text>
+              ))}
+              <View style={{ width: 24 }} />
+            </View>
+          )}
+
           {visibleProfiles.map(profile => (
             <Pressable
               key={profile.id}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${profile.professional_name}`}
               disabled={busy}
               onPress={() => void openProfile(profile.id)}
-              style={styles.profile}
+              style={[
+                styles.directoryRow,
+                compactDirectory && styles.directoryRowCompact,
+              ]}
             >
-              <Text style={styles.title}>
+              <Text style={[styles.directoryCell, {
+                flex: compactDirectory ? undefined : 1.4,
+                fontWeight: '600',
+              }]}>
                 {profile.professional_name}
               </Text>
-
-              {!!profile.business_name && (
-                <Text style={styles.muted}>
-                  {profile.business_name}
-                </Text>
-              )}
-
-              <Text style={styles.muted}>
+              <Text style={[styles.directoryCell, {
+                flex: compactDirectory ? undefined : 1.4,
+              }]}>
+                {profile.business_name || '—'}
+              </Text>
+              <Text style={[styles.directoryCell, {
+                flex: compactDirectory ? undefined : 1.2,
+              }]}>
                 {profile.city}, {profile.state}
-                {' · '}{profile.category}
               </Text>
-
-              <Text style={styles.status}>
-                {profile.publication_status}
+              <Text style={[styles.directoryCell, {
+                flex: compactDirectory ? undefined : 1,
+                textTransform: 'capitalize',
+              }]}>
+                {profile.category}
               </Text>
-
-              <Text style={styles.buttonText}>View profile</Text>
+              <Text style={[styles.directoryCell, {
+                flex: compactDirectory ? undefined : 0.8,
+                textTransform: 'capitalize',
+                color: profile.publication_status === 'published'
+                  ? color.primary : color.muted,
+              }]}>
+                ● {profile.publication_status}
+              </Text>
+              <Text style={styles.directoryChevron}>›</Text>
             </Pressable>
           ))}
         </View>
@@ -633,31 +697,165 @@ export default function CommunityOperations() {
 
       {selected && !editorMode && activationTarget === null && (
         <View style={styles.card}>
-          <Text style={styles.title}>Profile details</Text>
+          <View style={styles.profileDetailHeading}>
+            <Pressable
+            disabled={busy || consentEditing || publicationAction !== null}
+            onPress={() => {
+              setSelected(null);
+              setConsent(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Back to profile directory"
+            style={styles.profileBackButton}
+          >
+            <Text style={styles.profileBackIcon}>‹</Text>
+          </Pressable>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.profileDetailName}>
+                {selected.professional_name}
+              </Text>
+              <Text style={[
+                styles.profileHeaderStatus,
+                selected.publication_status === 'published'
+                  && styles.profilePositiveStatus,
+              ]}>
+                {selected.publication_status.charAt(0).toUpperCase()
+                  + selected.publication_status.slice(1)}
+              </Text>
+            </View>
+            {selected.publication_status !== 'archived' && !consentEditing && !publicationAction && (
+            <Pressable
+              disabled={busy}
+              onPress={() => {
+                setError(null);
+                setMessage(null);
+                setEditorMode('edit');
+              }}
+              style={styles.profileEditButton}
+            >
+              <Text style={styles.profileEditText}>Edit profile</Text>
+            </Pressable>
+          )}
+          </View>
 
-          <Text style={styles.title}>
-            {selected.professional_name}
-          </Text>
 
-          <Text style={styles.muted}>
-            {selected.business_name || 'No business name'}
-          </Text>
+<View style={styles.profileTabs}>
+  {(['overview', 'photos', 'publication'] as const).map(tab => (
+    <Pressable
+      key={tab}
+      accessibilityRole="tab"
+      accessibilityState={{
+        selected: profileTab === tab,
+        disabled: busy || consentEditing || publicationAction !== null,
+      }}
+      disabled={busy || consentEditing || publicationAction !== null}
+      onPress={() => setProfileTab(tab)}
+      style={[
+        styles.profileTab,
+        profileTab === tab && styles.profileTabActive,
+      ]}
+    >
+      <Text style={[
+        styles.profileTabText,
+        profileTab === tab && styles.profileTabTextActive,
+      ]}>
+        {tab === 'overview' ? 'Overview' :
+          tab === 'photos' ? 'Photos' : 'Publication'}
+      </Text>
+    </Pressable>
+  ))}
+</View>
 
-          <Text style={styles.muted}>
-            {selected.city}, {selected.state}
-          </Text>
+{profileTab === 'overview' && (
+  <View style={[
+    styles.profileOverviewGrid,
+    compactDirectory && { flexDirection: 'column' },
+  ]}>
+    <View style={styles.profileSummaryCard}>
+      <Text style={styles.profileCardTitle}>
+        Business information
+      </Text>
 
-          <Text style={styles.muted}>
-            {selected.category} / {selected.subcategory}
-          </Text>
+      <Text style={styles.profileBusinessName}>
+        {selected.business_name || 'No business name'}
+      </Text>
 
-          <Text style={styles.muted}>
-            {selected.service_description}
-          </Text>
+      <Text style={styles.profileSecondaryText}>
+        {selected.city}, {selected.state}
+      </Text>
 
-          <CommunityProfileImage
+      <Text style={styles.profileSecondaryText}>
+        {selected.category.charAt(0).toUpperCase()
+          + selected.category.slice(1)}
+        {' / '}
+        {(selected.subcategory || '').replace(/_/g, ' ')
+          .replace(/^./, value => value.toUpperCase())}
+      </Text>
+
+      <Text style={styles.profileDescription}>
+        {selected.service_description}
+      </Text>
+    </View>
+
+    <View style={styles.profileSummaryCard}>
+      <Text style={styles.profileCardTitle}>
+        Profile status
+      </Text>
+
+      <View style={styles.profileStatusRow}>
+        <Text style={styles.profileSecondaryText}>
+          Publication
+        </Text>
+        <Text style={[
+          styles.profileStatusValue,
+          selected.publication_status === 'published'
+            && styles.profilePositiveStatus,
+        ]}>
+          {selected.publication_status.charAt(0).toUpperCase()
+            + selected.publication_status.slice(1)}
+        </Text>
+      </View>
+
+      <View style={styles.profileStatusRow}>
+        <Text style={styles.profileSecondaryText}>
+          Consent
+        </Text>
+        <Text style={[
+          styles.profileStatusValue,
+          consent?.public_display_consent === true
+            && styles.profilePositiveStatus,
+        ]}>
+          {consent?.public_display_consent === true
+            ? 'Authorized' : 'Not authorized'}
+        </Text>
+      </View>
+
+      <View style={styles.profileSummaryDivider} />
+
+      <Text style={styles.profileSecondaryText}>
+        Profile photo: {{
+          checking: 'Checking...',
+          uploaded: 'Uploaded',
+          missing: 'Not uploaded',
+          unavailable: 'Unavailable',
+        }[profileImageStatus?.profileId === selected.id
+          ? profileImageStatus.status : 'unavailable']}
+      </Text>
+    </View>
+  </View>
+)}
+
+<View style={[
+  styles.profileTabPanel,
+  profileTab !== 'photos' && { display: 'none' },
+]}>
+<CommunityProfileImage
             key={selected.id}
             profileId={selected.id}
+            onStatusChanged={status => setProfileImageStatus({
+              profileId: selected.id,
+              status,
+            })}
             disabled={
               busy ||
               consentEditing ||
@@ -686,43 +884,80 @@ export default function CommunityOperations() {
               selected.publication_status === 'archived'
             }
           />
+</View>
 
-          <Text style={styles.status}>
-            Publication: {selected.publication_status}
+{profileTab === 'publication' && (
+  <View style={styles.profileTabPanel}>
+    <View style={[
+      styles.profileSummaryCard,
+      { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+    ]}>
+      <View style={styles.profileStatusRow}>
+        <Text style={styles.profileCardTitle}>
+          Public-display consent
+        </Text>
+        <Text style={[
+          styles.profileStatusValue,
+          consent?.public_display_consent === true
+            && styles.profilePositiveStatus,
+        ]}>
+          {consent?.public_display_consent === true
+            ? 'Authorized' : 'Not authorized'}
+        </Text>
+      </View>
+
+      {consent && (
+        <>
+          <View style={styles.profileStatusRow}>
+            <Text style={styles.profileSecondaryText}>
+              Consent recorded
+            </Text>
+            <Text style={styles.profileStatusValue}>
+              {new Date(consent.consented_at).toLocaleDateString(
+                'en-US',
+                {
+                  year: 'numeric',
+                  month: 'long',
+                  day: 'numeric',
+                  timeZone: 'UTC',
+                }
+              )}
+            </Text>
+          </View>
+
+          <View style={styles.profileSummaryDivider} />
+
+          <Text style={styles.profileSecondaryText}>
+            Authorization evidence
           </Text>
-
-          <Text style={styles.status}>
-            Public-display consent: {
-              consent?.public_display_consent === true
-                ? 'Authorized'
-                : 'Not authorized'
-            }
+          <Text style={styles.profileDescription}>
+            {consent.consent_record}
           </Text>
+        </>
+      )}
 
-          {consent && (
-            <>
-              <Text style={styles.muted}>
-                Consent recorded: {consent.consented_at}
-              </Text>
-              <Text style={styles.muted}>
-                {consent.consent_record}
-              </Text>
-            </>
-          )}
+      {selected.publication_status !== 'archived'
+        && !consentEditing && !publicationAction && (
+        <View style={styles.publicationButtonEnd}>
+          <Pressable
+            disabled={busy}
+            onPress={openConsentEditor}
+            style={[
+              styles.publicationButton,
+              busy && { opacity: 0.5 },
+            ]}
+          >
+            <Text style={styles.buttonText}>
+              {consent
+                ? 'Replace consent record'
+                : 'Record consent'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
 
-          {selected.publication_status !== 'archived' && !consentEditing && !publicationAction && (
-            <Pressable
-              disabled={busy}
-              onPress={openConsentEditor}
-              style={styles.button}
-            >
-              <Text style={styles.buttonText}>
-                {consent ? 'Replace consent record' : 'Record consent'}
-              </Text>
-            </Pressable>
-          )}
-
-          {consentEditing && (
+    {consentEditing && (
             <View style={styles.card}>
               <Text style={styles.title}>Record authorization</Text>
 
@@ -812,91 +1047,134 @@ export default function CommunityOperations() {
             </View>
           )}
 
-          {selected.publication_status !== 'archived' && !consentEditing && !publicationAction && (
-            <Pressable
-              disabled={busy}
-              onPress={() => {
-                setError(null);
-                setMessage(null);
-                setEditorMode('edit');
-              }}
-              style={styles.button}
-            >
-              <Text style={styles.buttonText}>Edit profile</Text>
-            </Pressable>
-          )}
+
 
           {!consentEditing && !publicationAction && (
-            <View style={styles.card}>
-              <Text style={styles.title}>Publication controls</Text>
+  <View style={[
+      styles.profileSummaryCard,
+      { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+    ]}>
+    <View style={styles.profileStatusRow}>
+      <Text style={styles.profileCardTitle}>
+        Publication controls
+      </Text>
+      <Text style={[
+        styles.profileStatusValue,
+        selected.publication_status === 'published'
+          && styles.profilePositiveStatus,
+      ]}>
+        {'● '}
+        {selected.publication_status.charAt(0).toUpperCase()
+          + selected.publication_status.slice(1)}
+      </Text>
+    </View>
 
-              {selected.publication_status === 'draft' && (
-                <>
-                  <Pressable
-                    disabled={busy || consent?.public_display_consent !== true}
-                    onPress={() => {
-                      setError(null);
-                      setMessage(null);
-                      setPublicationAction('publish');
-                    }}
-                    style={styles.button}
-                  >
-                    <Text style={
-                      consent?.public_display_consent === true
-                        ? styles.buttonText
-                        : styles.muted
-                    }>
-                      Publish profile
-                    </Text>
-                  </Pressable>
+    {selected.publication_status === 'draft' && (
+      <>
+        <View style={styles.publicationActionRow}>
+          <View style={styles.publicationActionInfo}>
+            <Text style={styles.title}>Publish profile</Text>
+            <Text style={styles.profileSecondaryText}>
+              Make this profile eligible for public display
+              when Community access is enabled.
+            </Text>
+          </View>
 
-                  {consent?.public_display_consent !== true && (
-                    <Text style={styles.muted}>
-                      Public-display consent is required before publishing.
-                    </Text>
-                  )}
-                </>
-              )}
+          <Pressable
+            disabled={busy || consent?.public_display_consent !== true}
+            onPress={() => {
+              setError(null);
+              setMessage(null);
+              setPublicationAction('publish');
+            }}
+            style={[
+              styles.profileEditButton,
+              (busy || consent?.public_display_consent !== true)
+                && { opacity: 0.5 },
+            ]}
+          >
+            <Text style={styles.profileEditText}>Publish</Text>
+          </Pressable>
+        </View>
 
-              {selected.publication_status === 'published' && (
-                <Pressable
-                  disabled={busy}
-                  onPress={() => {
-                    setError(null);
-                    setMessage(null);
-                    setPublicationAction('unpublish');
-                  }}
-                  style={styles.button}
-                >
-                  <Text style={styles.buttonText}>
-                    Unpublish profile
-                  </Text>
-                </Pressable>
-              )}
+        {consent?.public_display_consent !== true && (
+          <Text style={styles.profileSecondaryText}>
+            Public-display consent is required before publishing.
+          </Text>
+        )}
+      </>
+    )}
 
-              {selected.publication_status !== 'archived' && (
-                <Pressable
-                  disabled={busy}
-                  onPress={() => {
-                    setError(null);
-                    setMessage(null);
-                    setPublicationAction('archive');
-                  }}
-                  style={styles.button}
-                >
-                  <Text style={styles.error}>Archive profile</Text>
-                </Pressable>
-              )}
+    {selected.publication_status === 'published' && (
+      <View style={styles.publicationActionRow}>
+        <View style={styles.publicationActionInfo}>
+          <Text style={styles.title}>Unpublish profile</Text>
+          <Text style={styles.profileSecondaryText}>
+            Remove the profile from public display
+            and return it to draft.
+          </Text>
+        </View>
 
-              {selected.publication_status === 'archived' && (
-                <Text style={styles.muted}>
-                  Archived profiles are read-only.
-                </Text>
-              )}
-            </View>
-          )}
+        <Pressable
+          disabled={busy}
+          onPress={() => {
+            setError(null);
+            setMessage(null);
+            setPublicationAction('unpublish');
+          }}
+          style={[
+            styles.publicationButton,
+            busy && { opacity: 0.5 },
+          ]}
+        >
+          <Text style={styles.buttonText}>Unpublish</Text>
+        </Pressable>
+      </View>
+    )}
 
-          {publicationAction && (
+    {selected.publication_status !== 'archived' && (
+      <>
+        <View style={styles.profileSummaryDivider} />
+
+        <View style={styles.publicationActionRow}>
+          <View style={styles.publicationActionInfo}>
+            <Text style={styles.title}>Archive profile</Text>
+            <Text style={styles.profileSecondaryText}>
+              Remove the profile from public display
+              and make it read-only.
+            </Text>
+          </View>
+
+          <Pressable
+            disabled={busy}
+            onPress={() => {
+              setError(null);
+              setMessage(null);
+              setPublicationAction('archive');
+            }}
+            style={[
+              styles.publicationButton,
+              styles.publicationDangerButton,
+              busy && { opacity: 0.5 },
+            ]}
+          >
+            <Text style={styles.activationDanger}>
+              Archive
+            </Text>
+          </Pressable>
+        </View>
+      </>
+    )}
+
+    {selected.publication_status === 'archived' && (
+      <Text style={styles.profileSecondaryText}>
+        Archived profiles are read-only.
+      </Text>
+    )}
+  </View>
+)}
+
+{publicationAction && (
             <View style={styles.card}>
               <Text style={styles.title}>
                 Confirm {publicationAction}
@@ -936,25 +1214,302 @@ export default function CommunityOperations() {
               </Pressable>
             </View>
           )}
-
-          <Pressable
-            disabled={busy || consentEditing || publicationAction !== null}
-            onPress={() => {
-              setSelected(null);
-              setConsent(null);
-            }}
-            style={styles.button}
-          >
-            <Text style={styles.buttonText}>Close details</Text>
-          </Pressable>
-        </View>
+  </View>
+)}
+</View>
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { marginTop: 28 },
+  publicationActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  publicationActionInfo: {
+    flexGrow: 1,
+    flexBasis: 220,
+    gap: 4,
+  },
+  publicationButtonEnd: {
+    alignItems: 'flex-end',
+    marginTop: 4,
+  },
+  publicationButton: {
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  publicationDangerButton: {
+    borderColor: color.danger,
+  },
+
+  profileHeaderStatus: {
+    color: color.muted,
+    fontSize: 14,
+    marginTop: 4,
+    fontWeight: '500',
+  },
+  profilePositiveStatus: {
+    color: color.primary,
+  },
+  profileCardTitle: {
+    color: color.text,
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  profileBusinessName: {
+    color: color.text,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  profileSecondaryText: {
+    color: color.muted,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  profileDescription: {
+    color: color.text,
+    fontSize: 15,
+    lineHeight: 23,
+    marginTop: 4,
+  },
+  profileStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  profileStatusValue: {
+    color: color.text,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  profileSummaryDivider: {
+    height: 1,
+    backgroundColor: color.border,
+    marginVertical: 8,
+  },
+
+  profileEditButton: {
+    backgroundColor: color.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  profileEditText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  profileTabs: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderColor: color.border,
+    marginTop: 12,
+    marginBottom: 14,
+    gap: 8,
+  },
+  profileTab: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  profileTabActive: {
+    borderBottomColor: color.primary,
+  },
+  profileTabText: {
+    color: color.muted,
+    fontWeight: '500',
+  },
+  profileTabTextActive: {
+    color: color.primary,
+    fontWeight: '700',
+  },
+  profileOverviewGrid: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  profileSummaryCard: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 10,
+    padding: 20,
+    gap: 12,
+  },
+  profileTabPanel: {
+    gap: 10,
+  },
+
+  profileDetailHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 8,
+  },
+  profileBackButton: {
+    width: 40,
+    height: 40,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileBackIcon: {
+    color: color.primary,
+    fontSize: 28,
+    fontWeight: '600',
+  },
+  profileDetailName: {
+    color: color.text,
+    fontSize: 22,
+    fontWeight: '700',
+  },
+
+  activationHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  activationStatus: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  activationDanger: {
+    color: color.danger,
+    fontWeight: '600',
+  },
+  directoryToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 8,
+  },
+  directorySearch: {
+    flexGrow: 1,
+    flexBasis: 180,
+    minHeight: 38,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    color: color.text,
+    fontSize: 13,
+  },
+  directoryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    marginTop: 10,
+    gap: 10,
+  },
+  directoryColumn: {
+    color: color.muted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  directoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 56,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    gap: 10,
+    borderBottomWidth: 1,
+    borderColor: color.border,
+  },
+  directoryRowCompact: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 5,
+  },
+  directoryCell: {
+    color: color.text,
+    fontSize: 13,
+    minWidth: 0,
+  },
+  directoryChevron: {
+    width: 24,
+    textAlign: 'right',
+    fontSize: 22,
+    color: color.muted,
+  },
+
+  managementHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  managementTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: color.text,
+    flexGrow: 1,
+  },
+  managementActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  managementRefresh: {
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  managementCreate: {
+    backgroundColor: color.primary,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  managementCreateText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  managementMetrics: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 16,
+  },
+  managementMetric: {
+    flexGrow: 1,
+    flexBasis: 140,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 10,
+    padding: 12,
+    gap: 4,
+    backgroundColor: color.surface,
+  },
+  managementMetricLabel: {
+    fontSize: 14,
+    color: color.muted,
+  },
+
+  container: { marginTop: 0 },
   heading: {
     color: color.text,
     fontSize: 24,

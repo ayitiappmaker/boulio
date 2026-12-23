@@ -289,25 +289,51 @@ export default function CommunityProfileGallery({
   }
 
   return (
-    <section style={{
-      border: '1px solid #e5e7eb',
-      borderRadius: 12,
-      padding: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 12,
-    }}>
-      <strong>Product &amp; Service Photos</strong>
+    <section style={mediaPanel}>
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginBottom: 16,
+      }}>
+        <div style={{ flex: '1 1 180px' }}>
+          <strong>Product &amp; service photos</strong>
+          <div style={{ ...mutedText, marginTop: 4 }}>
+            {loaded
+              ? `${images.length} of ${MAX_IMAGES} images`
+              : 'Gallery not loaded'}
+          </div>
+        </div>
 
-      <small>
-        {loaded
-          ? `${images.length}/${MAX_IMAGES} images`
-          : 'Gallery not loaded'}
-      </small>
+        <button
+          type="button"
+          disabled={busy || !!pending}
+          style={mediaButton}
+          onClick={() => void refresh()}
+        >
+          Refresh
+        </button>
 
-      <small>
-        Showcase products, completed work, or available services.
-      </small>
+        {!disabled && (
+          <button
+            type="button"
+            disabled={
+              blocked ||
+              !!pending ||
+              images.length >= MAX_IMAGES
+            }
+            style={{
+              ...primaryButton,
+              opacity: blocked || !!pending ||
+                images.length >= MAX_IMAGES ? 0.45 : 1,
+            }}
+            onClick={() => choose(null)}
+          >
+            + Add image
+          </button>
+        )}
+      </div>
 
       <input
         ref={input}
@@ -321,22 +347,25 @@ export default function CommunityProfileGallery({
       />
 
       {loaded && images.length === 0 && (
-        <span>No gallery images uploaded.</span>
+        <div style={mutedText}>
+          No gallery images uploaded.
+        </div>
       )}
 
       <div style={{
-        display: 'flex',
-        flexWrap: 'wrap',
+        display: 'grid',
+        gridTemplateColumns:
+          'repeat(auto-fill, minmax(180px, 1fr))',
         gap: 12,
       }}>
         {images.map((image, index) => (
           <div
             key={image.image_id}
             style={{
-              width: 180,
+              minWidth: 0,
               padding: 8,
               border: '1px solid #e5e7eb',
-              borderRadius: 10,
+              borderRadius: 9,
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
@@ -348,60 +377,102 @@ export default function CommunityProfileGallery({
                 alt={`Gallery image ${index + 1}`}
                 style={{
                   width: '100%',
-                  height: 140,
+                  height: 132,
                   objectFit: 'contain',
-                  background: '#f9fafb',
-                  borderRadius: 8,
+                  background: '#f5f7f6',
+                  borderRadius: 6,
                 }}
               />
             ) : (
-              <small>Preview unavailable.</small>
+              <div style={{
+                ...mutedText,
+                height: 132,
+                display: 'grid',
+                placeItems: 'center',
+                background: '#f5f7f6',
+              }}>
+                Preview unavailable
+              </div>
             )}
 
-            <small>Image {index + 1}</small>
+            <small style={mutedText}>
+              Image {index + 1}
+            </small>
 
             {!disabled && (
-              <>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+              }}>
                 <button
                   type="button"
+                  aria-label="Move image left"
+                  title="Move left"
+                  disabled={blocked || !!pending || index === 0}
+                  style={{
+                    ...mediaButton,
+                    padding: '5px 8px',
+                    opacity: blocked || !!pending ||
+                      index === 0 ? 0.35 : 1,
+                  }}
+                  onClick={() => move(index, -1)}
+                >
+                  ‹
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Move image right"
+                  title="Move right"
+                  disabled={
+                    blocked ||
+                    !!pending ||
+                    index === images.length - 1
+                  }
+                  style={{
+                    ...mediaButton,
+                    padding: '5px 8px',
+                    opacity: blocked || !!pending ||
+                      index === images.length - 1 ? 0.35 : 1,
+                  }}
+                  onClick={() => move(index, 1)}
+                >
+                  ›
+                </button>
+
+                <div style={{ flex: 1 }} />
+
+                <button
+                  type="button"
+                  aria-label="Replace image"
+                  title="Replace image"
                   disabled={blocked || !!pending}
+                  style={{
+                    ...mediaButton,
+                    padding: '5px 8px',
+                    opacity: blocked || pending ? 0.35 : 1,
+                  }}
                   onClick={() => choose(image.image_id)}
                 >
-                  Replace
+                  ✎
                 </button>
 
                 <button
                   type="button"
+                  aria-label="Remove image"
+                  title="Remove image"
                   disabled={blocked || !!pending}
+                  style={{
+                    ...dangerButton,
+                    padding: '5px 8px',
+                    opacity: blocked || pending ? 0.35 : 1,
+                  }}
                   onClick={() => remove(image.image_id)}
                 >
-                  Remove
+                  ×
                 </button>
-
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    disabled={
-                      blocked || !!pending || index === 0
-                    }
-                    onClick={() => move(index, -1)}
-                  >
-                    Move left
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={
-                      blocked ||
-                      !!pending ||
-                      index === images.length - 1
-                    }
-                    onClick={() => move(index, 1)}
-                  >
-                    Move right
-                  </button>
-                </div>
-              </>
+              </div>
             )}
           </div>
         ))}
@@ -410,29 +481,35 @@ export default function CommunityProfileGallery({
       {pending && !disabled && (
         <div style={{
           display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'flex-start',
-          gap: 8,
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginTop: 16,
+          padding: 12,
+          background: '#f5f7f6',
+          borderRadius: 8,
         }}>
-          <strong>
+          <img
+            src={pending.preview}
+            alt="Pending gallery image"
+            style={{
+              width: 100,
+              height: 100,
+              objectFit: 'contain',
+              borderRadius: 6,
+            }}
+          />
+
+          <strong style={{ flex: '1 1 140px' }}>
             {pending.imageId
               ? 'Replacement preview'
               : 'New image preview'}
           </strong>
 
-          <img
-            src={pending.preview}
-            alt="Pending gallery image"
-            style={{
-              width: 160,
-              height: 160,
-              objectFit: 'contain',
-            }}
-          />
-
           <button
             type="button"
             disabled={blocked}
+            style={primaryButton}
             onClick={save}
           >
             Save image
@@ -441,6 +518,7 @@ export default function CommunityProfileGallery({
           <button
             type="button"
             disabled={busy}
+            style={mediaButton}
             onClick={() => setPending(null)}
           >
             Cancel
@@ -448,37 +526,60 @@ export default function CommunityProfileGallery({
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 8 }}>
-        {!disabled && (
-          <button
-            type="button"
-            disabled={
-              blocked ||
-              !!pending ||
-              images.length >= MAX_IMAGES
-            }
-            onClick={() => choose(null)}
-          >
-            Add image
-          </button>
-        )}
-
-        <button
-          type="button"
-          disabled={busy || !!pending}
-          onClick={() => void refresh()}
-        >
-          Refresh gallery
-        </button>
+      <div style={{ ...mutedText, marginTop: 12 }}>
+        JPEG, PNG or WebP · Max 10 MB per image
       </div>
 
-      <small>
-        JPEG, PNG or WebP. Maximum original size: 10 MB.
-      </small>
-
-      {disabled && <small>Gallery editing unavailable.</small>}
+      {disabled && (
+        <small style={mutedText}>
+          Gallery editing unavailable.
+        </small>
+      )}
       {busy && <small role="status">Processing gallery...</small>}
-      {message && <small role="status">{message}</small>}
+      {message && (
+        <div role="status" style={{
+          ...mutedText,
+          marginTop: 8,
+        }}>
+          {message}
+        </div>
+      )}
     </section>
   );
 }
+
+const mediaButton = {
+  border: '1px solid #dfe5e2',
+  borderRadius: 7,
+  padding: '8px 12px',
+  background: '#ffffff',
+  color: '#20352f',
+  fontSize: 13,
+  fontWeight: 500,
+  cursor: 'pointer',
+};
+
+const primaryButton = {
+  ...mediaButton,
+  background: '#09664f',
+  borderColor: '#09664f',
+  color: '#ffffff',
+};
+
+const dangerButton = {
+  ...mediaButton,
+  color: '#b42318',
+};
+
+const mutedText = {
+  color: '#64716c',
+  fontSize: 12,
+  lineHeight: 1.5,
+};
+
+const mediaPanel = {
+  border: '1px solid #e5e7eb',
+  borderRadius: 10,
+  padding: 16,
+  color: '#20352f',
+};

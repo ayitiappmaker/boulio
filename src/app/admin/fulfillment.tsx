@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import AdminNavigation, { type AdminSection } from '@/components/admin/AdminNavigation';
 import CommercialOperations from '@/components/admin/CommercialOperations';
+import CommercialPricing from '@/components/admin/CommercialPricing';
 import CommunityOperations from '@/components/admin/CommunityOperations';
 import {
   ActivityIndicator,
+  useWindowDimensions,
   Modal,
   Pressable,
   ScrollView,
@@ -56,9 +59,19 @@ const FILTERS: Array<{ key: FilterKey; label: string }> = [
 const RECONCILE_NOTICE = 'This records an existing Stripe refund. It does not issue a new refund.';
 
 export default function AdminFulfillmentScreen() {
+  const { width } = useWindowDimensions();
+  const compact = width < 900;
+  const [activeSection, setActiveSection] =
+    useState<AdminSection>('overview');
   const [orders, setOrders] = useState<AdminFulfillmentOrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [inspectedOrderId, setInspectedOrderId] =
+    useState<string | null>(null);
+  const [resultOrderId, setResultOrderId] =
+    useState<string | null>(null);
+  const compactConsumerTable = width < 1100;
+  const [consumerSearch, setConsumerSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterKey>('needs_review');
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageMessage, setPageMessage] = useState<string | null>(null);
@@ -78,14 +91,29 @@ export default function AdminFulfillmentScreen() {
   }, []);
 
   const visibleOrders = useMemo(() => {
-    const filtered = orders.filter((order) => matchesFilter(order, activeFilter));
+    const query = consumerSearch.trim().toLowerCase();
+    const filtered = orders.filter((order) =>
+      matchesFilter(order, activeFilter) &&
+      (!query || [
+        order.id,
+        order.recipientPhone,
+        order.productName,
+        order.carrier,
+        order.status,
+        order.paymentStatus,
+        order.supplierStatus,
+        order.supplierReference,
+      ].some(value =>
+        String(value ?? '').toLowerCase().includes(query)
+      ))
+    );
 
     if (activeFilter !== 'needs_review') {
       return filtered;
     }
 
     return [...filtered].sort(compareNeedsReviewOrders);
-  }, [orders, activeFilter]);
+  }, [orders, activeFilter, consumerSearch]);
 
   async function loadDashboardData(nextMode: 'initial' | 'refresh' = 'initial') {
     if (nextMode === 'initial') {
@@ -167,6 +195,8 @@ export default function AdminFulfillmentScreen() {
   async function runAction(action: ManualAction, order: AdminFulfillmentOrderRecord) {
     setActionLoading(true);
     setPageError(null);
+    setResultOrderId(order.id);
+    setLastResult(null);
     setLastResultLabel(`${actionLabel(action)} - ${shortOrderId(order.id)}`);
 
     try {
@@ -197,6 +227,8 @@ export default function AdminFulfillmentScreen() {
     setActionLoading(true);
     setPageError(null);
     setReconcileFieldError(null);
+    setResultOrderId(order.id);
+    setLastResult(null);
     setLastResultLabel(`Reconcile Stripe Refund - ${shortOrderId(order.id)}`);
 
     try {
@@ -230,43 +262,88 @@ export default function AdminFulfillmentScreen() {
 
   return (
     <View style={styles.page}>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.hero}>
-          <Text style={styles.kicker}>Internal tool</Text>
-          <Text style={styles.title}>Admin Fulfillment</Text>
-          <Text style={styles.subtitle}>
-            Manual-only DT One fulfillment for paid top-up orders. The browser never talks to DT One directly.
-          </Text>
-          <View style={styles.badgeRow}>
-            <Badge label="Server-side wrapper" tone="neutral" />
-            <Badge label="No webhook automation" tone="warning" />
-            <Badge label={`${orders.length} recent orders`} tone="success" />
-          </View>
-        </View>
-
-        <View style={styles.toolbar}>
-          <View style={styles.filterRow}>
-            {FILTERS.map((filter) => (
-              <FilterChip
-                key={filter.key}
-                label={filter.label}
-                selected={activeFilter === filter.key}
-                onPress={() => setActiveFilter(filter.key)}
-              />
-            ))}
-          </View>
-
+      <View style={{
+        flex: 1,
+        flexDirection: compact ? 'column' : 'row',
+      }}>
+        <AdminNavigation
+          active={activeSection}
+          onChange={setActiveSection}
+          compact={compact}
+          disabled={actionLoading || pendingModal !== null}
+        />
+        <ScrollView
+          style={{ flex: 1, minWidth: 0 }}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+        {activeSection === 'consumer' && (
+          <>
+        <View style={styles.consumerHeading}>
+          <Text style={styles.consumerTitle}>Consumer Operations</Text>
           <Pressable
             accessibilityRole="button"
             disabled={loading || refreshing || actionLoading}
             onPress={() => void loadDashboardData('refresh')}
-            style={({ pressed }) => [
-              styles.refreshButton,
-              pressed && !loading && !refreshing && !actionLoading && styles.refreshButtonPressed,
-            ]}>
-            {refreshing ? <ActivityIndicator color={Colors.light.primary} /> : <Text style={styles.refreshText}>Refresh</Text>}
+            style={styles.refreshButton}>
+            {refreshing
+              ? <ActivityIndicator color={Colors.light.primary} />
+              : <Text style={styles.refreshText}>Refresh</Text>}
           </Pressable>
         </View>
+
+        <View style={styles.consumerMetrics}>
+          {[
+            { label: 'Recent orders', value: orders.length },
+            { label: 'Completed', value: orders.filter(
+              order => matchesFilter(order, 'completed')).length },
+            { label: 'Pending supplier', value: orders.filter(
+              order => matchesFilter(order, 'pending_supplier')).length },
+            { label: 'Failed', value: orders.filter(
+              order => matchesFilter(order, 'failed')).length },
+          ].map(metric => (
+            <View key={metric.label} style={styles.consumerMetric}>
+              <Text style={styles.noticeText}>{metric.label}</Text>
+              <Text style={styles.consumerMetricValue}>
+                {loading || pageError ? '—' : metric.value}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.consumerToolbar}>
+          <TextInput
+            accessibilityLabel="Search recent orders"
+            placeholder="Search orders..."
+            value={consumerSearch}
+            onChangeText={setConsumerSearch}
+            style={styles.consumerSearch}
+          />
+          {[...FILTERS].sort((a, b) =>
+            Number(b.key === 'all') - Number(a.key === 'all')
+          ).map(filter => (
+            <FilterChip
+              key={filter.key}
+              label={filter.label}
+              selected={activeFilter === filter.key}
+              onPress={() => setActiveFilter(filter.key)}
+            />
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setConsumerSearch('');
+              setActiveFilter('all');
+            }}>
+            <Text style={styles.refreshText}>Reset</Text>
+          </Pressable>
+        </View>
+
+        {!loading && !pageError && (
+          <Text style={styles.noticeText}>
+            Showing {visibleOrders.length} of {orders.length} loaded orders
+          </Text>
+        )}
 
         {loading ? (
           <View style={styles.noticeCard}>
@@ -292,8 +369,83 @@ export default function AdminFulfillmentScreen() {
             ) : null}
 
             <View style={styles.orderList}>
+              {!compactConsumerTable && visibleOrders.length > 0 && (
+                <View style={styles.consumerTableHeader}>
+                  {[
+                    ['Date', 1.2],
+                    ['Recipient', 1.2],
+                    ['Product', 1.6],
+                    ['Amount', 0.8],
+                    ['Status', 1.2],
+                  ].map(([heading, flex]) => (
+                    <Text key={String(heading)}
+                      style={[styles.consumerColumnHeading, {
+                        flex: Number(flex),
+                        textAlign: heading === 'Amount' ? 'right' : 'left',
+                      }]}>
+                      {heading}
+                    </Text>
+                  ))}
+                  <View style={{ width: 24 }} />
+                </View>
+              )}
               {visibleOrders.map((order) => (
-                <View key={order.id} style={styles.orderCard}>
+                <View key={order.id}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Inspect order ${order.id}`}
+                    accessibilityState={{
+                      expanded: inspectedOrderId === order.id,
+                      disabled: actionLoading || pendingModal !== null,
+                    }}
+                    disabled={actionLoading || pendingModal !== null}
+                    onPress={() => setInspectedOrderId(
+                      inspectedOrderId === order.id ? null : order.id
+                    )}
+                    style={[
+                      styles.consumerTableRow,
+                      compactConsumerTable && styles.consumerTableRowCompact,
+                      inspectedOrderId === order.id && {
+                        backgroundColor: Colors.light.primarySoft,
+                      },
+                    ]}>
+                    <Text style={[styles.consumerCell, {
+                      flex: compactConsumerTable ? undefined : 1.2,
+                    }]}>
+                      {formatCreatedAt(order.createdAt)}
+                    </Text>
+                    <Text style={[styles.consumerCell, {
+                      flex: compactConsumerTable ? undefined : 1.2,
+                    }]}>
+                      {order.recipientPhone}
+                    </Text>
+                    <Text style={[styles.consumerCell, {
+                      flex: compactConsumerTable ? undefined : 1.6,
+                    }]}>
+                      {order.productName}
+                    </Text>
+                    <Text style={[styles.consumerCell, {
+                      flex: compactConsumerTable ? undefined : 0.8,
+                      textAlign: compactConsumerTable ? 'left' : 'right',
+                      fontWeight: '600',
+                    }]}>
+                      {formatMoney(order.totalUsd)}
+                    </Text>
+                    <View style={{
+                      flex: compactConsumerTable ? undefined : 1.2,
+                      alignItems: 'flex-start',
+                    }}>
+                      <StatusBadge
+                        label={formatOrderStatusLabel(order.status)}
+                        tone={statusTone(order.status)}
+                      />
+                    </View>
+                    <Text style={styles.consumerChevron}>
+                      {inspectedOrderId === order.id ? '⌄' : '›'}
+                    </Text>
+                  </Pressable>
+                  {inspectedOrderId === order.id && (
+                    <View style={styles.orderCard}>
                   <View style={styles.orderHeader}>
                     <View style={styles.orderHeaderText}>
                       <Text style={styles.orderCreatedAt}>{formatCreatedAt(order.createdAt)}</Text>
@@ -362,12 +514,17 @@ export default function AdminFulfillmentScreen() {
                   ) : !isActionAllowed('live_manual', order) ? (
                     <Text style={styles.hintTextSecondary}>{getActionBlockReason('live_manual', order)}</Text>
                   ) : null}
+                    </View>
+                  )}
                 </View>
               ))}
             </View>
           </>
         ) : null}
 
+        {inspectedOrderId !== null &&
+          resultOrderId === inspectedOrderId &&
+          (lastResult !== null || actionLoading) && (
         <View style={styles.resultCard}>
           <View style={styles.resultHeader}>
             <View>
@@ -387,7 +544,12 @@ export default function AdminFulfillmentScreen() {
             <Text style={styles.noticeText}>Run an action to inspect the returned JSON here.</Text>
           )}
         </View>
+        )}
 
+          </>
+        )}
+
+        {activeSection === 'audit' && (
         <View style={styles.recentActionsCard}>
           <View style={styles.resultHeader}>
             <View>
@@ -419,9 +581,132 @@ export default function AdminFulfillmentScreen() {
             ))}
           </View>
         </View>
-        <CommercialOperations />
-        <CommunityOperations />
-      </ScrollView>
+        )}
+
+        {activeSection === 'overview' && (
+          <View style={{ gap: 12 }}>
+            <Text style={styles.title}>Boulio Overview</Text>
+            <Text style={styles.subtitle}>
+              Consumer and commercial operations
+            </Text>
+
+            <View style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
+            }}>
+              <Text style={styles.sectionTitle}>
+                Consumer operations
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={loading || refreshing || actionLoading}
+                onPress={() => void loadDashboardData('refresh')}
+                style={styles.refreshButton}
+              >
+                <Text style={styles.refreshText}>
+                  {refreshing ? 'Refreshing...' : 'Refresh consumer'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.subtitle}>
+              Based on recent loaded orders
+            </Text>
+
+            {loading ? (
+              <ActivityIndicator color={Colors.light.primary} />
+            ) : pageError ? (
+              <Text style={styles.hintTextSecondary}>
+                Consumer metrics unavailable. {pageError}
+              </Text>
+            ) : (
+              <View style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                gap: 12,
+              }}>
+                {[
+                  {
+                    label: 'Recent orders',
+                    value: orders.length,
+                  },
+                  {
+                    label: 'Completed orders',
+                    value: orders.filter(order =>
+                      matchesFilter(order, 'completed')).length,
+                  },
+                  {
+                    label: 'Failed orders',
+                    value: orders.filter(order =>
+                      matchesFilter(order, 'failed')).length,
+                  },
+                  {
+                    label: 'Needs review',
+                    value: orders.filter(order =>
+                      matchesFilter(order, 'needs_review')).length,
+                  },
+                  {
+                    label: 'Pending supplier',
+                    value: orders.filter(order =>
+                      matchesFilter(order, 'pending_supplier')).length,
+                  },
+                  {
+                    label: 'Recent order value',
+                    value: formatMoney(orders.reduce(
+                      (total, order) => total + order.totalUsd, 0
+                    )),
+                  },
+                ].map(metric => (
+                  <View key={metric.label} style={{
+                    flexGrow: 1,
+                    flexBasis: 180,
+                    minWidth: 0,
+                    borderWidth: 1,
+                    borderColor: Colors.light.border,
+                    borderRadius: 12,
+                    backgroundColor: '#FFFFFF',
+                    padding: 18,
+                    gap: 10,
+                  }}>
+                    <Text style={{
+                      color: Colors.light.textSecondary,
+                      fontSize: 13,
+                    }}>
+                      {metric.label}
+                    </Text>
+                    <Text style={{
+                      color: Colors.light.text,
+                      fontSize: 28,
+                      fontWeight: '700',
+                    }}>
+                      {metric.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        {(activeSection === 'overview' ||
+          activeSection === 'commercial' ||
+          activeSection === 'finance' ||
+          activeSection === 'system') && (
+          <CommercialOperations section={activeSection} />
+        )}
+
+        {activeSection === 'pricing' && (
+          <CommercialPricing />
+        )}
+
+        {activeSection === 'community' && (
+          <CommunityOperations />
+        )}
+        </ScrollView>
+      </View>
 
       <Modal
         visible={pendingModal?.kind === 'live_manual'}
@@ -918,6 +1203,98 @@ function Detail({
 }
 
 const styles = StyleSheet.create({
+  consumerTableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderColor: Colors.light.border,
+  },
+  consumerColumnHeading: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+  },
+  consumerTableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderColor: Colors.light.border,
+  },
+  consumerTableRowCompact: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  consumerCell: {
+    fontSize: 13,
+    color: Colors.light.text,
+    minWidth: 0,
+  },
+  consumerChevron: {
+    width: 24,
+    textAlign: 'right',
+    fontSize: 22,
+    color: Colors.light.textSecondary,
+  },
+
+  consumerHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  consumerTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: Colors.light.text,
+    flex: 1,
+  },
+  consumerMetrics: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  consumerMetric: {
+    flexGrow: 1,
+    flexBasis: 140,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    borderRadius: 10,
+    padding: 12,
+    gap: 4,
+    backgroundColor: '#FFFFFF',
+  },
+  consumerMetricValue: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  consumerToolbar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  consumerSearch: {
+    flexGrow: 1,
+    flexBasis: 180,
+    minHeight: 38,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    fontSize: 13,
+    color: Colors.light.text,
+  },
+
   page: {
     flex: 1,
     backgroundColor: '#FFFFFF',
