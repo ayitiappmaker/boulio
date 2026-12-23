@@ -323,6 +323,59 @@ Deno.serve(async (req) => {
 
     const orderBefore = await fetchTopUpOrderById(baseUrl, serviceRoleKey, targetId);
 
+    let recoveryAuthorizedReference: string | null = null;
+
+    if (
+      action === 'live_manual' &&
+      orderBefore?.supplier_reference?.trim() &&
+      ['failed', 'pending'].includes(
+        orderBefore.supplier_status ?? ''
+      )
+    ) {
+      const reason =
+        typeof body?.reprocessing_reason === 'string'
+          ? body.reprocessing_reason.trim()
+          : '';
+
+      if (reason.length < 5 || reason.length > 500) {
+        return jsonResponse(400, {
+          ok: false,
+          code: 'INVALID_REPROCESSING_REASON',
+          message: 'A reprocessing reason of 5–500 characters is required.',
+        }, corsHeaders);
+      }
+
+      const started = await insertFulfillmentActionLog(
+        baseUrl,
+        serviceRoleKey,
+        {
+          adminUserId: adminUser.id,
+          adminEmail: adminUser.email,
+          action: 'live_manual',
+          targetType: 'topup_order',
+          targetId,
+          orderBefore,
+          orderAfter: orderBefore,
+          response: {
+            ok: true,
+            code: 'CONSUMER_REPROCESSING_REQUESTED',
+            reprocessing_reason: reason,
+          },
+        },
+      );
+
+      if (!started.ok) {
+        return jsonResponse(503, {
+          ok: false,
+          code: 'REPROCESSING_AUDIT_UNAVAILABLE',
+          message: 'Recovery audit could not be saved. No purchase was submitted.',
+        }, corsHeaders);
+      }
+
+      recoveryAuthorizedReference =
+        orderBefore.supplier_reference.trim();
+    }
+
     console.error('ADMIN_STAGE_FORWARD');
     try {
       const forwardedResponse = await fetch(`${baseUrl}/functions/v1/fulfill-topup`, {
@@ -333,7 +386,11 @@ Deno.serve(async (req) => {
           'Content-Type': 'application/json',
           'x-fulfillment-admin-secret': fulfillmentAdminSecret,
         },
-        body: JSON.stringify(forwardPayload),
+        body: JSON.stringify({
+            ...forwardPayload,
+            recovery_authorized_reference:
+              recoveryAuthorizedReference,
+          }),
       });
 
       console.error('ADMIN_STAGE_PARSE_FORWARD');

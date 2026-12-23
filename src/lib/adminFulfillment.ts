@@ -182,11 +182,15 @@ export async function fetchAdminFulfillmentLogs(): Promise<AdminFulfillmentLogLi
 export async function runAdminFulfillmentAction(
   action: AdminFulfillmentAction,
   targetId: string,
+  reprocessingReason?: string,
 ): Promise<AdminFulfillmentActionResult> {
   return (await sendAdminFulfillmentRequest({
     action,
     target_type: 'topup_order',
     target_id: targetId,
+    ...(reprocessingReason !== undefined
+      ? { reprocessing_reason: reprocessingReason.trim() }
+      : {}),
   })) as AdminFulfillmentActionResult;
 }
 

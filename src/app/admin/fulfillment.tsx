@@ -83,6 +83,7 @@ export default function AdminFulfillmentScreen() {
   const [actionLoading, setActionLoading] = useState(false);
   const [pendingModal, setPendingModal] = useState<PendingModal | null>(null);
   const [confirmationValue, setConfirmationValue] = useState('');
+  const [reprocessingReason, setReprocessingReason] = useState('');
   const [stripeRefundIdInput, setStripeRefundIdInput] = useState('');
   const [reconcileFieldError, setReconcileFieldError] = useState<string | null>(null);
 
@@ -174,6 +175,7 @@ export default function AdminFulfillmentScreen() {
     }
 
     if (action === 'live_manual') {
+      setReprocessingReason('');
       setPendingModal({ kind: 'live_manual', order });
       setConfirmationValue('');
       return;
@@ -192,7 +194,11 @@ export default function AdminFulfillmentScreen() {
     setReconcileFieldError(null);
   }
 
-  async function runAction(action: ManualAction, order: AdminFulfillmentOrderRecord) {
+  async function runAction(
+    action: ManualAction,
+    order: AdminFulfillmentOrderRecord,
+    reason?: string,
+  ) {
     setActionLoading(true);
     setPageError(null);
     setResultOrderId(order.id);
@@ -200,7 +206,7 @@ export default function AdminFulfillmentScreen() {
     setLastResultLabel(`${actionLabel(action)} - ${shortOrderId(order.id)}`);
 
     try {
-      const response = await runAdminFulfillmentAction(action, order.id);
+      const response = await runAdminFulfillmentAction(action, order.id, reason);
       setLastResult(response);
       if (isSuccessResponse(response)) {
         setPageMessage(getResponseMessage(response) ?? `${actionLabel(action)} finished.`);
@@ -256,6 +262,15 @@ export default function AdminFulfillmentScreen() {
   const pendingOrder = pendingModal?.order ?? null;
   const confirmationMatches = !!pendingOrder && matchesConfirmation(confirmationValue, pendingOrder.id);
   const liveManualAllowed = pendingOrder ? isActionAllowed('live_manual', pendingOrder) : false;
+  const requiresRecoveryReason =
+    pendingOrder !== null &&
+    isConsumerRecovery(pendingOrder);
+
+  const recoveryReasonValid =
+    !requiresRecoveryReason ||
+    (reprocessingReason.trim().length >= 5 &&
+      reprocessingReason.trim().length <= 500);
+
   const refundIdValidation = validateStripeRefundIdInput(stripeRefundIdInput);
   const reconcileConfirmEnabled =
     pendingModal?.kind === 'reconcile_refund' && refundIdValidation.ok && !actionLoading;
@@ -487,13 +502,15 @@ export default function AdminFulfillmentScreen() {
                       tone="neutral"
                     />
                     <ActionButton
-                      label="Live Manual Fulfill"
+                      label={isConsumerRecovery(order)
+                        ? 'Reprocess transaction'
+                        : 'Fulfill transaction'}
                       disabled={!isActionAllowed('live_manual', order) || actionLoading}
                       onPress={() => void handleAction('live_manual', order)}
                       tone="primary"
                     />
                     <ActionButton
-                      label="Check Status"
+                      label="Check status & reconcile"
                       disabled={!isActionAllowed('check_status', order) || actionLoading}
                       onPress={() => void handleAction('check_status', order)}
                       tone="neutral"
@@ -720,8 +737,16 @@ export default function AdminFulfillmentScreen() {
             onPress={(event) => {
               event.stopPropagation();
             }}>
-            <Text style={styles.modalTitle}>Create DT One Transaction</Text>
-            <Text style={styles.modalSubtitle}>Confirm the order before creating the DT One transaction.</Text>
+            <Text style={styles.modalTitle}>
+              {requiresRecoveryReason
+                ? 'Reprocess transaction'
+                : 'Fulfill transaction'}
+            </Text>
+            <Text style={styles.modalSubtitle}>
+              {requiresRecoveryReason
+                ? 'A fresh supplier check must authorize another attempt. No additional customer payment will be collected.'
+                : 'Confirm the order before creating the DT One transaction.'}
+            </Text>
 
             {pendingOrder ? (
               <View style={styles.confirmSummary}>
@@ -748,6 +773,24 @@ export default function AdminFulfillmentScreen() {
               onChangeText={setConfirmationValue}
             />
 
+            {requiresRecoveryReason && (
+              <>
+                <Text style={styles.confirmLabel}>
+                  Reprocessing reason (5–500 characters)
+                </Text>
+                <TextInput
+                  multiline
+                  maxLength={500}
+                  editable={!actionLoading}
+                  placeholder="Explain why another attempt is required"
+                  placeholderTextColor={Colors.light.textTertiary}
+                  style={[styles.confirmInput, { minHeight: 80, textAlignVertical: 'top' }]}
+                  value={reprocessingReason}
+                  onChangeText={setReprocessingReason}
+                />
+              </>
+            )}
+
             <View style={styles.modalActions}>
               <Pressable
                 accessibilityRole="button"
@@ -759,21 +802,31 @@ export default function AdminFulfillmentScreen() {
 
               <Pressable
                 accessibilityRole="button"
-                disabled={actionLoading || !confirmationMatches || !liveManualAllowed}
+                disabled={actionLoading || !confirmationMatches || !liveManualAllowed || !recoveryReasonValid}
                 onPress={() => {
-                  if (pendingOrder && confirmationMatches && liveManualAllowed) {
-                    void runAction('live_manual', pendingOrder);
+                  if (pendingOrder && confirmationMatches && liveManualAllowed && recoveryReasonValid) {
+                    void runAction(
+                      'live_manual',
+                      pendingOrder,
+                      requiresRecoveryReason
+                        ? reprocessingReason.trim()
+                        : undefined,
+                    );
                   }
                 }}
                 style={({ pressed }) => [
                   styles.primaryButton,
-                  (actionLoading || !confirmationMatches || !liveManualAllowed) && styles.primaryButtonDisabled,
-                  pressed && !actionLoading && confirmationMatches && liveManualAllowed && styles.primaryButtonPressed,
+                  (actionLoading || !confirmationMatches || !liveManualAllowed || !recoveryReasonValid) && styles.primaryButtonDisabled,
+                  pressed && !actionLoading && confirmationMatches && liveManualAllowed && recoveryReasonValid && styles.primaryButtonPressed,
                 ]}>
                 {actionLoading ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.primaryButtonText}>Create DT One Transaction</Text>
+                  <Text style={styles.primaryButtonText}>
+                    {requiresRecoveryReason
+                      ? 'Confirm reprocessing'
+                      : 'Confirm fulfillment'}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -920,6 +973,12 @@ function isActionAllowed(action: ManualAction, order: AdminFulfillmentOrderRecor
   }
 
   return canRunAdminCheckStatus(order);
+}
+
+function isConsumerRecovery(order: AdminFulfillmentOrderRecord) {
+  return Boolean(order.supplierReference?.trim()) &&
+    (order.supplierStatus === 'failed' ||
+      order.supplierStatus === 'pending');
 }
 
 function getActionBlockReason(action: ManualAction, order: AdminFulfillmentOrderRecord) {
