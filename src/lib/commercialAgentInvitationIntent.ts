@@ -23,7 +23,7 @@ export function clearAgentInvitationToken() {
 
 // Imported before Expo Router and analytics. URL fragments are not sent in HTTP
 // requests or Referrer headers; remove the token before app initialization too.
-if (typeof window !== 'undefined' && window.location.pathname === '/business/invite') {
+if (typeof window !== 'undefined' && window.location?.pathname === '/business/invite') {
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
   const token = hash.get('token');
   if (token && TOKEN.test(token)) {
