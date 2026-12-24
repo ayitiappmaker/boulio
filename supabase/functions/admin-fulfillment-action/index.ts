@@ -2084,7 +2084,23 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
     ]);
     const requests = [...pending, ...recent].map((row: any) => {
       const refunded = (row.commercial_credit_fundings?.commercial_funding_refunds ?? []).reduce((total: number, refund: any) => total + Number(refund.amount_cents ?? 0), 0);
-      return { ...row, reconciliation_status: row.status === 'approved' && refunded - Number(row.refunded_before_cents) >= Number(row.requested_cents) ? 'reconciled' : 'not_reconciled' };
+      const requested = Number(row.requested_cents);
+      const refundedCents = Math.min(
+        requested,
+        Math.max(0, refunded - Number(row.refunded_before_cents))
+      );
+
+      return {
+        ...row,
+        refunded_cents: refundedCents,
+        remaining_cents: requested - refundedCents,
+        reconciliation_status:
+          row.status === 'approved' && refundedCents >= requested
+            ? 'reconciled'
+            : row.status === 'approved' && refundedCents > 0
+              ? 'partially_reconciled'
+              : 'not_reconciled',
+      };
     });
     return { requests };
   }
