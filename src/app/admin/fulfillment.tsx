@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import AdminNavigation, { type AdminSection } from '@/components/admin/AdminNavigation';
+import ConsumerRefundOperations from '@/components/admin/ConsumerRefundOperations';
 import CommercialOperations from '@/components/admin/CommercialOperations';
 import CommercialPricing from '@/components/admin/CommercialPricing';
 import CommunityOperations from '@/components/admin/CommunityOperations';
@@ -525,7 +526,14 @@ export default function AdminFulfillmentScreen() {
                     ) : null}
                   </View>
 
-                  <Text style={styles.hintText}>{getSupplierHelperLine(order)}</Text>
+                  <ConsumerRefundOperations
+                      key={order.id}
+                      order={order}
+                      disabled={actionLoading}
+                      onRefresh={() => loadDashboardData('refresh')}
+                    />
+
+                    <Text style={styles.hintText}>{getSupplierHelperLine(order)}</Text>
                   {getUnsafeFulfillmentBlockReason(order) ? (
                     <Text style={styles.hintTextSecondary}>{getUnsafeFulfillmentBlockReason(order)}</Text>
                   ) : !isActionAllowed('live_manual', order) ? (

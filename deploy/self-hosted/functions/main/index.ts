@@ -124,7 +124,9 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'DTONE_API_PASSWORD',
     'DTONE_TRANSACTIONS_PATH',
     'DTONE_TRANSACTION_LOOKUP_PATH',
-    // Read-only Stripe refund verification for reconcile_refund. Never creates refunds.
+    // Administrator Stripe refund operations.
+    'STRIPE_EXPECTED_LIVEMODE',
+    'BOULIO_ADMIN_REFUND_EXECUTION_ENABLED',
     'STRIPE_SECRET_KEY',
     'FULFILLMENT_ADMIN_SECRET',
     'FULFILLMENT_ADMIN_EMAILS',

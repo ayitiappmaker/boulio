@@ -261,3 +261,93 @@ async function sendAdminFulfillmentRequest(
     };
   }
 }
+
+export type AdminRefundExecutionStatus =
+  | 'prepared'
+  | 'submitting'
+  | 'pending'
+  | 'outcome_unknown'
+  | 'reconciliation_required'
+  | 'reconciled'
+  | 'failed';
+
+export type AdminRefundExecutionRecord = {
+  request_id: string;
+  order_id: string;
+  stripe_environment: 'test' | 'live';
+  amount_cents: number;
+  reason: string;
+  stripe_refund_id: string | null;
+  execution_status: AdminRefundExecutionStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminRefundExecutionListResult =
+  | {
+      ok: true;
+      order_id: string;
+      stripe_environment: 'test' | 'live' | null;
+      execution_enabled: boolean;
+      unresolved: AdminRefundExecutionRecord[];
+      history: AdminRefundExecutionRecord[];
+    }
+  | {
+      ok: false;
+      code: string;
+      message?: string;
+    };
+
+export async function fetchAdminRefundExecutions(
+  orderId: string,
+): Promise<AdminRefundExecutionListResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'list_refund_executions',
+    target_type: 'topup_order',
+    target_id: orderId,
+  })) as AdminRefundExecutionListResult;
+}
+
+export async function executeAdminRefund(input: {
+  orderId: string;
+  requestId: string;
+  amountCents: number;
+  reason: string;
+}): Promise<AdminFulfillmentActionResult> {
+  return await sendAdminFulfillmentRequest({
+    action: 'execute_refund',
+    target_type: 'topup_order',
+    target_id: input.orderId,
+    request_id: input.requestId,
+    refund_amount_cents: input.amountCents,
+    refund_reason: input.reason.trim(),
+    confirmation: 'EXECUTE_REFUND',
+  });
+}
+
+export async function recoverAdminRefund(
+  orderId: string,
+  requestId: string,
+): Promise<AdminFulfillmentActionResult> {
+  return await sendAdminFulfillmentRequest({
+    action: 'recover_refund',
+    target_type: 'topup_order',
+    target_id: orderId,
+    request_id: requestId,
+  });
+}
+
+export async function cancelAdminRefund(
+  orderId: string,
+  requestId: string,
+  reason: string,
+): Promise<AdminFulfillmentActionResult> {
+  return await sendAdminFulfillmentRequest({
+    action: 'cancel_refund',
+    target_type: 'topup_order',
+    target_id: orderId,
+    request_id: requestId,
+    refund_reason: reason.trim(),
+    confirmation: 'CANCEL_REFUND',
+  });
+}
