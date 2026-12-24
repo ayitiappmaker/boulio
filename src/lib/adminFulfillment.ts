@@ -182,11 +182,15 @@ export async function fetchAdminFulfillmentLogs(): Promise<AdminFulfillmentLogLi
 export async function runAdminFulfillmentAction(
   action: AdminFulfillmentAction,
   targetId: string,
+  reprocessingReason?: string,
 ): Promise<AdminFulfillmentActionResult> {
   return (await sendAdminFulfillmentRequest({
     action,
     target_type: 'topup_order',
     target_id: targetId,
+    ...(reprocessingReason !== undefined
+      ? { reprocessing_reason: reprocessingReason.trim() }
+      : {}),
   })) as AdminFulfillmentActionResult;
 }
 
@@ -256,4 +260,213 @@ async function sendAdminFulfillmentRequest(
       message: 'Admin fulfillment request failed.',
     };
   }
+}
+
+export type AdminRefundExecutionStatus =
+  | 'prepared'
+  | 'submitting'
+  | 'pending'
+  | 'outcome_unknown'
+  | 'reconciliation_required'
+  | 'reconciled'
+  | 'failed';
+
+export type AdminRefundExecutionRecord = {
+  request_id: string;
+  order_id: string;
+  stripe_environment: 'test' | 'live';
+  amount_cents: number;
+  reason: string;
+  stripe_refund_id: string | null;
+  execution_status: AdminRefundExecutionStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminRefundExecutionListResult =
+  | {
+      ok: true;
+      order_id: string;
+      stripe_environment: 'test' | 'live' | null;
+      execution_enabled: boolean;
+      unresolved: AdminRefundExecutionRecord[];
+      history: AdminRefundExecutionRecord[];
+    }
+  | {
+      ok: false;
+      code: string;
+      message?: string;
+    };
+
+export async function fetchAdminRefundExecutions(
+  orderId: string,
+): Promise<AdminRefundExecutionListResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'list_refund_executions',
+    target_type: 'topup_order',
+    target_id: orderId,
+  })) as AdminRefundExecutionListResult;
+}
+
+export async function executeAdminRefund(input: {
+  orderId: string;
+  requestId: string;
+  amountCents: number;
+  reason: string;
+}): Promise<AdminFulfillmentActionResult> {
+  return await sendAdminFulfillmentRequest({
+    action: 'execute_refund',
+    target_type: 'topup_order',
+    target_id: input.orderId,
+    request_id: input.requestId,
+    refund_amount_cents: input.amountCents,
+    refund_reason: input.reason.trim(),
+    confirmation: 'EXECUTE_REFUND',
+  });
+}
+
+export async function recoverAdminRefund(
+  orderId: string,
+  requestId: string,
+): Promise<AdminFulfillmentActionResult> {
+  return await sendAdminFulfillmentRequest({
+    action: 'recover_refund',
+    target_type: 'topup_order',
+    target_id: orderId,
+    request_id: requestId,
+  });
+}
+
+export async function cancelAdminRefund(
+  orderId: string,
+  requestId: string,
+  reason: string,
+): Promise<AdminFulfillmentActionResult> {
+  return await sendAdminFulfillmentRequest({
+    action: 'cancel_refund',
+    target_type: 'topup_order',
+    target_id: orderId,
+    request_id: requestId,
+    refund_reason: reason.trim(),
+    confirmation: 'CANCEL_REFUND',
+  });
+}
+
+export type AdminCommercialRefundExecutionRecord = {
+  execution_id: string;
+  request_id: string;
+  account_id: string;
+  funding_id: string;
+  stripe_environment: 'test' | 'live';
+  amount_cents: number;
+  stripe_refund_id: string | null;
+  execution_status: AdminRefundExecutionStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminCommercialRefundExecutionListResult =
+  | {
+      ok: true;
+      request_id: string;
+      stripe_environment: 'test' | 'live' | null;
+      execution_enabled: boolean;
+      unresolved: AdminCommercialRefundExecutionRecord | null;
+      history: AdminCommercialRefundExecutionRecord[];
+    }
+  | {
+      ok: false;
+      code?: string;
+      message?: string;
+    };
+
+export type AdminCommercialRefundActionResult = {
+  ok: boolean;
+  code?: string;
+  message?: string;
+  execution_id?: string;
+  execution_status?: AdminRefundExecutionStatus;
+  stripe_refund_id?: string | null;
+  recovery_required?: boolean;
+  audit_warning?: boolean;
+};
+
+export async function fetchAdminCommercialRefundExecutions(
+  requestId: string,
+): Promise<AdminCommercialRefundExecutionListResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_executions',
+    request_id: requestId,
+  })) as AdminCommercialRefundExecutionListResult;
+}
+
+export async function executeAdminCommercialRefund(input: {
+  requestId: string;
+  executionId: string;
+  amountCents: number;
+  reason: string;
+}): Promise<AdminCommercialRefundActionResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_execute',
+    request_id: input.requestId,
+    execution_id: input.executionId,
+    refund_amount_cents: input.amountCents,
+    refund_reason: input.reason.trim(),
+    confirmation: 'EXECUTE_REFUND',
+  })) as AdminCommercialRefundActionResult;
+}
+
+export async function recoverAdminCommercialRefund(
+  requestId: string,
+  executionId: string,
+): Promise<AdminCommercialRefundActionResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_recover',
+    request_id: requestId,
+    execution_id: executionId,
+  })) as AdminCommercialRefundActionResult;
+}
+
+export async function cancelAdminCommercialRefund(
+  requestId: string,
+  executionId: string,
+  reason: string,
+): Promise<AdminCommercialRefundActionResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_cancel',
+    request_id: requestId,
+    execution_id: executionId,
+    refund_reason: reason.trim(),
+    confirmation: 'CANCEL_REFUND',
+  })) as AdminCommercialRefundActionResult;
+}
+
+
+export type AdminSupplierBalance = {
+  id: number;
+  unit: string;
+  available: number;
+  holding: number;
+  credit_limit: number;
+};
+
+export type AdminSupplierBalanceResult =
+  | {
+      ok: true;
+      supplier: 'dtone';
+      environment: 'preproduction' | 'production';
+      retrieved_at: string;
+      balances: AdminSupplierBalance[];
+    }
+  | {
+      ok: false;
+      code: string;
+      message?: string;
+    };
+
+export async function fetchAdminSupplierBalance():
+  Promise<AdminSupplierBalanceResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'supplier_balance',
+  })) as AdminSupplierBalanceResult;
 }

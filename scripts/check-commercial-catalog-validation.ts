@@ -177,6 +177,86 @@ check('agent without operator profit accepted', c => {
   c.membership_role = 'agent';
 }, true);
 
+function restrictAgent(c: any) {
+  c.membership_role = 'agent';
+  c.products[0].purchase_price_usd = null;
+  c.products[0].gross_profit_usd = null;
+  c.products[0].gross_margin_percent = null;
+}
+
+check('restricted agent catalog accepted', c => {
+  restrictAgent(c);
+}, true);
+
+check('restricted agent with actual benefit metadata accepted', c => {
+  restrictAgent(c);
+  c.products[0].recipient_benefits[0].additional_information = null;
+}, true);
+
+check('restricted agent missing purchase field rejected', c => {
+  restrictAgent(c);
+  delete c.products[0].purchase_price_usd;
+});
+
+check('restricted agent missing profit field rejected', c => {
+  restrictAgent(c);
+  delete c.products[0].gross_profit_usd;
+});
+
+check('restricted agent missing margin field rejected', c => {
+  restrictAgent(c);
+  delete c.products[0].gross_margin_percent;
+});
+
+check('restricted agent leaked operator profit rejected', c => {
+  restrictAgent(c);
+  c.products[0].operator_gross_profit_usd = 0.20;
+});
+
+check('mixed visibility purchase price rejected', c => {
+  restrictAgent(c);
+  c.products[0].purchase_price_usd = 1.95;
+});
+
+check('mixed visibility gross profit rejected', c => {
+  restrictAgent(c);
+  c.products[0].gross_profit_usd = 0.20;
+});
+
+check('mixed visibility gross margin rejected', c => {
+  restrictAgent(c);
+  c.products[0].gross_margin_percent = 9.30;
+});
+
+check('owner with hidden financial fields rejected', c => {
+  restrictAgent(c);
+  c.membership_role = 'owner';
+});
+
+check('restricted agent invalid selling price rejected', c => {
+  restrictAgent(c);
+  c.products[0].selling_price_usd = 0;
+});
+
+check('restricted agent missing selling price rejected', c => {
+  restrictAgent(c);
+  delete c.products[0].selling_price_usd;
+});
+
+check('visible agent aligned operator profit accepted', c => {
+  c.membership_role = 'agent';
+  c.products[0].operator_gross_profit_usd = 0.20;
+}, true);
+
+check('unexpected benefit metadata rejected', c => {
+  restrictAgent(c);
+  c.products[0].recipient_benefits[0].additional_information = {
+    supplier_cost_usd: 1.77
+  };
+});
+
+assert.equal(passed, 37);
+
 console.log(
-  `FRONTEND_CATALOG_TESTS: ${passed}/23 PASSED`
+  `FRONTEND_CATALOG_TESTS: ${passed}/37 PASSED`
 );

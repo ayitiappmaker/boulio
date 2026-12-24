@@ -263,10 +263,10 @@ export type CommercialCatalogProduct = {
   product_type: 'airtime' | 'data';
   product_name: string;
   recipient_benefits: CommercialRecipientBenefit[];
-  purchase_price_usd: number;
+  purchase_price_usd: number | null;
   selling_price_usd: number;
-  gross_profit_usd: number;
-  gross_margin_percent: number;
+  gross_profit_usd: number | null;
+  gross_margin_percent: number | null;
   operator_gross_profit_usd?: number;
 };
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Pressable,
   StyleSheet,
+  useWindowDimensions,
   Text,
   TextInput,
   View,
@@ -74,6 +75,9 @@ export default function CommunityProfileEditor({
   onSave,
   onCancel,
 }: Props) {
+  const { width } = useWindowDimensions();
+  const compact = width < 1000;
+
   const [form, setForm] = useState<CommunityAdminProfileInput>({
     professional_name: initial?.professional_name ?? '',
     business_name: initial?.business_name ?? null,
@@ -171,13 +175,41 @@ export default function CommunityProfileEditor({
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>
-        {initial ? 'Edit profile' : 'Create profile'}
-      </Text>
+      <View style={styles.editorHeader}>
+        <Text style={styles.title}>
+          {initial ? 'Edit profile' : 'Create profile'}
+        </Text>
+        <View style={styles.editorActions}>
+          <Pressable
+        disabled={busy}
+        onPress={() => void save()}
+        style={styles.saveButton}
+      >
+        <Text style={styles.saveText}>
+          {busy ? 'Saving...' : 'Save profile'}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        disabled={busy}
+        onPress={onCancel}
+        style={styles.cancelButton}
+      >
+        <Text style={styles.text}>Cancel</Text>
+      </Pressable>
+        </View>
+      </View>
 
       {error && <Text style={styles.error}>{error}</Text>}
 
-      <Text style={styles.label}>Category</Text>
+      <Text style={styles.sectionTitle}>
+        Business information
+      </Text>
+
+      <View style={[styles.fieldGrid,
+        compact && styles.fieldGridCompact]}>
+        <View style={styles.selectorColumn}>
+          <Text style={styles.label}>Category</Text>
 
       <View style={styles.options}>
         {categories.map(category => (
@@ -194,8 +226,9 @@ export default function CommunityProfileEditor({
           </Pressable>
         ))}
       </View>
-
-      <Text style={styles.label}>Subcategory</Text>
+        </View>
+        <View style={styles.selectorColumn}>
+          <Text style={styles.label}>Subcategory</Text>
 
       <View style={styles.options}>
         {communitySubcategories[form.category].map(subcategory => (
@@ -217,9 +250,15 @@ export default function CommunityProfileEditor({
           </Pressable>
         ))}
       </View>
+        </View>
+      </View>
 
-      {fields.map(field => (
-        <View key={field.key}>
+      <View style={styles.fieldGrid}>
+{fields.filter(field => ['professional_name', 'business_name', 'city', 'state', 'service_description'].includes(field.key)).map(field => (
+        <View key={field.key} style={[
+            styles.fieldColumn,
+            (compact || field.multiline) && styles.fieldFull,
+          ]}>
           <Text style={styles.label}>
             {field.label}{field.required ? ' *' : ''}
           </Text>
@@ -239,6 +278,65 @@ export default function CommunityProfileEditor({
           />
         </View>
       ))}
+</View>
+
+      <Text style={styles.sectionTitle}>Contact information</Text>
+
+      <View style={styles.fieldGrid}>
+{fields.filter(field => ['phone_number', 'whatsapp_number', 'website_url', 'share_url', 'service_area'].includes(field.key)).map(field => (
+        <View key={field.key} style={[
+            styles.fieldColumn,
+            (compact || field.multiline) && styles.fieldFull,
+          ]}>
+          <Text style={styles.label}>
+            {field.label}{field.required ? ' *' : ''}
+          </Text>
+
+          <TextInput
+            editable={!busy}
+            value={form[field.key] ?? ''}
+            multiline={field.multiline}
+            onChangeText={value => setForm(previous => ({
+              ...previous,
+              [field.key]: value,
+            }))}
+            style={[
+              styles.input,
+              field.multiline && styles.multiline,
+            ]}
+          />
+        </View>
+      ))}
+</View>
+
+      <Text style={styles.sectionTitle}>Additional information</Text>
+
+      <View style={styles.fieldGrid}>
+{fields.filter(field => ['about'].includes(field.key)).map(field => (
+        <View key={field.key} style={[
+            styles.fieldColumn,
+            (compact || field.multiline) && styles.fieldFull,
+          ]}>
+          <Text style={styles.label}>
+            {field.label}{field.required ? ' *' : ''}
+          </Text>
+
+          <TextInput
+            editable={!busy}
+            value={form[field.key] ?? ''}
+            multiline={field.multiline}
+            onChangeText={value => setForm(previous => ({
+              ...previous,
+              [field.key]: value,
+            }))}
+            style={[
+              styles.input,
+              field.multiline && styles.multiline,
+            ]}
+          />
+        </View>
+      ))}
+</View>
 
       <Text style={styles.label}>Languages spoken</Text>
 
@@ -262,14 +360,17 @@ export default function CommunityProfileEditor({
       <Text style={styles.label}>Services</Text>
 
       {(form.services ?? []).map((service, index) => (
-        <View key={index} style={styles.service}>
+        <View key={index} style={[
+          styles.service,
+          !compact && styles.serviceDesktop,
+        ]}>
           <TextInput
             editable={!busy}
             value={service.name}
             placeholder="Service name"
             placeholderTextColor={color.muted}
             onChangeText={value => updateService(index, 'name', value)}
-            style={styles.input}
+            style={[styles.input, !compact && styles.serviceInput]}
           />
 
           <TextInput
@@ -278,7 +379,7 @@ export default function CommunityProfileEditor({
             placeholder="Price (optional)"
             placeholderTextColor={color.muted}
             onChangeText={value => updateService(index, 'price', value)}
-            style={styles.input}
+            style={[styles.input, !compact && styles.serviceInput]}
           />
 
           <Pressable
@@ -309,28 +410,83 @@ export default function CommunityProfileEditor({
         <Text style={styles.action}>Add service</Text>
       </Pressable>
 
-      <Pressable
-        disabled={busy}
-        onPress={() => void save()}
-        style={styles.button}
-      >
-        <Text style={styles.action}>
-          {busy ? 'Saving...' : 'Save profile'}
-        </Text>
-      </Pressable>
 
-      <Pressable
-        disabled={busy}
-        onPress={onCancel}
-        style={styles.button}
-      >
-        <Text style={styles.text}>Cancel</Text>
-      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  editorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 12,
+  },
+  editorActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  saveButton: {
+    backgroundColor: color.primary,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  saveText: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  cancelButton: {
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  sectionTitle: {
+    color: color.text,
+    fontSize: 15,
+    fontWeight: '700',
+    marginTop: 14,
+    marginBottom: 6,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: color.border,
+  },
+  fieldGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 4,
+  },
+  fieldGridCompact: {
+    flexDirection: 'column',
+  },
+  fieldColumn: {
+    width: '49%',
+    minWidth: 0,
+  },
+  fieldFull: {
+    width: '100%',
+  },
+  selectorColumn: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 8,
+  },
+  serviceDesktop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  serviceInput: {
+    flex: 1,
+    minWidth: 0,
+  },
+
   card: {
     borderWidth: 1,
     borderColor: color.border,
@@ -347,8 +503,8 @@ const styles = StyleSheet.create({
   label: {
     color: color.text,
     fontWeight: '600',
-    marginTop: 14,
-    marginBottom: 6,
+    marginTop: 6,
+    marginBottom: 4,
   },
   text: {
     color: color.text,
@@ -358,11 +514,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: 8,
-    padding: 12,
-    marginBottom: 6,
+    padding: 8,
+    marginBottom: 4,
   },
   multiline: {
-    minHeight: 90,
+    minHeight: 64,
     textAlignVertical: 'top',
   },
   options: {
@@ -374,7 +530,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: 8,
-    padding: 10,
+    padding: 8,
   },
   selected: {
     borderColor: color.primary,
@@ -384,7 +540,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: 8,
-    padding: 10,
+    padding: 8,
     marginTop: 8,
   },
   error: {

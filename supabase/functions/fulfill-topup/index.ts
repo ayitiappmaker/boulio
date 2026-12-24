@@ -87,6 +87,7 @@ type FulfillTopupRequest = {
   target_type?: FulfillmentTargetType;
   target_id?: string;
   mode?: RequestedMode;
+  recovery_authorized_reference?: string | null;
 };
 
 type TopUpOrderRow = {
@@ -257,6 +258,7 @@ type FulfillmentErrorCode =
   | "DTONE_INVALID_RESPONSE"
   | "DTONE_TRANSACTION_NOT_FOUND"
   | "SUPPLIER_REQUEST_NOT_ACCEPTED"
+  | "RECOVERY_AUTHORIZATION_REQUIRED"
   | "SUPPLIER_RETRY_BLOCKED"
   | "SUPPLIER_STATUS_AMBIGUOUS"
   | "SUPPLIER_REFERENCE_ALREADY_USED"
@@ -529,6 +531,9 @@ Deno.serve(async (req) => {
     baseUrl,
     serviceRoleKey,
     readiness.prepared,
+    typeof body?.recovery_authorized_reference === "string"
+      ? body.recovery_authorized_reference
+      : null,
   );
   if (!liveResult.ok) {
     return jsonResponse(
@@ -1142,6 +1147,7 @@ async function runLiveManualFulfillment(
   baseUrl: string,
   serviceRoleKey: string,
   prepared: PreparedFulfillment,
+  recoveryAuthorizedReference: string | null,
 ): Promise<
   | { ok: true; response: LiveManualSuccessResponse }
   | { ok: false; httpStatus: number; response: FulfillmentErrorResponse }
@@ -1169,7 +1175,38 @@ async function runLiveManualFulfillment(
   let claimedOrder: TopUpOrderRow;
   let previousSupplierReference: string | null = null;
 
+  if (
+    recoveryAuthorizedReference !== null &&
+    !recoveryCandidate
+  ) {
+    return {
+      ok: false,
+      httpStatus: 409,
+      response: errorResponse(
+        prepared.order.id,
+        false,
+        "RECOVERY_AUTHORIZATION_REQUIRED",
+        "The recovery state has changed. Refresh the order before continuing.",
+        true,
+      ),
+    };
+  }
+
   if (recoveryCandidate) {
+    if (recoveryAuthorizedReference !== storedReference) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        response: errorResponse(
+          prepared.order.id,
+          false,
+          "RECOVERY_AUTHORIZATION_REQUIRED",
+          "A current administrator recovery authorization is required. No purchase was submitted.",
+          true,
+        ),
+      };
+    }
+
     const recovery = await claimSupplierRecovery(
       baseUrl,
       serviceRoleKey,

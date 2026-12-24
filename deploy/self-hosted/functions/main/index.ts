@@ -117,7 +117,17 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
   ],
   'admin-fulfillment-action': [
     ...COMMON_FUNCTION_ENV,
-    // Read-only Stripe refund verification for reconcile_refund. Never creates refunds.
+    // Commercial administrator reprocessing.
+    'COMMERCIAL_SANDBOX_SALES_ENABLED',
+    'DTONE_API_BASE_URL',
+    'DTONE_API_USERNAME',
+    'DTONE_API_PASSWORD',
+    'DTONE_TRANSACTIONS_PATH',
+    'DTONE_TRANSACTION_LOOKUP_PATH',
+    // Administrator Stripe refund operations.
+    'STRIPE_EXPECTED_LIVEMODE',
+    'BOULIO_ADMIN_REFUND_EXECUTION_ENABLED',
+    'BOULIO_ADMIN_COMMERCIAL_REFUND_EXECUTION_ENABLED',
     'STRIPE_SECRET_KEY',
     'FULFILLMENT_ADMIN_SECRET',
     'FULFILLMENT_ADMIN_EMAILS',

@@ -60,7 +60,13 @@ function isBenefit(
 
   if (!allowedKeys(value, [
     'type', 'unit', 'unit_type', 'amount',
+    'additional_information',
   ])) return false;
+
+  if (
+    'additional_information' in value &&
+    value.additional_information !== null
+  ) return false;
 
   const validCombination =
     (
@@ -153,9 +159,24 @@ function isProduct(
   const profit = value.gross_profit_usd;
   const margin = value.gross_margin_percent;
 
+  if (!isMoney(selling) || selling <= 0) {
+    return false;
+  }
+
+  const restrictedPricing =
+    purchase === null &&
+    profit === null &&
+    margin === null;
+
+  if (restrictedPricing) {
+    return (
+      role === 'agent' &&
+      !('operator_gross_profit_usd' in value)
+    );
+  }
+
   if (
     !isMoney(purchase) ||
-    !isMoney(selling) ||
     !isMoney(profit) ||
     !isMoney(margin)
   ) return false;

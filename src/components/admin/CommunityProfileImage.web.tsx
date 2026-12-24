@@ -13,12 +13,14 @@ import {
 type Props = {
   profileId: string;
   disabled?: boolean;
+  onStatusChanged?: (status: 'checking' | 'uploaded' | 'missing' | 'unavailable') => void;
   onChanged: (profile: CommunityAdminProfile) => void;
 };
 
 export default function CommunityProfileImage({
   profileId,
   disabled = false,
+  onStatusChanged,
   onChanged,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
@@ -33,6 +35,7 @@ export default function CommunityProfileImage({
 
   useEffect(() => {
     let active = true;
+    onStatusChanged?.('checking');
 
     setBusy(true);
     setPreview(null);
@@ -45,9 +48,11 @@ export default function CommunityProfileImage({
 
         if (!result.ok) {
           setMessage(result.message);
+          onStatusChanged?.('unavailable');
           return;
         }
 
+        onStatusChanged?.(result.image ? 'uploaded' : 'missing');
         setPreview(
           result.image
             ? communityImagePreview(result.image.image_data)
@@ -55,7 +60,10 @@ export default function CommunityProfileImage({
         );
       })
       .catch(() => {
-        if (active) setMessage('Unable to load profile image.');
+        if (active) {
+          setMessage('Unable to load profile image.');
+          onStatusChanged?.('unavailable');
+        }
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -106,6 +114,7 @@ export default function CommunityProfileImage({
       }
 
       setPreview(pending.preview);
+      onStatusChanged?.('uploaded');
       setPending(null);
       onChanged(result.profile);
       setMessage('Profile image saved.');
@@ -136,6 +145,7 @@ export default function CommunityProfileImage({
       }
 
       setPreview(null);
+      onStatusChanged?.('missing');
       setPending(null);
       onChanged(result.profile);
       setMessage('Profile image removed.');
@@ -151,92 +161,164 @@ export default function CommunityProfileImage({
   const displayed = pending?.preview ?? preview;
 
   return (
-    <section style={{
-      border: '1px solid #e5e7eb',
-      borderRadius: 12,
-      padding: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 12,
-    }}>
-      <strong>Profile photo or business logo</strong>
-
-      {displayed ? (
-        <img
-          src={displayed}
-          alt="Profile image preview"
-          style={{
-            width: 112,
-            height: 112,
-            objectFit: 'contain',
-            borderRadius: 12,
-            background: '#ffffff',
-            border: '1px solid #e5e7eb',
-          }}
-        />
-      ) : (
-        <span>No profile image uploaded.</span>
-      )}
-
-      <input
-        ref={input}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        style={{ display: 'none' }}
-        disabled={blocked}
-        onChange={event => {
-          void selectFile(event.target.files?.[0]);
-        }}
-      />
-
+    <section style={mediaPanel}>
       <div style={{
         display: 'flex',
+        alignItems: 'center',
         flexWrap: 'wrap',
-        gap: 8,
+        gap: 16,
       }}>
-        <button
-          type="button"
-          disabled={blocked}
-          onClick={() => input.current?.click()}
-        >
-          {preview ? 'Replace image' : 'Choose image'}
-        </button>
-
-        {pending && (
-          <>
-            <button
-              type="button"
-              disabled={blocked}
-              onClick={() => void upload()}
-            >
-              Save image
-            </button>
-
-            <button
-              type="button"
-              disabled={blocked}
-              onClick={() => setPending(null)}
-            >
-              Cancel
-            </button>
-          </>
+        {displayed ? (
+          <img
+            src={displayed}
+            alt="Profile image preview"
+            style={{
+              width: 84,
+              height: 84,
+              objectFit: 'contain',
+              borderRadius: 8,
+              border: '1px solid #e5e7eb',
+            }}
+          />
+        ) : (
+          <div style={{
+            width: 84,
+            height: 84,
+            background: '#f5f7f6',
+            borderRadius: 8,
+            display: 'grid',
+            placeItems: 'center',
+            color: '#64716c',
+            fontSize: 12,
+          }}>
+            No photo
+          </div>
         )}
 
-        {preview && !pending && (
+        <div style={{ flex: '1 1 200px' }}>
+          <strong>Profile photo or business logo</strong>
+          <div style={{ ...mutedText, marginTop: 6 }}>
+            {busy ? 'Processing image...' :
+              pending ? 'Preview ready to save' :
+              preview ? 'Profile image uploaded' :
+              message ? 'Image unavailable' :
+              'No profile image uploaded'}
+          </div>
+          <div style={mutedText}>
+            JPEG, PNG or WebP · Max 10 MB
+          </div>
+        </div>
+
+        <input
+          ref={input}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          style={{ display: 'none' }}
+          disabled={blocked}
+          onChange={event => {
+            void selectFile(event.target.files?.[0]);
+          }}
+        />
+
+        <div style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 8,
+        }}>
           <button
             type="button"
             disabled={blocked}
-            onClick={() => void remove()}
+            style={{
+              ...primaryButton,
+              opacity: blocked ? 0.45 : 1,
+            }}
+            onClick={() => input.current?.click()}
           >
-            Remove image
+            {preview ? 'Replace photo' : 'Upload photo'}
           </button>
-        )}
+
+          {pending && (
+            <>
+              <button
+                type="button"
+                disabled={blocked}
+                style={primaryButton}
+                onClick={() => void upload()}
+              >
+                Save photo
+              </button>
+              <button
+                type="button"
+                disabled={blocked}
+                style={mediaButton}
+                onClick={() => setPending(null)}
+              >
+                Cancel
+              </button>
+            </>
+          )}
+
+          {preview && !pending && (
+            <button
+              type="button"
+              disabled={blocked}
+              style={{
+                ...dangerButton,
+                opacity: blocked ? 0.45 : 1,
+              }}
+              onClick={() => void remove()}
+            >
+              Remove
+            </button>
+          )}
+        </div>
       </div>
 
-      <small>JPEG, PNG or WebP. Maximum original size: 10 MB.</small>
-
       {busy && <small role="status">Processing image...</small>}
-      {message && <small role="status">{message}</small>}
+      {message && (
+        <div role="status" style={{
+          ...mutedText,
+          marginTop: 10,
+        }}>
+          {message}
+        </div>
+      )}
     </section>
   );
 }
+
+const mediaButton = {
+  border: '1px solid #dfe5e2',
+  borderRadius: 7,
+  padding: '8px 12px',
+  background: '#ffffff',
+  color: '#20352f',
+  fontSize: 13,
+  fontWeight: 500,
+  cursor: 'pointer',
+};
+
+const primaryButton = {
+  ...mediaButton,
+  background: '#09664f',
+  borderColor: '#09664f',
+  color: '#ffffff',
+};
+
+const dangerButton = {
+  ...mediaButton,
+  color: '#b42318',
+};
+
+const mutedText = {
+  color: '#64716c',
+  fontSize: 12,
+  lineHeight: 1.5,
+};
+
+const mediaPanel = {
+  border: '1px solid #e5e7eb',
+  borderRadius: 10,
+  padding: 16,
+  color: '#20352f',
+};
