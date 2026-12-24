@@ -431,6 +431,7 @@ export default function RootLayout() {
             <Tabs.Screen name="business/index" options={{ href: null }} />
             <Tabs.Screen name="business/login" options={{ href: null }} />
             <Tabs.Screen name="business/register" options={{ href: null }} />
+            <Tabs.Screen name="business/invite" options={{ href: null }} />
           <Tabs.Screen name="auth/callback" options={{ href: null }} />
           <Tabs.Screen name="[...requestPath]" options={{ href: null }} />
         </Tabs>
