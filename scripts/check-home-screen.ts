@@ -18,13 +18,13 @@ function check(name: string, ok: boolean) {
   console.log(`PASS ${name}`);
 }
 
-check('first visit greets with Byenveni', home.includes("greeting: 'Byenveni!'"));
+check('Haitian morning greeting', home.includes("greeting: 'Bonjou!'"));
 check('returning visit greets with Byenveni ankò', home.includes("returningGreeting: 'Byenveni ankò!'"));
-check('English welcome greetings are timeless', home.includes("greeting: 'Welcome!'") && home.includes("returningGreeting: 'Welcome back!'"));
-check('French welcome greetings are timeless', home.includes("greeting: 'Bienvenue !'") && home.includes("returningGreeting: 'Bon retour !'"));
-check('Spanish welcome greetings are timeless', home.includes("greeting: '¡Te damos la bienvenida!'") && home.includes("returningGreeting: '¡Qué bueno tenerte de vuelta!'"));
-check('Portuguese welcome greetings are timeless', home.includes("greeting: 'Boas-vindas!'") && home.includes("returningGreeting: 'Que bom ter você de volta!'"));
-check('time-of-day greetings are not used', !home.includes('Bonjou') && !home.includes('Hello!') && !home.includes('Bonjour'));
+check('English greeting preserved', home.includes("greeting: 'Hello!'") && home.includes("returningGreeting: 'Welcome back!'"));
+check('French greeting preserved', home.includes("greeting: 'Bonjour !'") && home.includes("returningGreeting: 'Bon retour !'"));
+check('Spanish greeting preserved', home.includes("greeting: '¡Hola!'"));
+check('Portuguese greeting preserved', home.includes("greeting: 'Olá!'"));
+check('Haitian greeting uses local time', home.includes('new Date().getHours()') && home.includes('localHour >= 12') && home.includes("'Bonswa!'") && home.includes('{greeting}'));
 check('Haitian service cards keep the approved copy', home.includes("title: 'Voye minit'") && home.includes("description: 'Digicel ak Natcom'") && home.includes("title: 'Rezilta bolèt'") && home.includes("description: 'Gade nimewo ki soti yo.'"));
 check('service cards keep their routes', home.includes("pathname: '/topup', params: { mode: 'airtime' }") && home.includes("router.push('/results')"));
 check('service cards use outline icons on the soft surface', home.includes("android: 'smartphone'") && home.includes("android: 'format_list_numbered'") && home.includes('Colors.light.surfaceMuted'));
@@ -42,3 +42,8 @@ if (failed > 0) {
 }
 
 console.log('home screen checks passed');
+
+if (!layout.includes('name="business/invite" options={{ href: null }}')) {
+  throw new Error('Invitation route must be hidden from tabs');
+}
+console.log('PASS invitation route hidden');
