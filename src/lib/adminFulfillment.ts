@@ -440,3 +440,33 @@ export async function cancelAdminCommercialRefund(
     confirmation: 'CANCEL_REFUND',
   })) as AdminCommercialRefundActionResult;
 }
+
+
+export type AdminSupplierBalance = {
+  id: number;
+  unit: string;
+  available: number;
+  holding: number;
+  credit_limit: number;
+};
+
+export type AdminSupplierBalanceResult =
+  | {
+      ok: true;
+      supplier: 'dtone';
+      environment: 'preproduction' | 'production';
+      retrieved_at: string;
+      balances: AdminSupplierBalance[];
+    }
+  | {
+      ok: false;
+      code: string;
+      message?: string;
+    };
+
+export async function fetchAdminSupplierBalance():
+  Promise<AdminSupplierBalanceResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'supplier_balance',
+  })) as AdminSupplierBalanceResult;
+}

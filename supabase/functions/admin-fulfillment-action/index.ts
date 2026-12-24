@@ -1,3 +1,5 @@
+import { fetchDtoneBalance } from '../_shared/dtoneBalance.ts';
+
 // Supabase Edge Function: admin-fulfillment-action
 //
 // Internal admin-only wrapper for top-up fulfillment operations.
@@ -52,6 +54,7 @@ import {
 } from '../_shared/stripeRefundExecution.ts';
 
 type AdminAction =
+  | 'supplier_balance'
   | 'list'
   | 'list_logs'
   | 'dry_run'
@@ -228,6 +231,25 @@ Deno.serve(async (req) => {
       return await handleCommercialPricingMutation(
         baseUrl, serviceRoleKey, adminUser, body
       );
+    }
+
+    if (action === 'supplier_balance') {
+      try {
+        const data = await fetchDtoneBalance();
+        return jsonResponse(
+          200, { ok: true, ...data }, corsHeaders
+        );
+      } catch {
+        return jsonResponse(
+          503,
+          {
+            ok: false,
+            code: 'SUPPLIER_BALANCE_UNAVAILABLE',
+            message: 'Supplier balance is unavailable.',
+          },
+          corsHeaders,
+        );
+      }
     }
 
     if (action === 'commercial_shutdown') {

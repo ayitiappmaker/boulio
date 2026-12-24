@@ -1,3 +1,4 @@
+import SupplierBalanceCard from './SupplierBalanceCard';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Colors } from '@/constants/theme';
@@ -1318,6 +1319,8 @@ export default function CommercialOperations({
         </View>
       </View>
     )}
+
+    {section === 'finance' && <SupplierBalanceCard />}
 
     {section === 'finance' && <View style={card}><Text style={label}>Funding refund requests</Text>
       {!loading && refunds.length === 0 && <Text style={muted}>No refund requests.</Text>}
