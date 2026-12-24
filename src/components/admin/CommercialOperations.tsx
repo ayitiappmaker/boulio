@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Colors } from '@/constants/theme';
 import { readAdminCommercial } from '@/lib/adminCommercial';
+import CommercialRefundOperations from './CommercialRefundOperations';
 
 const color = Colors.light;
 const money = (value: unknown) => `$${(Number(value ?? 0) / 100).toFixed(2)}`;
@@ -1326,8 +1327,18 @@ export default function CommercialOperations({
         <Text style={muted}>Request: {item.status} · Reconciliation: {item.reconciliation_status}</Text>
         <Text style={muted}>Reason: {item.reason}</Text>
         {item.decision_note && <Text style={muted}>Decision: {item.decision_note}</Text>}
+
+        {item.status === 'approved' && (
+          <CommercialRefundOperations
+            key={item.id}
+            request={item}
+            disabled={loading || deciding !== null}
+            onRefresh={load}
+          />
+        )}
+
         {item.status === 'pending' && <><TextInput value={decisionNotes[item.id] ?? ''} onChangeText={value => setDecisionNotes({ ...decisionNotes, [item.id]: value })} placeholder="Decision note (required)" maxLength={1000} style={{ borderWidth: 1, borderColor: color.border, padding: 10, marginTop: 8, color: color.text }} />
-        <Pressable disabled={deciding !== null} onPress={() => void decideRefund(item.id, 'approved')}><Text style={{ color: color.primary, marginTop: 8 }}>Approve for manual refund</Text></Pressable>
+        <Pressable disabled={deciding !== null} onPress={() => void decideRefund(item.id, 'approved')}><Text style={{ color: color.primary, marginTop: 8 }}>Approve refund request</Text></Pressable>
         <Pressable disabled={deciding !== null} onPress={() => void decideRefund(item.id, 'rejected')}><Text style={{ color: color.danger, marginTop: 8 }}>Reject</Text></Pressable></>}
       </View>)}
     </View>}

@@ -4,7 +4,30 @@
 
 export type RefundEnvironment = 'test' | 'live';
 
-export type RefundPaymentInput = {
+type RefundTarget =
+  | {
+      targetType?: 'topup_order';
+      accountId?: never;
+    }
+  | {
+      targetType: 'commercial_funding';
+      accountId: string;
+    };
+
+function refundTargetType(input: RefundTarget): string {
+  return input.targetType ?? 'topup_order';
+}
+
+function validRefundTarget(input: RefundTarget): boolean {
+  return input.targetType === 'commercial_funding'
+    ? typeof input.accountId === 'string'
+      && input.accountId.trim().length > 0
+    : (input.targetType === undefined
+      || input.targetType === 'topup_order')
+      && input.accountId === undefined;
+}
+
+export type RefundPaymentInput = RefundTarget & {
   stripeSecretKey: string;
   environment: RefundEnvironment;
   paymentIntentId: string;
@@ -78,6 +101,7 @@ export async function verifyStripeRefundPayment(
     || !['test', 'live'].includes(input.environment)
     || !input.paymentIntentId.startsWith('pi_')
     || !input.orderId
+    || !validRefundTarget(input)
     || !input.userId
     || !positiveCents(input.orderTotalCents)
     || !positiveCents(input.refundAmountCents)
@@ -140,8 +164,10 @@ export async function verifyStripeRefundPayment(
 
     if (
       !metadata
-      || metadata.target_type !== 'topup_order'
+      || metadata.target_type !== refundTargetType(input)
       || metadata.target_id !== input.orderId
+      || (input.targetType === 'commercial_funding'
+        && metadata.account_id !== input.accountId)
       || metadata.user_id !== input.userId
       || metadata.environment !== input.environment
     ) {
@@ -197,7 +223,7 @@ export async function verifyStripeRefundPayment(
   }
 }
 
-export type AuthorizedRefundSubmission = {
+export type AuthorizedRefundSubmission = RefundTarget & {
   stripeSecretKey: string;
   submissionAuthorized: boolean;
   requestId: string;
@@ -224,7 +250,7 @@ export type RefundSubmissionOutcome =
 
 export function verifyStripeRefundExecutionEvidence(
   payload: unknown,
-  input: {
+  input: RefundTarget & {
     requestId: string;
     orderId: string;
     paymentIntentId: string;
@@ -236,7 +262,8 @@ export function verifyStripeRefundExecutionEvidence(
   const metadata = asRecord(refund?.metadata);
 
   if (
-    !refund
+    !validRefundTarget(input)
+    || !refund
     || refund.object !== 'refund'
     || typeof refund.id !== 'string'
     || !refund.id.startsWith('re_')
@@ -245,8 +272,10 @@ export function verifyStripeRefundExecutionEvidence(
     || refund.currency !== 'usd'
     || !metadata
     || metadata.boulio_refund_request_id !== input.requestId
-    || metadata.target_type !== 'topup_order'
+    || metadata.target_type !== refundTargetType(input)
     || metadata.target_id !== input.orderId
+      || (input.targetType === 'commercial_funding'
+        && metadata.account_id !== input.accountId)
     || metadata.environment !== input.environment
   ) {
     return {
@@ -296,11 +325,14 @@ export async function submitStripeRefund(
     || !input.stripeSecretKey.trim()
     || !input.requestId
     || !input.orderId
+    || !validRefundTarget(input)
     || !input.paymentIntentId.startsWith('pi_')
     || !['test', 'live'].includes(input.environment)
     || !positiveCents(input.amountCents)
     || input.idempotencyKey
-       !== `boulio-topup-refund-${input.requestId}`
+       !== (input.targetType === 'commercial_funding'
+        ? `boulio-commercial-refund-${input.requestId}`
+        : `boulio-topup-refund-${input.requestId}`)
   ) {
     return {
       outcome: 'not_submitted',
@@ -318,7 +350,11 @@ export async function submitStripeRefund(
     input.requestId
   );
 
-  params.set('metadata[target_type]', 'topup_order');
+  params.set('metadata[target_type]', refundTargetType(input));
+
+  if (input.targetType === 'commercial_funding') {
+    params.set('metadata[account_id]', input.accountId);
+  }
   params.set('metadata[target_id]', input.orderId);
   params.set('metadata[environment]', input.environment);
 
@@ -360,7 +396,9 @@ export async function submitStripeRefund(
   }
 }
 
-export type RefundRecoveryInput = {
+export type RefundRecoveryInput = RefundTarget & {
+  userId?: string;
+  orderTotalCents?: number;
   stripeSecretKey: string;
   requestId: string;
   orderId: string;
@@ -385,6 +423,7 @@ export async function recoverStripeRefund(
     !input.stripeSecretKey.trim()
     || !input.requestId
     || !input.orderId
+    || !validRefundTarget(input)
     || !input.paymentIntentId.startsWith('pi_')
     || !['test', 'live'].includes(input.environment)
     || !positiveCents(input.amountCents)
@@ -393,6 +432,15 @@ export async function recoverStripeRefund(
   }
 
   const fetchImpl = input.fetchImpl ?? fetch;
+  if (
+    input.targetType === 'commercial_funding'
+    && (!input.userId
+      || !positiveCents(input.orderTotalCents)
+      || input.amountCents > input.orderTotalCents)
+  ) {
+    return unresolved('INVALID_COMMERCIAL_RECOVERY_IDENTITY');
+  }
+
   const base = 'https:' + '//api.stripe.com/v1';
 
   const read = async (path: string): Promise<unknown> => {
@@ -427,9 +475,18 @@ export async function recoverStripeRefund(
       || intent.id !== input.paymentIntentId
       || intent.livemode !== (input.environment === 'live')
       || intent.currency !== 'usd'
+      || (input.targetType === 'commercial_funding'
+        && (
+          intent.status !== 'succeeded'
+          || intent.amount !== input.orderTotalCents
+          || intent.amount_received !== input.orderTotalCents
+          || metadata?.user_id !== input.userId
+        ))
       || !metadata
-      || metadata.target_type !== 'topup_order'
+      || metadata.target_type !== refundTargetType(input)
       || metadata.target_id !== input.orderId
+      || (input.targetType === 'commercial_funding'
+        && metadata.account_id !== input.accountId)
       || metadata.environment !== input.environment
     ) {
       return unresolved('RECOVERY_PAYMENT_MISMATCH');

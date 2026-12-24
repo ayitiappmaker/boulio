@@ -453,3 +453,297 @@ test('Recovery network failure never submits a refund', async () => {
   assert.equal(result.outcome, 'outcome_unknown');
   assert.deepEqual(methods, ['GET']);
 });
+
+const commercialPayment = {
+  ...payment,
+  targetType: 'commercial_funding' as const,
+  accountId: 'account-synthetic',
+  orderId: 'funding-synthetic',
+  orderTotalCents: 5200,
+  refundAmountCents: 2000,
+};
+
+const commercialIntent = {
+  ...intent,
+  amount: 5200,
+  amount_received: 5200,
+  metadata: {
+    target_type: 'commercial_funding',
+    target_id: commercialPayment.orderId,
+    account_id: commercialPayment.accountId,
+    user_id: commercialPayment.userId,
+    environment: 'test',
+  },
+  latest_charge: {
+    ...intent.latest_charge,
+    amount: 5200,
+    amount_captured: 5200,
+  },
+};
+
+const commercialSubmission = {
+  ...submission,
+  targetType: 'commercial_funding' as const,
+  accountId: commercialPayment.accountId,
+  orderId: commercialPayment.orderId,
+  requestId: 'execution-synthetic',
+  amountCents: 2000,
+  idempotencyKey:
+    'boulio-commercial-refund-execution-synthetic',
+};
+
+const commercialRefund = {
+  ...refund,
+  amount: 2000,
+  metadata: {
+    boulio_refund_request_id:
+      commercialSubmission.requestId,
+    target_type: 'commercial_funding',
+    target_id: commercialPayment.orderId,
+    account_id: commercialPayment.accountId,
+    environment: 'test',
+  },
+};
+
+test('Commercial payment identity verified', async () => {
+  const result = await verifyStripeRefundPayment({
+    ...commercialPayment,
+    fetchImpl: mockResponse(commercialIntent),
+  });
+
+  assert.equal(result.ok, true);
+
+  if (result.ok) {
+    assert.equal(result.paidAmountCents, 5200);
+    assert.equal(result.remainingAmountCents, 5200);
+  }
+});
+
+for (const [field, value] of [
+  ['account_id', 'wrong-account'],
+  ['target_id', 'wrong-funding'],
+  ['user_id', 'wrong-owner'],
+  ['target_type', 'topup_order'],
+  ['environment', 'live'],
+]) {
+  test(`Commercial payment rejects wrong ${field}`, async () => {
+    const result = await verifyStripeRefundPayment({
+      ...commercialPayment,
+      fetchImpl: mockResponse({
+        ...commercialIntent,
+        metadata: {
+          ...commercialIntent.metadata,
+          [field]: value,
+        },
+      }),
+    });
+
+    assert.equal(result.ok, false);
+  });
+}
+
+test('Commercial payment requires original gross amount', async () => {
+  const result = await verifyStripeRefundPayment({
+    ...commercialPayment,
+    orderTotalCents: 5000,
+    fetchImpl: mockResponse(commercialIntent),
+  });
+
+  assert.equal(result.ok, false);
+});
+
+test('Commercial payment rejects cross-environment intent', async () => {
+  const result = await verifyStripeRefundPayment({
+    ...commercialPayment,
+    fetchImpl: mockResponse({
+      ...commercialIntent,
+      livemode: true,
+    }),
+  });
+
+  assert.equal(result.ok, false);
+});
+
+test('Commercial refund submits once with correct identity', async () => {
+  let calls = 0;
+
+  const result = await submitStripeRefund({
+    ...commercialSubmission,
+    fetchImpl: async (url, options) => {
+      calls++;
+
+      assert.equal(options?.method, 'POST');
+      assert.equal(
+        new Headers(options?.headers).get('Idempotency-Key'),
+        commercialSubmission.idempotencyKey
+      );
+
+      const body = new URLSearchParams(String(options?.body));
+
+      assert.equal(body.get('amount'), '2000');
+      assert.equal(
+        body.get('payment_intent'),
+        commercialSubmission.paymentIntentId
+      );
+      assert.equal(
+        body.get('metadata[target_type]'),
+        'commercial_funding'
+      );
+      assert.equal(
+        body.get('metadata[target_id]'),
+        commercialPayment.orderId
+      );
+      assert.equal(
+        body.get('metadata[account_id]'),
+        commercialPayment.accountId
+      );
+      assert.equal(
+        body.get('metadata[boulio_refund_request_id]'),
+        commercialSubmission.requestId
+      );
+
+      return new Response(JSON.stringify(commercialRefund));
+    },
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(result.outcome, 'succeeded');
+});
+
+for (const [name, override] of [
+  ['unauthorized submission', {
+    submissionAuthorized: false,
+  }],
+  ['consumer idempotency prefix', {
+    idempotencyKey:
+      'boulio-topup-refund-execution-synthetic',
+  }],
+  ['missing account identity', {
+    accountId: '',
+  }],
+] as const) {
+  test(`Commercial refund rejects ${name}`, async () => {
+    let calls = 0;
+
+    const result = await submitStripeRefund({
+      ...commercialSubmission,
+      ...override,
+      fetchImpl: async () => {
+        calls++;
+        throw new Error('Unexpected Stripe call');
+      },
+    });
+
+    assert.equal(calls, 0);
+    assert.equal(result.outcome, 'not_submitted');
+  });
+}
+
+for (const [field, value] of [
+  ['account_id', 'wrong-account'],
+  ['target_id', 'wrong-funding'],
+  ['target_type', 'topup_order'],
+  ['boulio_refund_request_id', 'wrong-execution'],
+  ['environment', 'live'],
+]) {
+  test(`Commercial refund rejects evidence with wrong ${field}`, async () => {
+    const result = await submitStripeRefund({
+      ...commercialSubmission,
+      fetchImpl: mockResponse({
+        ...commercialRefund,
+        metadata: {
+          ...commercialRefund.metadata,
+          [field]: value,
+        },
+      }),
+    });
+
+    assert.equal(result.outcome, 'outcome_unknown');
+  });
+}
+
+const commercialRecovery = {
+  ...commercialSubmission,
+  userId: commercialPayment.userId,
+  orderTotalCents: commercialPayment.orderTotalCents,
+};
+
+test('Commercial recovery remains read-only after balance exhausted', async () => {
+  const methods: string[] = [];
+
+  const result = await recoverStripeRefund({
+    ...commercialRecovery,
+    stripeRefundId: commercialRefund.id,
+    fetchImpl: async (url, options) => {
+      methods.push(String(options?.method));
+
+      const payload = String(url).includes('/payment_intents/')
+        ? {
+            ...commercialIntent,
+            latest_charge: {
+              ...commercialIntent.latest_charge,
+              amount_refunded: 5200,
+            },
+          }
+        : commercialRefund;
+
+      return new Response(JSON.stringify(payload));
+    },
+  });
+
+  assert.deepEqual(methods, ['GET', 'GET']);
+  assert.equal(result.outcome, 'succeeded');
+});
+
+test('Commercial recovery locates refund by execution metadata', async () => {
+  const methods: string[] = [];
+
+  const result = await recoverStripeRefund({
+    ...commercialRecovery,
+    fetchImpl: async (url, options) => {
+      methods.push(String(options?.method));
+
+      const payload = String(url).includes('/payment_intents/')
+        ? commercialIntent
+        : {
+            object: 'list',
+            data: [commercialRefund],
+            has_more: false,
+          };
+
+      return new Response(JSON.stringify(payload));
+    },
+  });
+
+  assert.deepEqual(methods, ['GET', 'GET']);
+  assert.equal(result.outcome, 'succeeded');
+});
+
+for (const [field, value] of [
+  ['account_id', 'wrong-account'],
+  ['user_id', 'wrong-owner'],
+  ['target_type', 'topup_order'],
+]) {
+  test(`Commercial recovery rejects wrong ${field}`, async () => {
+    let calls = 0;
+
+    const result = await recoverStripeRefund({
+      ...commercialRecovery,
+      fetchImpl: async (url, options) => {
+        calls++;
+        assert.equal(options?.method, 'GET');
+
+        return new Response(JSON.stringify({
+          ...commercialIntent,
+          metadata: {
+            ...commercialIntent.metadata,
+            [field]: value,
+          },
+        }));
+      },
+    });
+
+    assert.equal(calls, 1);
+    assert.equal(result.outcome, 'outcome_unknown');
+  });
+}

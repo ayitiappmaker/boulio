@@ -351,3 +351,92 @@ export async function cancelAdminRefund(
     confirmation: 'CANCEL_REFUND',
   });
 }
+
+export type AdminCommercialRefundExecutionRecord = {
+  execution_id: string;
+  request_id: string;
+  account_id: string;
+  funding_id: string;
+  stripe_environment: 'test' | 'live';
+  amount_cents: number;
+  stripe_refund_id: string | null;
+  execution_status: AdminRefundExecutionStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminCommercialRefundExecutionListResult =
+  | {
+      ok: true;
+      request_id: string;
+      stripe_environment: 'test' | 'live' | null;
+      execution_enabled: boolean;
+      unresolved: AdminCommercialRefundExecutionRecord | null;
+      history: AdminCommercialRefundExecutionRecord[];
+    }
+  | {
+      ok: false;
+      code?: string;
+      message?: string;
+    };
+
+export type AdminCommercialRefundActionResult = {
+  ok: boolean;
+  code?: string;
+  message?: string;
+  execution_id?: string;
+  execution_status?: AdminRefundExecutionStatus;
+  stripe_refund_id?: string | null;
+  recovery_required?: boolean;
+  audit_warning?: boolean;
+};
+
+export async function fetchAdminCommercialRefundExecutions(
+  requestId: string,
+): Promise<AdminCommercialRefundExecutionListResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_executions',
+    request_id: requestId,
+  })) as AdminCommercialRefundExecutionListResult;
+}
+
+export async function executeAdminCommercialRefund(input: {
+  requestId: string;
+  executionId: string;
+  amountCents: number;
+  reason: string;
+}): Promise<AdminCommercialRefundActionResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_execute',
+    request_id: input.requestId,
+    execution_id: input.executionId,
+    refund_amount_cents: input.amountCents,
+    refund_reason: input.reason.trim(),
+    confirmation: 'EXECUTE_REFUND',
+  })) as AdminCommercialRefundActionResult;
+}
+
+export async function recoverAdminCommercialRefund(
+  requestId: string,
+  executionId: string,
+): Promise<AdminCommercialRefundActionResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_recover',
+    request_id: requestId,
+    execution_id: executionId,
+  })) as AdminCommercialRefundActionResult;
+}
+
+export async function cancelAdminCommercialRefund(
+  requestId: string,
+  executionId: string,
+  reason: string,
+): Promise<AdminCommercialRefundActionResult> {
+  return (await sendAdminFulfillmentRequest({
+    action: 'commercial_refund_cancel',
+    request_id: requestId,
+    execution_id: executionId,
+    refund_reason: reason.trim(),
+    confirmation: 'CANCEL_REFUND',
+  })) as AdminCommercialRefundActionResult;
+}

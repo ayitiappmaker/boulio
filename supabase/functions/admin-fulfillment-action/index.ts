@@ -70,6 +70,10 @@ type AdminAction =
   | 'commercial_reprocess'
   | 'commercial_refund_queue'
   | 'commercial_refund_decide'
+  | 'commercial_refund_execute'
+  | 'commercial_refund_recover'
+  | 'commercial_refund_cancel'
+  | 'commercial_refund_executions'
   | 'commercial_controls'
   | 'commercial_shutdown'
   | 'commercial_pricing'
@@ -89,6 +93,7 @@ type AdminFulfillmentRequest = {
   transaction_id?: string;
   reprocessing_reason?: string;
   request_id?: string;
+  execution_id?: string;
   decision?: 'approved' | 'rejected';
   decision_note?: string;
   capability?: string;
@@ -227,6 +232,17 @@ Deno.serve(async (req) => {
 
     if (action === 'commercial_shutdown') {
       return await handleCommercialShutdown(baseUrl, serviceRoleKey, adminUser, body);
+    }
+
+    if (
+      action === 'commercial_refund_execute' ||
+      action === 'commercial_refund_recover' ||
+      action === 'commercial_refund_cancel' ||
+      action === 'commercial_refund_executions'
+    ) {
+      return await handleCommercialRefundExecution(
+        baseUrl, serviceRoleKey, adminUser, body
+      );
     }
 
     if (action === 'commercial_refund_decide') {
@@ -2046,8 +2062,7 @@ async function fetchCommercialAdminData(baseUrl: string, key: string, body: Admi
     ]);
     const requests = [...pending, ...recent].map((row: any) => {
       const refunded = (row.commercial_credit_fundings?.commercial_funding_refunds ?? []).reduce((total: number, refund: any) => total + Number(refund.amount_cents ?? 0), 0);
-      const { refunded_before_cents, ...safeRow } = row;
-      return { ...safeRow, reconciliation_status: row.status === 'approved' && refunded - Number(refunded_before_cents) >= Number(row.requested_cents) ? 'reconciled' : 'not_reconciled' };
+      return { ...row, reconciliation_status: row.status === 'approved' && refunded - Number(row.refunded_before_cents) >= Number(row.requested_cents) ? 'reconciled' : 'not_reconciled' };
     });
     return { requests };
   }
@@ -2521,5 +2536,537 @@ async function handleCommercialShutdown(baseUrl: string, key: string, adminUser:
     return jsonResponse(200, { ok: true, ...result }, corsHeaders);
   } catch {
     return jsonResponse(503, { ok: false, code: 'SHUTDOWN_UNAVAILABLE' }, corsHeaders);
+  }
+}
+
+async function handleCommercialRefundExecution(
+  baseUrl: string,
+  key: string,
+  adminUser: SupabaseUser,
+  body: AdminFulfillmentRequest | null,
+) {
+  const action = body?.action;
+  const requestId = body?.request_id;
+  const executionId = body?.execution_id;
+
+  const respond = (
+    status: number,
+    code: string,
+    extra: Record<string, unknown> = {},
+  ) => jsonResponse(status, {
+    ok: status >= 200 && status < 300,
+    action,
+    code,
+    ...extra,
+  }, corsHeaders);
+
+  const environment = parseRefundEnvironment(
+    Deno.env.get('STRIPE_EXPECTED_LIVEMODE')
+  );
+
+  const stripeKey =
+    Deno.env.get('STRIPE_SECRET_KEY')?.trim() ?? '';
+
+  const enabled =
+    Deno.env.get(
+      'BOULIO_ADMIN_COMMERCIAL_REFUND_EXECUTION_ENABLED'
+    ) === 'enabled';
+
+  if (
+    typeof requestId !== 'string' ||
+    !isUuid(requestId) ||
+    (
+      action !== 'commercial_refund_executions' &&
+      (typeof executionId !== 'string' || !isUuid(executionId))
+    )
+  ) {
+    return respond(400, 'INVALID_REFUND_IDENTITY');
+  }
+
+  const read = async (path: string) => {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/${path}`,
+      {
+        headers: buildServiceHeaders(key),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error('REFUND_LOOKUP_UNAVAILABLE');
+    }
+
+    const rows = await response.json();
+
+    if (!Array.isArray(rows)) {
+      throw new Error('INVALID_REFUND_LOOKUP');
+    }
+
+    return rows;
+  };
+
+  const rpc = async (
+    name: string,
+    parameters: Record<string, unknown>,
+  ) => {
+    const response = await fetch(
+      `${baseUrl}/rest/v1/rpc/${name}`,
+      {
+        method: 'POST',
+        headers: buildServiceHeaders(key),
+        body: JSON.stringify(parameters),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error('REFUND_RPC_UNAVAILABLE');
+    }
+
+    return await response.json();
+  };
+
+  const audit = (
+    code: string,
+    extra: Record<string, unknown> = {},
+  ) => insertFulfillmentActionLog(baseUrl, key, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email,
+    action: action ?? 'commercial_refund',
+    targetType: 'commercial_refund_request',
+    targetId: requestId,
+    orderBefore: null,
+    orderAfter: null,
+    response: {
+      code,
+      execution_id: executionId,
+      environment,
+      ...extra,
+    },
+  });
+
+  const executionSelect = [
+    'execution_id',
+    'request_id',
+    'account_id',
+    'funding_id',
+    'stripe_environment',
+    'amount_cents',
+    'stripe_refund_id',
+    'execution_status',
+    'created_at',
+    'updated_at',
+  ].join(',');
+
+  const terminal = ['reconciled', 'failed'];
+
+  const unresolved = [
+    'prepared',
+    'submitting',
+    'pending',
+    'outcome_unknown',
+    'reconciliation_required',
+  ];
+
+  try {
+    const requests = await read(
+      'commercial_refund_requests' +
+      `?id=eq.${requestId}` +
+      '&select=id,account_id,funding_id,status&limit=2'
+    );
+
+    if (requests.length !== 1) {
+      return respond(404, 'REFUND_REQUEST_NOT_FOUND');
+    }
+
+    const request = requests[0];
+
+    if (
+      request.id !== requestId ||
+      typeof request.account_id !== 'string' ||
+      !isUuid(request.account_id) ||
+      typeof request.funding_id !== 'string' ||
+      !isUuid(request.funding_id)
+    ) {
+      return respond(503, 'REFUND_REQUEST_IDENTITY_INVALID');
+    }
+
+    if (action === 'commercial_refund_executions') {
+      const query =
+        'commercial_refund_executions' +
+        `?request_id=eq.${requestId}` +
+        `&select=${executionSelect}` +
+        '&order=created_at.desc,execution_id.desc';
+
+      const [active, history] = await Promise.all([
+        read(query +
+          '&execution_status=not.in.(reconciled,failed)&limit=2'),
+        read(query +
+          '&execution_status=in.(reconciled,failed)&limit=25'),
+      ]);
+
+      if (active.length > 1) {
+        return respond(503, 'REFUND_EXECUTION_CONFLICT');
+      }
+
+      return respond(200, 'REFUND_EXECUTIONS_LOADED', {
+        request_id: requestId,
+        stripe_environment: environment,
+        execution_enabled:
+          enabled && environment !== null && stripeKey !== '',
+        unresolved: active[0] ?? null,
+        history,
+      });
+    }
+
+    if (!environment) {
+      return respond(503, 'REFUND_ENVIRONMENT_UNAVAILABLE');
+    }
+
+    const amount = body?.refund_amount_cents;
+
+    const reason = typeof body?.refund_reason === 'string'
+      ? body.refund_reason.trim()
+      : '';
+
+    if (action === 'commercial_refund_execute') {
+      if (!enabled) {
+        return respond(403, 'REFUND_EXECUTION_DISABLED');
+      }
+
+      if (
+        body?.confirmation !== 'EXECUTE_REFUND' ||
+        typeof amount !== 'number' ||
+        !Number.isSafeInteger(amount) ||
+        amount <= 0 ||
+        reason.length < 5 ||
+        reason.length > 500
+      ) {
+        return respond(400, 'INVALID_REFUND_EXECUTION');
+      }
+    }
+
+    const executions = await read(
+      'commercial_refund_executions' +
+      `?execution_id=eq.${executionId}` +
+      `&request_id=eq.${requestId}` +
+      `&select=${executionSelect},stripe_payment_intent_id` +
+      '&limit=2'
+    );
+
+    if (executions.length > 1) {
+      return respond(503, 'REFUND_EXECUTION_CONFLICT');
+    }
+
+    const existing = executions[0] ?? null;
+
+    if (existing && (
+      existing.execution_id !== executionId ||
+      existing.request_id !== requestId ||
+      existing.account_id !== request.account_id ||
+      existing.funding_id !== request.funding_id ||
+      existing.stripe_environment !== environment ||
+      ![...terminal, ...unresolved].includes(
+        existing.execution_status
+      )
+    )) {
+      return respond(409, 'REFUND_EXECUTION_MISMATCH');
+    }
+
+    if (action === 'commercial_refund_cancel') {
+      if (
+        body?.confirmation !== 'CANCEL_REFUND' ||
+        reason.length < 5 ||
+        reason.length > 500 ||
+        existing?.execution_status !== 'prepared' ||
+        existing.stripe_refund_id !== null
+      ) {
+        return respond(409, 'REFUND_CANCELLATION_DENIED');
+      }
+
+      const logged = await audit(
+        'REFUND_CANCELLATION_REQUESTED',
+        { cancellation_reason: reason }
+      );
+
+      if (!logged.ok) {
+        return respond(503, 'REFUND_AUDIT_UNAVAILABLE');
+      }
+
+      const result = await rpc(
+        'commercial_cancel_prepared_refund',
+        {
+          p_execution_id: executionId,
+          p_admin_user_id: adminUser.id,
+          p_environment: environment,
+        }
+      );
+
+      if (
+        result?.result !== 'canceled_before_submission' ||
+        result.execution_id !== executionId ||
+        result.execution_status !== 'failed' ||
+        result.canceled_by !== adminUser.id
+      ) {
+        return respond(503, 'REFUND_CANCELLATION_UNCERTAIN');
+      }
+
+      const finalAudit = await audit(
+        'REFUND_CANCELED_BEFORE_SUBMISSION',
+        { ok: true }
+      );
+
+      return respond(200, 'REFUND_CANCELED_BEFORE_SUBMISSION', {
+        execution_id: executionId,
+        execution_status: 'failed',
+        audit_warning: !finalAudit.ok,
+      });
+    }
+
+    if (existing && terminal.includes(existing.execution_status)) {
+      return respond(200, 'REFUND_ALREADY_TERMINAL', {
+        execution_id: executionId,
+        execution_status: existing.execution_status,
+        stripe_refund_id: existing.stripe_refund_id,
+      });
+    }
+
+    if (action === 'commercial_refund_execute' && existing) {
+      return respond(409, 'REFUND_EXECUTION_ALREADY_EXISTS', {
+        execution_id: executionId,
+        execution_status: existing.execution_status,
+        recovery_required: true,
+      });
+    }
+
+    if (
+      action === 'commercial_refund_recover' &&
+      (!existing || existing.execution_status === 'prepared')
+    ) {
+      return respond(409, 'REFUND_RECOVERY_DENIED');
+    }
+
+    if (!stripeKey) {
+      return respond(503, 'STRIPE_REFUND_UNAVAILABLE');
+    }
+
+    const fundings = await read(
+      'commercial_credit_fundings' +
+      `?id=eq.${request.funding_id}` +
+      '&select=id,account_id,created_by,total_cents,status,' +
+      'stripe_environment,stripe_payment_intent_id&limit=2'
+    );
+
+    const funding = fundings[0];
+
+    if (
+      fundings.length !== 1 ||
+      funding.id !== request.funding_id ||
+      funding.account_id !== request.account_id ||
+      funding.stripe_environment !== environment ||
+      typeof funding.created_by !== 'string' ||
+      !isUuid(funding.created_by) ||
+      typeof funding.stripe_payment_intent_id !== 'string' ||
+      !/^pi_[A-Za-z0-9]+$/.test(
+        funding.stripe_payment_intent_id
+      ) ||
+      !Number.isSafeInteger(funding.total_cents) ||
+      funding.total_cents <= 0 ||
+      (existing &&
+        existing.stripe_payment_intent_id !==
+          funding.stripe_payment_intent_id)
+    ) {
+      return respond(409, 'REFUND_FUNDING_MISMATCH');
+    }
+
+    const amountCents = existing?.amount_cents ?? amount;
+
+    if (
+      typeof amountCents !== 'number' ||
+      !Number.isSafeInteger(amountCents) ||
+      amountCents <= 0 ||
+      amountCents > funding.total_cents
+    ) {
+      return respond(409, 'INVALID_REFUND_AMOUNT');
+    }
+
+    const identity = {
+      stripeSecretKey: stripeKey,
+      targetType: 'commercial_funding' as const,
+      accountId: funding.account_id,
+      orderId: funding.id,
+      userId: funding.created_by,
+      orderTotalCents: funding.total_cents,
+      paymentIntentId: funding.stripe_payment_intent_id,
+      environment,
+    };
+
+    const submissionIdentity = {
+      ...identity,
+      requestId: executionId!,
+      amountCents,
+    };
+
+    let evidence: Awaited<ReturnType<typeof submitStripeRefund>>;
+
+    if (action === 'commercial_refund_execute') {
+      if (
+        request.status !== 'approved' ||
+        funding.status !== 'credited'
+      ) {
+        return respond(409, 'REFUND_NOT_APPROVED');
+      }
+
+      const verified = await verifyStripeRefundPayment({
+        ...identity,
+        refundAmountCents: amountCents,
+      });
+
+      if (!verified.ok) {
+        return respond(409, verified.code);
+      }
+
+      const logged = await audit('REFUND_EXECUTION_REQUESTED', {
+        amount_cents: amountCents,
+        refund_reason: reason,
+        funding_id: funding.id,
+        account_id: funding.account_id,
+      });
+
+      if (!logged.ok) {
+        return respond(503, 'REFUND_AUDIT_UNAVAILABLE');
+      }
+
+      const prepared = await rpc(
+        'commercial_prepare_refund_execution',
+        {
+          p_execution_id: executionId,
+          p_request_id: requestId,
+          p_admin_user_id: adminUser.id,
+          p_environment: environment,
+          p_amount_cents: amountCents,
+        }
+      );
+
+      if (
+        prepared?.result !== 'prepared' ||
+        prepared.execution_id !== executionId ||
+        prepared.execution_status !== 'prepared' ||
+        prepared.submission_authorized !== false
+      ) {
+        return respond(409, 'REFUND_PREPARATION_NOT_AUTHORIZED', {
+          execution_id: executionId,
+          recovery_required: true,
+        });
+      }
+
+      const claim = await rpc(
+        'commercial_claim_refund_submission',
+        {
+          p_execution_id: executionId,
+          p_admin_user_id: adminUser.id,
+          p_environment: environment,
+        }
+      );
+
+      if (
+        claim?.result !== 'claimed' ||
+        claim.submission_authorized !== true ||
+        claim.execution_id !== executionId ||
+        claim.request_id !== requestId ||
+        claim.account_id !== funding.account_id ||
+        claim.funding_id !== funding.id ||
+        claim.payment_intent_id !== identity.paymentIntentId ||
+        claim.stripe_environment !== environment ||
+        claim.amount_cents !== amountCents ||
+        claim.idempotency_key !==
+          `boulio-commercial-refund-${executionId}`
+      ) {
+        return respond(409, 'REFUND_SUBMISSION_NOT_AUTHORIZED', {
+          execution_id: executionId,
+          recovery_required: true,
+        });
+      }
+
+      evidence = await submitStripeRefund({
+        ...submissionIdentity,
+        submissionAuthorized: true,
+        idempotencyKey: claim.idempotency_key,
+      });
+    } else if (action === 'commercial_refund_recover') {
+      const logged = await audit('REFUND_RECOVERY_REQUESTED');
+
+      if (!logged.ok) {
+        return respond(503, 'REFUND_AUDIT_UNAVAILABLE');
+      }
+
+      evidence = await recoverStripeRefund({
+        ...submissionIdentity,
+        stripeRefundId: existing.stripe_refund_id,
+      });
+    } else {
+      return respond(400, 'INVALID_REFUND_ACTION');
+    }
+
+    const verifiedEvidence = 'stripeRefundId' in evidence
+      ? evidence
+      : null;
+
+    const result = await rpc(
+      'commercial_record_refund_outcome',
+      {
+        p_execution_id: executionId,
+        p_environment: environment,
+        p_outcome: verifiedEvidence?.outcome ?? 'outcome_unknown',
+        p_stripe_refund_id: verifiedEvidence?.stripeRefundId ?? null,
+        p_payment_intent_id: verifiedEvidence?.paymentIntentId ?? null,
+        p_amount_cents: verifiedEvidence?.amountCents ?? null,
+        p_currency: verifiedEvidence?.currency ?? null,
+      }
+    );
+
+    const status = result?.execution_status;
+
+    if (
+      result?.execution_id !== executionId ||
+      ![...terminal, ...unresolved].includes(status)
+    ) {
+      return respond(503, 'REFUND_RECONCILIATION_UNCERTAIN', {
+        execution_id: executionId,
+        recovery_required: true,
+      });
+    }
+
+    const recoveryRequired = !terminal.includes(status);
+
+    const finalAudit = await audit(
+      `REFUND_${status.toUpperCase()}`,
+      {
+        ok: status === 'reconciled',
+        execution_status: status,
+        stripe_refund_id: result.stripe_refund_id ?? null,
+        recovery_required: recoveryRequired,
+      }
+    );
+
+    return respond(
+      status === 'reconciled' ? 200 :
+      status === 'failed' ? 409 : 202,
+      `REFUND_${status.toUpperCase()}`,
+      {
+        execution_id: executionId,
+        execution_status: status,
+        stripe_refund_id: result.stripe_refund_id ?? null,
+        recovery_required: recoveryRequired,
+        audit_warning: !finalAudit.ok,
+      }
+    );
+  } catch {
+    return respond(503, 'COMMERCIAL_REFUND_UNAVAILABLE', {
+      execution_id: executionId,
+      recovery_required: true,
+    });
   }
 }
