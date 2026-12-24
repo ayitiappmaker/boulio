@@ -45,7 +45,6 @@ test('rejects ineligible results', () => {
     { ...valid, trustStatus: 'sample' },
     { ...valid, trustStatus: 'stale' },
     { ...valid, date: '2026-12-20' },
-    { ...valid, publishedAt: null },
     { ...valid, publishedAt: 'invalid' },
     { ...valid, verificationStatus: null },
     { ...valid, winningNumbers: ['1', '2'] },
@@ -136,5 +135,43 @@ test('returns no group when results are unavailable', () => {
   assert.deepEqual(
     selectLatestHomeLotteryDraw([], date),
     [],
+  );
+});
+
+
+test('accepts source-matched results without publication timestamps', () => {
+  const result = {
+    ...valid,
+    trustStatus: 'source_matched',
+    verificationStatus: 'source_matched',
+    publishedAt: null,
+  };
+  assert.deepEqual(selectHomeLotteryResults([result], date), [result]);
+});
+
+test('uses draw session order when timestamps are absent', () => {
+  const midday = { ...valid, publishedAt: null };
+  const evening = { ...midday, draw: 'Evening' };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([midday, evening], date),
+    [evening],
+  );
+});
+
+test('groups source-matched results without timestamps', () => {
+  const three = {
+    ...valid,
+    trustStatus: 'source_matched',
+    verificationStatus: 'source_matched',
+    publishedAt: null,
+  };
+  const four = {
+    ...three,
+    game: 'Pick 4',
+    winningNumbers: ['0', '1', '9', '3'],
+  };
+  assert.deepEqual(
+    selectLatestHomeLotteryDraw([three, four], date),
+    [three, four],
   );
 });

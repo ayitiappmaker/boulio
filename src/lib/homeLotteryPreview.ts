@@ -12,17 +12,32 @@ export function selectHomeLotteryResults(
         result.trustStatus === 'source_matched') &&
       (result.verificationStatus === 'formally_verified' ||
         result.verificationStatus === 'source_matched') &&
-      !!result.publishedAt &&
-      Number.isFinite(Date.parse(result.publishedAt)) &&
+      (result.publishedAt === null ||
+        Number.isFinite(Date.parse(result.publishedAt))) &&
       formatLotteryDigits(
         result.game,
         result.winningNumbers,
       ) !== null
     )
-    .sort((a, b) =>
-      Date.parse(b.publishedAt!) -
-      Date.parse(a.publishedAt!)
-    );
+    .sort((a, b) => {
+      const order: Record<string, number> = {
+        Morning: 0,
+        Midday: 1,
+        Evening: 2,
+        Night: 3,
+      };
+
+      if (a.publishedAt && b.publishedAt) {
+        return Date.parse(b.publishedAt) -
+          Date.parse(a.publishedAt);
+      }
+
+      if (a.publishedAt) return -1;
+      if (b.publishedAt) return 1;
+
+      return order[b.draw] - order[a.draw] ||
+        a.state.localeCompare(b.state);
+    });
 }
 
 

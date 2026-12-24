@@ -188,6 +188,22 @@ export default function HomeScreen() {
   const communityAccess = useCommunityAccess();
   const language = useLanguage();
   const copy = homeCopy[language];
+  const [localHour, setLocalHour] = useState(
+    () => new Date().getHours()
+  );
+
+  useFocusEffect(useCallback(() => {
+    const refreshGreeting = () =>
+      setLocalHour(new Date().getHours());
+
+    refreshGreeting();
+    const timer = setInterval(refreshGreeting, 60_000);
+    return () => clearInterval(timer);
+  }, []));
+
+  const greeting = language === 'ht' && localHour >= 12
+    ? 'Bonswa!'
+    : copy.greeting;
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(true);
   const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
@@ -339,7 +355,7 @@ export default function HomeScreen() {
       <View style={styles.content}>
         <View style={styles.intro}>
           <Text accessibilityRole="header" style={styles.greeting}>
-            {copy.greeting}
+            {greeting}
           </Text>
           <Text style={styles.instruction}>
             {copy.instruction}
