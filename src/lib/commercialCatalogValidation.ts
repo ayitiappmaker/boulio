@@ -65,7 +65,8 @@ function isBenefit(
 
   if (
     'additional_information' in value &&
-    value.additional_information !== null
+    value.additional_information !== null &&
+    typeof value.additional_information !== 'string'
   ) return false;
 
   const validCombination =

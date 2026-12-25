@@ -255,8 +255,31 @@ check('unexpected benefit metadata rejected', c => {
   };
 });
 
-assert.equal(passed, 37);
+check('owner supplier description accepted', c => {
+  c.products[0].recipient_benefits[0].additional_information =
+    '6GB + 6GB Bonus Data, Unlimited WhatsApp';
+}, true);
+
+check('restricted agent supplier description accepted', c => {
+  restrictAgent(c);
+  c.products[0].recipient_benefits[0].additional_information =
+    'Unlimited Digi to Digi Calls';
+}, true);
+
+check('owner null benefit metadata accepted', c => {
+  c.products[0].recipient_benefits[0].additional_information = null;
+}, true);
+
+check('numeric benefit metadata rejected', c => {
+  c.products[0].recipient_benefits[0].additional_information = 123;
+});
+
+check('boolean benefit metadata rejected', c => {
+  c.products[0].recipient_benefits[0].additional_information = true;
+});
+
+assert.equal(passed, 42);
 
 console.log(
-  `FRONTEND_CATALOG_TESTS: ${passed}/37 PASSED`
+  `FRONTEND_CATALOG_TESTS: ${passed}/42 PASSED`
 );
