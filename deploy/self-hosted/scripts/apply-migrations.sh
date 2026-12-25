@@ -79,7 +79,7 @@ PYSQL
   )
 
   {
-    printf '%s\\n' "${migration_sql}"
+    printf '%s\n' "${migration_sql}"
     printf "\ninsert into boulio_deploy.schema_migrations (filename, sha256) values ('%s', '%s');\n" \
       "${filename}" "${digest}"
   } | db_psql --single-transaction --file=-

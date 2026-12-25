@@ -28,7 +28,10 @@ const key = readExpoPublicEnv(
   'EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY'
 );
 
-const stripePromise = key.startsWith('pk_test_')
+const stripePromise = (
+  key.startsWith('pk_test_') ||
+  key.startsWith('pk_live_')
+)
   ? loadStripe(key)
   : null;
 
