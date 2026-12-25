@@ -110,7 +110,11 @@ function isBenefit(
       isFiniteNumber(number) &&
       (
         number >= 0 ||
-        (value.type === 'TALKTIME' && number === -1)
+        (
+          (value.type === 'TALKTIME' ||
+            value.type === 'DATA') &&
+          number === -1
+        )
       )
     );
   });
