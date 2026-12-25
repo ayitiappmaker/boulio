@@ -358,8 +358,50 @@ try {
 
   pass('shutdown between creation and response withholds client secret');
 
-  assert.equal(checks, 20);
-  console.log(`COMMERCIAL_PAYMENT_TESTS: ${checks}/20 PASSED`);
+  authorizationResults = [true, true];
+
+  result = await prepareCommercialFundingPayment({
+    ...liveInput,
+    stripeSecretKey: 'rk_live_synthetic',
+  });
+  assert.equal(result.body.code, 'FUNDING_PAYMENT_READY');
+  pass('restricted live key accepted in live environment');
+
+  const callsBeforeMismatch = stripeCalls;
+
+  result = await prepareCommercialFundingPayment({
+    ...liveInput,
+    stripeSecretKey: 'rk_test_synthetic',
+  });
+  assert.equal(result.httpStatus, 403);
+  assert.equal(result.body.code, 'COMMERCIAL_FUNDING_NOT_ENABLED');
+  assert.equal(stripeCalls, callsBeforeMismatch);
+  pass('restricted test key rejected in live environment');
+
+  result = await prepareCommercialFundingPayment({
+    ...input,
+    stripeSecretKey: 'rk_live_synthetic',
+  });
+  assert.equal(result.httpStatus, 403);
+  assert.equal(result.body.code, 'COMMERCIAL_FUNDING_NOT_ENABLED');
+  assert.equal(stripeCalls, callsBeforeMismatch);
+  pass('restricted live key rejected in test environment');
+
+  expectedEnvironment = 'test';
+  funding.stripe_environment = 'test';
+  intent.livemode = false;
+  intent.metadata.environment = 'test';
+  authorizationResults = [true, true];
+
+  result = await prepareCommercialFundingPayment({
+    ...input,
+    stripeSecretKey: 'rk_test_synthetic',
+  });
+  assert.equal(result.body.code, 'FUNDING_PAYMENT_READY');
+  pass('restricted test key accepted in test environment');
+
+  assert.equal(checks, 24);
+  console.log(`COMMERCIAL_PAYMENT_TESTS: ${checks}/24 PASSED`);
 } finally {
   globalThis.fetch = originalFetch;
 }
