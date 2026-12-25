@@ -4,9 +4,9 @@ import { ActivityIndicator, Image, Linking, Modal, Pressable, ScrollView, Share,
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { HorizontalCarousel } from '@/components/HorizontalCarousel';
 
-import { Colors, Fonts, Layout, Radius, Spacing, Typography } from '@/constants/theme';
+
+import { Colors, Fonts, Layout, Radius, Spacing } from '@/constants/theme';
 import { communityCopy, localizeCommunityProfile } from '@/lib/communityCopy';
 import { getCommunityProfileActions, getCommunityProfileById,
   type CommunityProfile } from '@/lib/communityDiscovery';
@@ -86,7 +86,7 @@ function ProfilePage() {
         {profile ? (
           <>
             <View style={styles.heroFrame}>
-              <ProfilePhoto profile={profile} />
+
 
               <Pressable
                 accessibilityRole="button"
@@ -121,6 +121,8 @@ function ProfilePage() {
 
             <View style={styles.profilePanel}>
             <View style={styles.hero}>
+                <ProfilePhoto profile={profile} />
+                <View style={styles.identity}>
               <View style={styles.nameRow}>
                 <Text accessibilityRole="header" style={styles.name}>{profile.businessName || profile.name}</Text>
                 {profile.publicationStatus === 'demo' ? <Text style={styles.demoBadge}>{copy.demoBadge}</Text> : null}
@@ -137,6 +139,7 @@ function ProfilePage() {
                     style={styles.locationIcon}
                   />
                   <Text style={styles.location}>{profile.city}, {profile.state}</Text>
+                </View>
                 </View>
             </View>
 
@@ -180,11 +183,7 @@ function ProfilePage() {
             {profile.publicationStatus === 'published' &&
               !!profile.galleryImages?.length && (
                 <Section title={copy.profile.gallery}>
-                  <HorizontalCarousel
-                    contentContainerStyle={styles.galleryContent}
-                    leftLabel={copy.profile.galleryPrevious}
-                    rightLabel={copy.profile.galleryNext}
-                  >
+                  <View style={styles.galleryContent}>
                     {profile.galleryImages.map((image, index) => (
                       <GalleryPhoto
                         key={`${image.id}-${image.uri}`}
@@ -194,7 +193,7 @@ function ProfilePage() {
                         onPress={() => setSelectedPhoto(index)}
                       />
                     ))}
-                  </HorizontalCarousel>
+                  </View>
                 </Section>
               )}
 
@@ -271,7 +270,7 @@ function GalleryPhoto({ uri, label, unavailable, onPress }: {
         <Image
           source={{ uri }}
           style={styles.galleryImage}
-          resizeMode="contain"
+          resizeMode="cover"
           accessible
           accessibilityLabel={label}
           onError={() => setFailed(true)}
@@ -507,65 +506,25 @@ const styles = StyleSheet.create({
   },
   shell: { flex: 1, backgroundColor: Colors.light.background },
   container: { paddingHorizontal: Spacing.lg, paddingTop: Spacing.sm, paddingBottom: 16 },
-  content: { width: '100%', maxWidth: Layout.readingMaxWidth, alignSelf: 'center', gap: Spacing.lg },
+  content: { width: '100%', maxWidth: Layout.readingMaxWidth, alignSelf: 'center', gap: 4 },
   backButton: { minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
   backIcon: { width: 21, height: 21 },
   backText: { fontFamily: Fonts.medium, fontSize: 15, color: Colors.light.primary },
-  heroFrame: {
-    position: 'relative',
-    width: '100%',
-  },
-  heroControl: {
-    position: 'absolute',
-    top: 12,
-    width: 44,
-    height: 44,
-    borderRadius: Radius.round,
-    backgroundColor: Colors.light.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  heroBack: {
-    left: 12,
-  },
-  heroShare: {
-    right: 12,
-  },
-  profilePanel: {
-    marginTop: -40,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    backgroundColor: Colors.light.surface,
-    paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
-    gap: 10,
-    zIndex: 1,
-  },
-  hero: { alignItems: 'stretch', gap: Spacing.xs },
-  photo: { width: '100%', aspectRatio: 1.5, maxHeight: 260, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
-    borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, backgroundColor: Colors.light.primarySoft },
+  heroFrame: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heroControl: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  heroBack: { alignSelf: 'flex-start' },
+  heroShare: { marginLeft: 'auto' },
+  profilePanel: { backgroundColor: Colors.light.surface, gap: 14 },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 6 },
+  identity: { flex: 1, minWidth: 0, gap: 3 },
+  photo: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: Colors.light.primarySoft },
   photoImage: {
     width: '100%',
     height: '100%',
   },
-  photoIcon: { width: 66, height: 66 },
-  galleryContent: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-    paddingVertical: 2,
-  },
-  galleryFrame: {
-    width: 240,
-    height: 200,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.background,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  photoIcon: { width: 48, height: 48 },
+  galleryContent: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  galleryFrame: { width: '32%', aspectRatio: 1, borderRadius: 4, backgroundColor: Colors.light.surfaceMuted, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   galleryImage: {
     width: '100%',
     height: '100%',
@@ -578,11 +537,11 @@ const styles = StyleSheet.create({
     padding: Spacing.sm,
   },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', flexWrap: 'wrap', gap: Spacing.xs },
-  name: { ...Typography.display, fontFamily: Fonts.extraBold, color: Colors.light.text, textAlign: 'left', marginTop: Spacing.sm },
+  name: { fontFamily: Fonts.semiBold, fontSize: 22, lineHeight: 28, color: Colors.light.text },
   demoBadge: { fontFamily: Fonts.medium, fontSize: 11, lineHeight: 16, color: Colors.light.primary,
     backgroundColor: Colors.light.primarySoft, paddingHorizontal: 7, paddingVertical: 2, borderRadius: Radius.round },
-  businessName: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 23, color: Colors.light.textSecondary, textAlign: 'left' },
-  category: { fontFamily: Fonts.medium, fontSize: 14, lineHeight: 21, color: Colors.light.primary, textAlign: 'left' },
+  businessName: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 20, color: Colors.light.textSecondary },
+  category: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: Colors.light.textSecondary },
   locationRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -592,26 +551,14 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
   },
-  location: { fontFamily: Fonts.regular, fontSize: 14, lineHeight: 21, color: Colors.light.textSecondary },
+  location: { fontFamily: Fonts.regular, fontSize: 13, lineHeight: 19, color: Colors.light.textSecondary },
   demoNotice: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 19, color: Colors.light.primary, textAlign: 'center' },
   actions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.xs,
   },
-  actionButton: {
-    flexGrow: 1,
-    minHeight: Layout.minTouchTarget,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.light.primary,
-    backgroundColor: Colors.light.surface,
-  },
+  actionButton: { flexGrow: 1, minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 8, backgroundColor: Colors.light.primarySoft },
   actionPrimary: {
     backgroundColor: Colors.light.primary,
   },
@@ -624,27 +571,11 @@ const styles = StyleSheet.create({
   actionPrimaryText: {
     color: Colors.light.background,
   },
-  section: { gap: 6, borderTopWidth: 1, borderColor: Colors.light.border, paddingTop: 10 },
-  sectionTitle: { fontFamily: Fonts.semiBold, fontSize: 18, lineHeight: 26, color: Colors.light.text },
+  section: { gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderColor: Colors.light.border, paddingTop: 12 },
+  sectionTitle: { fontFamily: Fonts.semiBold, fontSize: 16, lineHeight: 22, color: Colors.light.text },
   body: { fontFamily: Fonts.regular, fontSize: 15, lineHeight: 23, color: Colors.light.textSecondary },
-  serviceGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  serviceRow: {
-    width: '48%',
-    minHeight: 54,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    borderRadius: 12,
-    backgroundColor: Colors.light.surface,
-  },
+  serviceGrid: { gap: 8 },
+  serviceRow: { width: '100%', minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
   serviceIcon: { width: 18, height: 18 },
   serviceDetails: { flex: 1, minWidth: 0 },
   serviceName: {
