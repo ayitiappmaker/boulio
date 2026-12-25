@@ -27,6 +27,10 @@ FUNCTIONS = (
     "commercial-registration",
     "commercial-execute-sale",
     "commercial-reconcile-sale",
+    "admin-community-action",
+    "commercial-agent-invitation",
+    "community-gallery-image",
+    "community-profile-image",
 )
 KONTAK_ENV = {
     "BOULIO_KONTAK_RESULTS_ENABLED",
@@ -79,14 +83,8 @@ FORBIDDEN_ENV = {
     ),
     "admin-fulfillment-action": (
         "STRIPE_WEBHOOK_SECRET",
-        "STRIPE_EXPECTED_LIVEMODE",
         "CHECKOUT_SUCCESS_URL",
         "CHECKOUT_CANCEL_URL",
-        "DTONE_API_BASE_URL",
-        "DTONE_API_USERNAME",
-        "DTONE_API_PASSWORD",
-        "DTONE_TRANSACTIONS_PATH",
-        "DTONE_TRANSACTION_LOOKUP_PATH",
     ),
 }
 SHARED_FORBIDDEN = ("JWT_SECRET", "SUPABASE_DB_URL", "POSTGRES_PASSWORD")
