@@ -1,6 +1,6 @@
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
-import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radius } from '@/constants/theme';
 import type { CommunityProfile } from '@/lib/communityDiscovery';
 
 export function FeaturedCommunityCard({
@@ -45,31 +45,17 @@ export function FeaturedCommunityCard({
       </View>
 
       <View style={styles.content}>
-        <View style={styles.categoryPill}>
-          <Text numberOfLines={1} style={styles.category}>
-            {category}
-          </Text>
-        </View>
-
         <Text numberOfLines={2} style={styles.name}>
           {name}
         </Text>
 
-        <View style={styles.locationRow}>
-          <SymbolView
-            name={{
-              ios: 'mappin',
-              android: 'location_on',
-              web: 'location_on',
-            }}
-            size={14}
-            tintColor={Colors.light.textSecondary}
-            style={styles.pin}
-          />
-          <Text numberOfLines={1} style={styles.location}>
-            {profile.city}, {profile.state}
-          </Text>
-        </View>
+        <Text numberOfLines={1} style={styles.category}>
+          {category}
+        </Text>
+
+        <Text numberOfLines={1} style={styles.location}>
+          {profile.city}, {profile.state}
+        </Text>
       </View>
     </Pressable>
   );
@@ -77,18 +63,16 @@ export function FeaturedCommunityCard({
 
 const styles = StyleSheet.create({
   card: {
-    width: 168,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
-    overflow: 'hidden',
+    width: '100%',
+    minWidth: 0,
   },
   photo: {
     aspectRatio: 1,
+    borderRadius: Radius.sm,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.light.primarySoft,
+    backgroundColor: Colors.light.surfaceMuted,
   },
   image: {
     width: '100%',
@@ -99,42 +83,25 @@ const styles = StyleSheet.create({
     height: 42,
   },
   content: {
-    padding: Spacing.sm,
-    gap: 6,
-  },
-  categoryPill: {
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-    marginTop: -22,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: Radius.round,
-    backgroundColor: Colors.light.primary,
-  },
-  category: {
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-    color: '#FFFFFF',
+    paddingTop: 7,
+    gap: 2,
   },
   name: {
-    fontFamily: Fonts.semiBold,
+    fontFamily: Fonts.medium,
     fontSize: 15,
     lineHeight: 20,
     color: Colors.light.text,
   },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  pin: {
-    width: 14,
-    height: 14,
+  category: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.light.textSecondary,
   },
   location: {
-    flex: 1,
     fontFamily: Fonts.regular,
     fontSize: 12,
+    lineHeight: 17,
     color: Colors.light.textSecondary,
   },
   pressed: {

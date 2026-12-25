@@ -16,11 +16,13 @@ export function HorizontalCarousel({
   contentContainerStyle,
   leftLabel,
   rightLabel,
+  hideArrows = false,
 }: {
   children: ReactNode;
   contentContainerStyle?: StyleProp<ViewStyle>;
   leftLabel: string;
   rightLabel: string;
+  hideArrows?: boolean;
 }) {
   const scrollRef = useRef<ScrollView>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
@@ -29,7 +31,7 @@ export function HorizontalCarousel({
 
   const maxOffset = Math.max(0, contentWidth - viewportWidth);
   const overflowing = viewportWidth > 0 && maxOffset > 2;
-  const showArrows = Platform.OS === 'web' && overflowing;
+  const showArrows = !hideArrows && Platform.OS === 'web' && overflowing;
   const canGoLeft = offset > 2;
   const canGoRight = offset < maxOffset - 2;
 

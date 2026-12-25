@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
+import { Colors, Fonts } from '@/constants/theme';
 import { useLanguage } from '@/lib/i18n';
 import { formatLotteryDigits } from '@/lib/lotteryNumbers';
 import type { PublicLotteryResult } from '@/lib/publicData';
@@ -23,7 +23,6 @@ export function HomeLotteryPreview({ results, onPress }: Props) {
   const labels = copy[language];
   const latest = results[0];
 
-
   const matching = !latest ? [] : results.filter(
     (result) =>
       result.state === latest.state &&
@@ -34,32 +33,26 @@ export function HomeLotteryPreview({ results, onPress }: Props) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={latest ? `${labels.title}. ${latest.state}. ${latest.draw}. ${latest.date}` : `${labels.title}. ${labels.unavailable}`}
+      accessibilityLabel={
+        latest
+          ? `${labels.title}. ${latest.state}. ${latest.draw}. ${latest.date}`
+          : `${labels.title}. ${labels.unavailable}`
+      }
       onPress={onPress}
       style={({ pressed }) => [
         styles.card,
         pressed && styles.pressed,
-      ]}
-    >
+      ]}>
       <View style={styles.header}>
-        <View style={styles.logo}>
-          <View style={[styles.logoBall, styles.logoGreen]}>
-            <Text style={styles.logoWhite}>3</Text>
-          </View>
-          <View style={[styles.logoBall, styles.logoYellow]}>
-            <Text style={styles.logoDark}>4</Text>
-          </View>
-        </View>
-
-        <View style={styles.heading}>
-          <Text style={styles.title}>{labels.title}</Text>
-          <Text style={styles.meta}>
-             {latest ? `${latest.state} · ${latest.draw}` : labels.unavailable}
-          </Text>
-        </View>
-
+        <Text style={styles.title}>{labels.title}</Text>
         <Text style={styles.arrow}>›</Text>
       </View>
+
+      <Text style={styles.meta}>
+        {latest
+          ? `${latest.state} · ${latest.draw} · ${latest.date}`
+          : labels.unavailable}
+      </Text>
 
       <View style={styles.games}>
         {(['Pick 3', 'Pick 4'] as const).map((game) => {
@@ -76,168 +69,111 @@ export function HomeLotteryPreview({ results, onPress }: Props) {
 
           const isPick4 = game === 'Pick 4';
 
+          const values = digits
+            ? digits.split('')
+            : Array.from(
+                { length: isPick4 ? 4 : 3 },
+                () => '–'
+              );
+
           return (
             <View key={game} style={styles.game}>
-              <View style={[
-                styles.gameLabel,
-                isPick4 && styles.gameLabelYellow,
-              ]}>
-                <Text style={[
-                  styles.gameLabelText,
-                  isPick4 && styles.gameLabelDark,
-                ]}>
-                  {game}
-                </Text>
-              </View>
+              <Text style={styles.gameLabel}>{game}</Text>
 
-              {digits ? (
-                <View style={styles.numbers}>
-                  {digits.split('').map((digit, index) => (
-                    <View key={index} style={styles.ball}>
-                      <Text style={styles.digit}>{digit}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : (
-                <View style={styles.numbers}>
-                  {Array.from(
-                    { length: isPick4 ? 4 : 3 },
-                    (_, index) => (
-                      <View key={index} style={styles.ball}>
-                        <Text style={styles.digit}>–</Text>
-                      </View>
-                    )
-                  )}
-                </View>
-              )}
+              <View style={styles.numbers}>
+                {values.map((digit, index) => (
+                  <View
+                    key={index}
+                    style={[
+                      styles.ball,
+                      isPick4 && styles.ballYellow,
+                    ]}>
+                    <Text style={styles.digit}>{digit}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           );
         })}
       </View>
-
-      {latest && <Text style={styles.date}>{latest.date}</Text>}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    padding: Spacing.md,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.light.primarySoft,
-    gap: Spacing.md,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
+    gap: 4,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  logo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  logoBall: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoGreen: {
-    backgroundColor: Colors.light.primary,
-    zIndex: 1,
-  },
-  logoYellow: {
-    backgroundColor: Colors.light.brandYellow,
-    marginLeft: -7,
-  },
-  logoWhite: {
-    fontFamily: Fonts.bold,
-    fontSize: 22,
-    color: '#FFFFFF',
-  },
-  logoDark: {
-    fontFamily: Fonts.bold,
-    fontSize: 22,
-    color: Colors.light.text,
-  },
-  heading: {
-    flex: 1,
-    gap: 2,
+    justifyContent: 'space-between',
+    gap: 8,
   },
   title: {
-    fontFamily: Fonts.bold,
-    fontSize: 18,
+    flex: 1,
+    fontFamily: Fonts.semiBold,
+    fontSize: 15,
+    lineHeight: 20,
     color: Colors.light.text,
   },
   meta: {
-    fontFamily: Fonts.medium,
-    fontSize: 13,
+    fontFamily: Fonts.regular,
+    fontSize: 12,
+    lineHeight: 16,
     color: Colors.light.textSecondary,
   },
   arrow: {
-    fontSize: 28,
+    fontSize: 22,
+    lineHeight: 24,
     color: Colors.light.primary,
   },
   games: {
     flexDirection: 'row',
-    gap: Spacing.xs,
+    flexWrap: 'wrap',
+    columnGap: 12,
+    rowGap: 8,
+    marginTop: 4,
   },
   game: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: Spacing.xs,
+    gap: 6,
   },
   gameLabel: {
-    backgroundColor: Colors.light.primary,
-    borderRadius: Radius.round,
-    paddingHorizontal: 18,
-    paddingVertical: 5,
-  },
-  gameLabelYellow: {
-    backgroundColor: Colors.light.brandYellow,
-  },
-  gameLabelText: {
-    fontFamily: Fonts.semiBold,
-    fontSize: 13,
-    color: '#FFFFFF',
-  },
-  gameLabelDark: {
-    color: Colors.light.text,
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    color: Colors.light.textSecondary,
   },
   numbers: {
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 4,
+    alignItems: 'center',
+    gap: 3,
   },
   ball: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
+    minWidth: 23,
+    minHeight: 23,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 20,
+    backgroundColor: Colors.light.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  ballYellow: {
+    backgroundColor: '#FFF5D4',
+  },
   digit: {
-    fontFamily: Fonts.bold,
-    fontSize: 17,
+    fontFamily: Fonts.medium,
+    fontSize: 14,
     color: Colors.light.text,
   },
-  unavailable: {
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    color: Colors.light.textSecondary,
-    minHeight: 28,
-    textAlign: 'center',
-  },
-  date: {
-    fontFamily: Fonts.regular,
-    fontSize: 11,
-    textAlign: 'center',
-    color: Colors.light.textSecondary,
-  },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.75,
   },
 });

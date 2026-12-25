@@ -62,8 +62,16 @@ function DiscoveryScreen() {
   const { height } = useWindowDimensions();
   const language = useLanguage();
   const copy = communityCopy[language];
+  const citySearchLabel = {
+    ht: 'Chèche yon vil...',
+    en: 'Search cities...',
+    fr: 'Rechercher une ville...',
+    es: 'Buscar una ciudad...',
+    pt: 'Pesquisar uma cidade...',
+  }[language];
   const [city, setCity] = useState('all');
   const [cityPickerOpen, setCityPickerOpen] = useState(false);
+  const [citySearch, setCitySearch] = useState('');
   const [category, setCategory] = useState<CommunityCategory>('all');
   const [subcategory, setSubcategory] = useState<CommunitySubcategory>('all');
   const [draftCategory, setDraftCategory] = useState<CommunityCategory>('all');
@@ -106,20 +114,13 @@ function DiscoveryScreen() {
         <View style={styles.content}>
           <View style={styles.intro}>
             <Text accessibilityRole="header" style={styles.heading}>{copy.heading}</Text>
-            <Text style={styles.subheading}>{copy.intro}</Text>
+
           </View>
 
           {profiles.some((profile) => profile.publicationStatus === 'demo') ? <Text style={styles.demoNotice}>{copy.demoNotice}</Text> : null}
 
           <View style={styles.controls}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${copy.city}: ${city === 'all' ? copy.allCities : city}`}
-              onPress={() => setCityPickerOpen(true)} style={styles.cityButton}>
-              <SymbolView name={{ ios: 'mappin', android: 'location_on', web: 'location_on' }}
-                size={19} tintColor={Colors.light.primary} style={styles.controlIcon} />
-              <Text style={styles.cityText} numberOfLines={1}>{city === 'all' ? copy.allCities : city}</Text>
-              <SymbolView name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }}
-                size={18} tintColor={Colors.light.textSecondary} style={styles.controlIcon} />
-            </Pressable>
+
             <View style={styles.searchRow}>
               <View style={styles.searchBox}>
                 <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
@@ -132,14 +133,23 @@ function DiscoveryScreen() {
                 style={[styles.filterButton, selectedFilter && styles.filterButtonActive]}>
                 <SymbolView name={{ ios: 'slider.horizontal.3', android: 'tune', web: 'tune' }} size={20}
                   tintColor={selectedFilter ? Colors.light.background : Colors.light.primary} style={styles.controlIcon} />
-                <Text style={[styles.filterButtonText, selectedFilter && styles.filterButtonTextActive]}>{copy.filters}</Text>
+
               </Pressable>
             </View>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${copy.city}: ${city === 'all' ? copy.allCities : city}`}
+              onPress={() => { setCitySearch(''); setCityPickerOpen(true); }} style={styles.cityButton}>
+              <SymbolView name={{ ios: 'mappin', android: 'location_on', web: 'location_on' }}
+                size={19} tintColor={Colors.light.primary} style={styles.controlIcon} />
+              <Text style={styles.cityText} numberOfLines={1}>{city === 'all' ? copy.allCities : city}</Text>
+              <SymbolView name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }}
+                size={18} tintColor={Colors.light.textSecondary} style={styles.controlIcon} />
+            </Pressable>
           </View>
           <HorizontalCarousel
             leftLabel={scrollLabels[language].left}
             rightLabel={scrollLabels[language].right}
-            contentContainerStyle={styles.categoryTiles}>
+            hideArrows
+              contentContainerStyle={styles.categoryTiles}>
             {communityCategories.map((item) => {
               const selected = category === item;
 
@@ -161,11 +171,9 @@ function DiscoveryScreen() {
                   ]}>
                     <SymbolView
                       name={communityCategoryIcons[item]}
-                      size={26}
+                      size={23}
                       tintColor={
-                        selected
-                          ? '#FFFFFF'
-                          : Colors.light.primary
+                        selected ? Colors.light.primary : Colors.light.textSecondary
                       }
                       style={styles.categoryTileIcon}
                     />
@@ -178,10 +186,12 @@ function DiscoveryScreen() {
                     ]}>
                     {shortCategoryLabels[language][item]}
                   </Text>
+                  <View style={[styles.categoryUnderline, selected && styles.categoryUnderlineSelected]} />
                 </Pressable>
               );
             })}
           </HorizontalCarousel>
+            <View style={styles.categoryDivider} />
 
           {selectedFilter ? <Text style={styles.selectedFilter}>{copy.filters}: {selectedFilter}</Text> : null}
 
@@ -259,21 +269,57 @@ function DiscoveryScreen() {
         </View>
       </Modal>
 
-      <Modal visible={cityPickerOpen} transparent animationType="fade" onRequestClose={() => setCityPickerOpen(false)}>
+      <Modal visible={cityPickerOpen} transparent animationType="fade"
+        onRequestClose={() => setCityPickerOpen(false)}>
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{copy.city}</Text>
-            {cities.map((option) => (
-              <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected: city === option }}
-                onPress={() => { setCity(option); setCityPickerOpen(false); }} style={styles.modalOption}>
-                <Text style={[styles.modalOptionText, city === option && styles.modalOptionSelected]}>
-                  {option === 'all' ? copy.allCities : option}
-                </Text>
+          <View style={[styles.modalCard, { maxHeight: height * 0.8 }]}>
+            <View style={styles.cityModalHeader}>
+              <Text accessibilityRole="header" style={styles.modalTitle}>{copy.city}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={copy.close}
+                onPress={() => setCityPickerOpen(false)} style={styles.sheetClose}>
+                <SymbolView name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                  size={22} tintColor={Colors.light.textSecondary}
+                  style={styles.sheetCloseIcon} />
               </Pressable>
-            ))}
-            <Pressable accessibilityRole="button" onPress={() => setCityPickerOpen(false)} style={styles.modalClose}>
-              <Text style={styles.modalCloseText}>{copy.close}</Text>
-            </Pressable>
+            </View>
+
+            <View style={styles.citySearchBox}>
+              <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                size={20} tintColor={Colors.light.textSecondary}
+                style={styles.controlIcon} />
+              <TextInput
+                value={citySearch}
+                onChangeText={setCitySearch}
+                placeholder={citySearchLabel}
+                accessibilityLabel={citySearchLabel}
+                placeholderTextColor={Colors.light.textSecondary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.searchInput}
+              />
+            </View>
+
+            <ScrollView keyboardShouldPersistTaps="handled"
+              style={styles.cityOptions}>
+              {cities.filter((option) =>
+                option === 'all' ||
+                option.toLocaleLowerCase().includes(citySearch.trim().toLocaleLowerCase())
+              ).map((option) => (
+                <Pressable key={option} accessibilityRole="button"
+                  accessibilityState={{ selected: city === option }}
+                  onPress={() => {
+                    setCity(option);
+                    setCityPickerOpen(false);
+                  }}
+                  style={styles.modalOption}>
+                  <Text style={[styles.modalOptionText,
+                    city === option && styles.modalOptionSelected]}>
+                    {option === 'all' ? copy.allCities : option}
+                  </Text>
+                  {city === option ? <Text style={styles.optionCheck}>✓</Text> : null}
+                </Pressable>
+              ))}
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -284,24 +330,30 @@ function DiscoveryScreen() {
 
 const styles = StyleSheet.create({
   shell: { flex: 1, backgroundColor: Colors.light.background },
-  container: { flexGrow: 1, paddingHorizontal: Spacing.lg, paddingTop: Spacing.lg, paddingBottom: Spacing.xxxl },
-  content: { width: '100%', maxWidth: Layout.contentMaxWidth, alignSelf: 'center', gap: Spacing.lg },
+  container: { flexGrow: 1, paddingHorizontal: Spacing.lg, paddingTop: Spacing.sm, paddingBottom: Spacing.xxxl },
+  content: { width: '100%', maxWidth: Layout.contentMaxWidth, alignSelf: 'center', gap: Spacing.sm },
   intro: { gap: Spacing.xs },
-  heading: { ...Typography.display, fontFamily: Fonts.semiBold, color: Colors.light.text },
+  heading: { fontSize: 22, lineHeight: 28, fontFamily: Fonts.semiBold, color: Colors.light.text },
   subheading: { ...Typography.body, fontFamily: Fonts.regular, color: Colors.light.textSecondary },
   demoNotice: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 19, color: Colors.light.primary },
   controls: { gap: Spacing.sm },
-  cityButton: { minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
-    paddingHorizontal: Spacing.md, borderRadius: Radius.control, backgroundColor: Colors.light.surfaceMuted },
-  cityText: { flex: 1, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 21, color: Colors.light.text },
+  cityButton: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  cityText: { flexShrink: 1, fontFamily: Fonts.medium, fontSize: 15, lineHeight: 21, color: Colors.light.text },
   controlIcon: { width: 20, height: 20, flexShrink: 0 },
-  searchRow: { flexDirection: 'row', gap: Spacing.xs, alignItems: 'center' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 10, backgroundColor: Colors.light.surfaceMuted },
   searchBox: { flex: 1, minWidth: 0, minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
     paddingHorizontal: Spacing.md, borderRadius: Radius.control, backgroundColor: Colors.light.surfaceMuted },
   searchInput: { flex: 1, minWidth: 0, paddingVertical: Spacing.sm, fontFamily: Fonts.regular,
     fontSize: 15, lineHeight: 21, color: Colors.light.text },
   filterButton: { minHeight: Layout.minTouchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    gap: 4, paddingHorizontal: Spacing.sm, borderRadius: Radius.control, backgroundColor: Colors.light.primarySoft },
+    width: Layout.minTouchTarget, borderRadius: 10, backgroundColor: 'transparent' },
   filterButtonActive: { backgroundColor: Colors.light.primary },
   filterButtonText: { fontFamily: Fonts.medium, fontSize: 13, color: Colors.light.primary },
   filterButtonTextActive: { color: Colors.light.background },
@@ -311,24 +363,31 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.xs,
   },
   categoryTile: {
-    width: 88,
+    width: 76,
     alignItems: 'center',
-    gap: Spacing.xs,
+    gap: 3,
+    paddingBottom: 4,
+  },
+  categoryUnderline: {
+    width: 24,
+    height: 2,
+    backgroundColor: 'transparent',
+  },
+  categoryUnderlineSelected: {
+    backgroundColor: Colors.light.primary,
   },
   categoryIconBox: {
-    width: 62,
-    height: 62,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.light.primarySoft,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
   categoryIconBoxSelected: {
-    backgroundColor: Colors.light.primary,
+    backgroundColor: 'transparent',
   },
   categoryTileIcon: {
-    width: 26,
-    height: 26,
+    width: 23,
+    height: 23,
   },
   categoryTileLabel: {
     fontFamily: Fonts.medium,
@@ -341,6 +400,7 @@ const styles = StyleSheet.create({
     color: Colors.light.primary,
     fontFamily: Fonts.semiBold,
   },
+  categoryDivider: { height: StyleSheet.hairlineWidth, backgroundColor: Colors.light.border },
   selectedFilter: { fontFamily: Fonts.medium, fontSize: 13, lineHeight: 19, color: Colors.light.primary },
   sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15, 23, 42, 0.3)' },
   sheet: { width: '100%', backgroundColor: Colors.light.surface, borderTopLeftRadius: Radius.lg,
@@ -366,7 +426,7 @@ const styles = StyleSheet.create({
   showButton: { flex: 1, minHeight: Layout.minTouchTarget, alignItems: 'center', justifyContent: 'center',
     borderRadius: Radius.control, backgroundColor: Colors.light.primary, paddingHorizontal: Spacing.sm },
   showText: { fontFamily: Fonts.semiBold, fontSize: 14, color: Colors.light.background },
-  list: { gap: Spacing.sm },
+  list: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: Spacing.lg },
   empty: { alignItems: 'center', padding: Spacing.xl, gap: Spacing.xs, borderWidth: 1,
     borderColor: Colors.light.border, borderRadius: Radius.lg },
   emptyIcon: { width: 32, height: 32, marginBottom: Spacing.xs },
@@ -378,7 +438,34 @@ const styles = StyleSheet.create({
   modalCard: { width: '100%', maxWidth: 440, alignSelf: 'center', padding: Spacing.lg, gap: Spacing.sm,
     borderRadius: Radius.lg, backgroundColor: Colors.light.surface },
   modalTitle: { fontFamily: Fonts.semiBold, fontSize: 20, lineHeight: 27, color: Colors.light.text },
-  modalOption: { minHeight: Layout.minTouchTarget, justifyContent: 'center', paddingHorizontal: Spacing.sm },
+  cityModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  citySearchBox: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: Colors.light.surfaceMuted,
+  },
+  cityOptions: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  modalOption: {
+    minHeight: Layout.minTouchTarget,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: Spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
+  },
   modalOptionText: { fontFamily: Fonts.medium, fontSize: 16, lineHeight: 22, color: Colors.light.text },
   modalOptionSelected: { color: Colors.light.primary },
   modalClose: { minHeight: Layout.minTouchTarget, justifyContent: 'center', alignSelf: 'flex-end' },

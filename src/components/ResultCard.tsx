@@ -7,13 +7,13 @@ import { formatLotteryDigits } from '@/lib/lotteryNumbers';
 import type { PublicLotteryResult } from '@/lib/publicData';
 import type { LotteryDraw, LotteryGame, LotteryState } from '@/lib/types';
 
-type Props = { state: LotteryState; draws: LotteryDraw[]; results: PublicLotteryResult[] };
+type Props = { state: LotteryState; draws: LotteryDraw[]; results: PublicLotteryResult[]; showHeadings?: boolean };
 
 function sessionLabel(draw: LotteryDraw) {
   return draw === 'Morning' ? t('morningSession') : draw === 'Midday' ? t('lotteryDaytime') : draw === 'Evening' ? t('lotteryEvening') : t('nightSession');
 }
 
-export function ResultCard({ state, draws, results }: Props) {
+export function ResultCard({ state, draws, results, showHeadings = true }: Props) {
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale >= 1.3;
   const circleSize = largeText ? Math.ceil(26 * Math.min(fontScale, 2)) : 26;
@@ -21,7 +21,7 @@ export function ResultCard({ state, draws, results }: Props) {
   return <View style={styles.card}>
     <View style={styles.header}>
       <Text style={styles.state}>{state}</Text>
-      {!largeText ? <View style={styles.headerGames}><Text style={styles.gameHeading}>Pick 3</Text><Text style={styles.gameHeading}>Pick 4</Text></View> : null}
+      {!largeText && showHeadings ? <View style={styles.headerGames}><Text style={styles.gameHeading}>Pick 3</Text><Text style={styles.gameHeading}>Pick 4</Text></View> : null}
     </View>
     {draws.map((draw) => {
       const daytime = draw === 'Morning' || draw === 'Midday';
@@ -50,12 +50,12 @@ function Digits({ game, result, size, showLabel }: { game: LotteryGame; result?:
 }
 
 const styles = StyleSheet.create({
-  card: { width: '100%', minWidth: 0, borderWidth: 1, borderColor: '#D9E4DF', borderRadius: 16, backgroundColor: '#FFFFFF', paddingHorizontal: 10, paddingVertical: 8, gap: 6 },
-  header: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E6ECE9', paddingBottom: 7, minHeight: 32 },
-  state: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 16, lineHeight: 22, color: Colors.light.primary },
+  card: { width: '100%', minWidth: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Colors.light.border, paddingVertical: 8, gap: 3 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingBottom: 3, minHeight: 26 },
+  state: { flex: 1, fontFamily: Fonts.semiBold, fontSize: 16, lineHeight: 22, color: Colors.light.text },
   headerGames: { width: 198, flexDirection: 'row', justifyContent: 'space-between' },
   gameHeading: { width: 88, fontFamily: Fonts.regular, fontSize: 13, color: Colors.light.textSecondary, textAlign: 'center' },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 33, gap: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 32, gap: 4 },
   rowLarge: { flexWrap: 'wrap', alignItems: 'flex-start', paddingVertical: 4 },
   session: { flex: 1, minWidth: 75, flexDirection: 'row', alignItems: 'center', gap: 5 },
   icon: { width: 17, height: 17, flexShrink: 0 },
@@ -66,8 +66,8 @@ const styles = StyleSheet.create({
   smallGameLabel: { fontFamily: Fonts.medium, fontSize: 12, color: Colors.light.textSecondary },
   digitRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   circle: { alignItems: 'center', justifyContent: 'center' },
-  greenCircle: { backgroundColor: '#E4F2EC' },
-  goldCircle: { backgroundColor: '#FFF0BE' },
-  digitText: { fontFamily: Fonts.semiBold, fontSize: 16, color: Colors.light.primary },
-  goldText: { color: '#675014' },
+  greenCircle: { backgroundColor: Colors.light.primarySoft },
+  goldCircle: { backgroundColor: '#FFF5D4' },
+  digitText: { fontFamily: Fonts.medium, fontSize: 15, color: Colors.light.text },
+  goldText: { color: Colors.light.text },
 });

@@ -146,7 +146,7 @@ export default function ResultsScreen() {
               : <>
                 {results.length === 0 ? <Text accessibilityLiveRegion="polite" style={styles.messageText}>{t('resultsUnavailable')}</Text> : null}
                 {status !== 'verified' && results.length > 0 ? <Text style={styles.statusText}>{t(`resultsStatus_${status}`)}</Text> : null}
-                {visibleStates.map((state) => <ResultCard key={state} state={state} draws={scheduledDraws(state, date).filter((slot) => draw === 'All' || slot === draw)} results={results.filter((result) => result.state === state)} />)}
+                {visibleStates.map((state, index) => <ResultCard key={state} showHeadings={index === 0} state={state} draws={scheduledDraws(state, date).filter((slot) => draw === 'All' || slot === draw)} results={results.filter((result) => result.state === state)} />)}
               </>}
       </View>
       <Modal visible={calendarOpen} transparent animationType="fade" onRequestClose={() => setCalendarOpen(false)}>
@@ -176,14 +176,14 @@ export default function ResultsScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, backgroundColor: Colors.light.background, paddingHorizontal: 16, paddingTop: Spacing.lg, paddingBottom: 96 },
-  content: { alignSelf: 'stretch', minWidth: 0, maxWidth: Layout.contentMaxWidth, gap: 12 },
-  title: { fontFamily: Fonts.semiBold, fontWeight: '600', fontSize: 30, lineHeight: 38, color: Colors.light.text, marginBottom: 8 },
+  page: { flexGrow: 1, backgroundColor: Colors.light.background, paddingHorizontal: 16, paddingTop: Spacing.sm, paddingBottom: 96 },
+  content: { alignSelf: 'stretch', minWidth: 0, maxWidth: Layout.contentMaxWidth, gap: 8 },
+  title: { fontFamily: Fonts.semiBold, fontWeight: '600', fontSize: 22, lineHeight: 28, color: Colors.light.text, marginBottom: 2 },
   filterRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
-  searchBox: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, height: 44, borderRadius: 14, backgroundColor: '#F1F5F3', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 7 },
+  searchBox: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, height: 44, borderRadius: 10, backgroundColor: Colors.light.surfaceMuted, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, gap: 7 },
   searchIcon: { width: 20, height: 20, flexShrink: 0 },
   searchInput: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, height: 44, padding: 0, fontFamily: Fonts.regular, fontSize: 16, color: Colors.light.text },
-  filterButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: Colors.light.primarySoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  filterButton: { width: 44, height: 44, borderRadius: 10, backgroundColor: Colors.light.surfaceMuted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   filterButtonActive: { backgroundColor: Colors.light.primary },
   filterIcon: { width: 22, height: 22 },
   metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 28 },
