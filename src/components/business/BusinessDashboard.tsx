@@ -22,6 +22,10 @@ import {
   formatCommercialCredit,
   type CommercialWalletBalance,
 } from '@/lib/commercialFunding';
+import {
+  getCommercialDashboardReport,
+  type CommercialDashboardReport,
+} from '@/lib/commercialDashboardReporting';
 import { SymbolView } from 'expo-symbols';
 import {
   BusinessColors as C,
@@ -514,6 +518,54 @@ export function BusinessDashboard({
       ? agentCount.value
       : null;
 
+  const [report, setReport] =
+    useState<CommercialDashboardReport | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setReport(null);
+
+    if (owner && activeSection === 'overview') {
+      void getCommercialDashboardReport(
+        account.id,
+        range.start,
+        range.end,
+      )
+        .then(value => {
+          if (active) setReport(value);
+        })
+        .catch(() => {
+          if (active) setReport(null);
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [account.id, owner, activeSection, range.start, range.end]);
+
+  const currentReport =
+    owner && report?.account_id === account.id
+      ? report
+      : null;
+
+  const salesSeries = currentReport?.sales_series ?? [];
+  const recentTransactions =
+    currentReport?.recent_transactions ?? [];
+
+  const transactionStatusLabels: Record<string, string> = {
+    completed: d.successful,
+    reserved: d.pending,
+    processing: d.pending,
+    unresolved: d.pending,
+    failed: d.failed,
+  };
+
+  const chartMax = Math.max(
+    1,
+    ...salesSeries.map(row => row.revenue_cents),
+  );
+
   const navigation = [
     { label: d.sell, ios: 'iphone' as const, web: 'smartphone' as const },
     { label: d.transactions, ios: 'receipt' as const, web: 'receipt_long' as const },
@@ -526,10 +578,19 @@ export function BusinessDashboard({
   ];
 
   const metrics = [
-    { label: d.revenue, ios: 'banknote' as const, web: 'payments' as const, value: '—' },
-    { label: d.grossProfit, ios: 'chart.line.uptrend.xyaxis' as const, web: 'trending_up' as const, value: '—' },
-    { label: d.profitMargin, ios: 'percent' as const, web: 'percent' as const, value: '—%' },
-    { label: d.transactions, ios: 'receipt' as const, web: 'receipt_long' as const, value: '—' },
+    { label: d.revenue, ios: 'banknote' as const, web: 'payments' as const, value: currentReport
+      ? formatCommercialCredit(currentReport.revenue_cents)
+      : '—' },
+    { label: d.grossProfit, ios: 'chart.line.uptrend.xyaxis' as const, web: 'trending_up' as const, value: currentReport
+      ? formatCommercialCredit(currentReport.gross_profit_cents)
+      : '—' },
+    { label: d.profitMargin, ios: 'percent' as const, web: 'percent' as const, value:
+      currentReport?.profit_margin_percent != null
+        ? `${currentReport.profit_margin_percent.toFixed(2)}%`
+        : '—%' },
+    { label: d.transactions, ios: 'receipt' as const, web: 'receipt_long' as const, value: currentReport
+      ? String(currentReport.total_transactions)
+      : '—' },
     ...(operatorOwner ? [
       {
         label: d.activeAgents,
@@ -1047,9 +1108,40 @@ export function BusinessDashboard({
               {[0, 1, 2, 3, 4].map(line => (
                 <View key={line} style={s.gridLine} />
               ))}
-              <View style={s.chartEmpty}>
-                <Text style={s.muted}>{d.noFinancialData}</Text>
-              </View>
+              {salesSeries.length > 0 ? (
+                <View style={s.chartBars}>
+                  {salesSeries.map(row => (
+                    <View
+                      key={row.bucket_start}
+                      style={s.chartGroup}
+                      accessibilityLabel={
+                        `${new Date(row.bucket_start).toLocaleDateString(language)}: ` +
+                        `${d.revenue} ${formatCommercialCredit(row.revenue_cents)}, ` +
+                        `${d.grossProfit} ${formatCommercialCredit(row.gross_profit_cents)}`
+                      }
+                    >
+                      <View style={[
+                        s.chartBar,
+                        {
+                          backgroundColor: C.primary,
+                          height: 140 * row.revenue_cents / chartMax,
+                        },
+                      ]} />
+                      <View style={[
+                        s.chartBar,
+                        {
+                          backgroundColor: '#D8B574',
+                          height: 140 * row.gross_profit_cents / chartMax,
+                        },
+                      ]} />
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View style={s.chartEmpty}>
+                  <Text style={s.muted}>{d.noFinancialData}</Text>
+                </View>
+              )}
             </View>
           </View>
 
@@ -1060,15 +1152,22 @@ export function BusinessDashboard({
 
             <View style={[s.deliveryContent, wideCharts && s.deliveryCompact]}>
               <View style={s.donut}>
-                <Text style={s.metricValue}>—%</Text>
+                <Text style={s.metricValue}>
+                  {currentReport?.delivery_success_percent != null
+                    ? `${currentReport.delivery_success_percent.toFixed(2)}%`
+                    : '—%'}
+                </Text>
                 <Text style={s.smallMuted}>{d.successful}</Text>
               </View>
 
               <View style={s.deliveryLegend}>
                 {[
-                  { label: d.successful, color: C.primary },
-                  { label: d.pending, color: '#D8B574' },
-                  { label: d.failed, color: C.danger },
+                  { label: d.successful, color: C.primary,
+                    value: currentReport?.completed_transactions },
+                  { label: d.pending, color: '#D8B574',
+                    value: currentReport?.pending_transactions },
+                  { label: d.failed, color: C.danger,
+                    value: currentReport?.failed_transactions },
                 ].map(item => (
                   <View key={item.label} style={s.horizontal}>
                     <View style={s.legendItem}>
@@ -1078,7 +1177,7 @@ export function BusinessDashboard({
                       ]} />
                       <Text style={s.muted}>{item.label}</Text>
                     </View>
-                    <Text style={s.navText}>—</Text>
+                    <Text style={s.navText}>{item.value ?? "—"}</Text>
                   </View>
                 ))}
               </View>
@@ -1096,9 +1195,28 @@ export function BusinessDashboard({
               ))}
             </View>
 
-            <View style={s.empty}>
-              <Text style={s.muted}>{d.unavailable}</Text>
-            </View>
+            {recentTransactions.length > 0 ? (
+              recentTransactions.map(row => (
+                <View key={row.transaction_id} style={s.transactionRow}>
+                  <Text style={s.tableCell}>{row.product_name}</Text>
+                  <Text style={s.tableCell}>
+                    {formatCommercialCredit(row.selling_cents)}
+                  </Text>
+                  <Text style={s.tableCell}>
+                    {row.gross_profit_cents === null
+                      ? '—'
+                      : formatCommercialCredit(row.gross_profit_cents)}
+                  </Text>
+                  <Text style={s.tableCell}>
+                    {transactionStatusLabels[row.status] ?? row.status}
+                  </Text>
+                </View>
+              ))
+            ) : (
+              <View style={s.empty}>
+                <Text style={s.muted}>{d.unavailable}</Text>
+              </View>
+            )}
           </View>
 
           {operatorOwner && (
@@ -1292,6 +1410,37 @@ const s = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: C.border,
     borderStyle: 'dashed',
+  },
+  chartBars: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 150,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-around',
+  },
+  chartGroup: {
+    flex: 1,
+    maxWidth: 56,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  chartBar: {
+    flex: 1,
+    maxWidth: 22,
+    borderTopLeftRadius: 3,
+    borderTopRightRadius: 3,
+  },
+  transactionRow: {
+    flexDirection: 'row',
+    padding: 12,
+    gap: 8,
+    borderBottomWidth: 1,
+    borderColor: C.border,
   },
   chartEmpty: {
     position: 'absolute',
