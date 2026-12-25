@@ -188,22 +188,6 @@ export default function HomeScreen() {
   const communityAccess = useCommunityAccess();
   const language = useLanguage();
   const copy = homeCopy[language];
-  const [localHour, setLocalHour] = useState(
-    () => new Date().getHours()
-  );
-
-  useFocusEffect(useCallback(() => {
-    const refreshGreeting = () =>
-      setLocalHour(new Date().getHours());
-
-    refreshGreeting();
-    const timer = setInterval(refreshGreeting, 60_000);
-    return () => clearInterval(timer);
-  }, []));
-
-  const greeting = language === 'ht' && localHour >= 12
-    ? 'Bonswa!'
-    : copy.greeting;
   const [savedRecipients, setSavedRecipients] = useState<SavedRecipientRecord[]>([]);
   const [savedRecipientsLoading, setSavedRecipientsLoading] = useState(true);
   const [savedRecipientsError, setSavedRecipientsError] = useState<string | null>(null);
@@ -353,14 +337,6 @@ export default function HomeScreen() {
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="automatic">
       <View style={styles.content}>
-        <View style={styles.intro}>
-          <Text accessibilityRole="header" style={styles.greeting}>
-            {greeting}
-          </Text>
-          <Text style={styles.instruction}>
-            {copy.instruction}
-          </Text>
-        </View>
 
         <HomeLotteryPreview
           results={lotteryPreview}
@@ -465,6 +441,20 @@ export default function HomeScreen() {
                       styles.cityChip,
                       selected && styles.cityChipSelected,
                     ]}>
+                    <SymbolView
+                      name={{
+                        ios: 'mappin',
+                        android: 'location_on',
+                        web: 'location_on',
+                      }}
+                      size={14}
+                      tintColor={
+                        selected
+                          ? Colors.light.primary
+                          : Colors.light.textSecondary
+                      }
+                      style={{ width: 14, height: 14 }}
+                    />
                     <Text style={[
                       styles.cityChipText,
                       selected && styles.cityChipTextSelected,
@@ -476,23 +466,22 @@ export default function HomeScreen() {
               })}
             </ScrollView>
 
-            <ScrollView
+            <View
               key={selectedCity.key}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.featuredCards}>
-              {featuredProfiles.map((profile) => (
-                <FeaturedCommunityCard
-                  key={profile.id}
-                  profile={profile}
-                  category={communityCopy[language].subcategories[profile.subcategoryKey]}
-                  onPress={() => router.push({
-                    pathname: '/community/[id]',
-                    params: { id: profile.id },
-                  })}
-                />
+              style={styles.featuredCards}>
+              {featuredProfiles.slice(0, 4).map((profile) => (
+                <View key={profile.id} style={styles.featuredCardItem}>
+                  <FeaturedCommunityCard
+                    profile={profile}
+                    category={communityCopy[language].subcategories[profile.subcategoryKey]}
+                    onPress={() => router.push({
+                      pathname: '/community/[id]',
+                      params: { id: profile.id },
+                    })}
+                  />
+                </View>
               ))}
-            </ScrollView>
+            </View>
           </View>
         ) : null}
       </View>
@@ -535,7 +524,7 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.md,
+    paddingTop: Spacing.xs,
     paddingBottom: Spacing.xxxl,
     backgroundColor: Colors.light.background,
   },
@@ -544,24 +533,6 @@ const styles = StyleSheet.create({
     maxWidth: Layout.contentMaxWidth,
     alignSelf: 'center',
     gap: Spacing.md,
-  },
-  intro: {
-    maxWidth: Layout.readingMaxWidth,
-    gap: Spacing.xs,
-  },
-  greeting: {
-    fontSize: 26,
-    lineHeight: 32,
-    fontFamily: Fonts.semiBold,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  instruction: {
-    ...Typography.body,
-    fontFamily: Fonts.regular,
-    fontWeight: '400',
-    maxWidth: Layout.readingMaxWidth,
-    color: Colors.light.textSecondary,
   },
   errorText: {
     ...Typography.body,
@@ -572,8 +543,8 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   featuredSection: {
-    gap: Spacing.md,
-    marginTop: Spacing.sm,
+    gap: Spacing.xs,
+    marginTop: 0,
   },
   featuredHeader: {
     flexDirection: 'row',
@@ -584,8 +555,8 @@ const styles = StyleSheet.create({
   featuredTitle: {
     flex: 1,
     fontFamily: Fonts.semiBold,
-    fontSize: 20,
-    lineHeight: 27,
+    fontSize: 17,
+    lineHeight: 23,
     color: Colors.light.text,
   },
   cityList: {
@@ -593,29 +564,36 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.xs,
   },
   cityChip: {
-    minHeight: 40,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: Spacing.md,
-    borderRadius: Radius.round,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
+    gap: 5,
+    paddingHorizontal: Spacing.xs,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.light.surfaceMuted,
   },
   cityChipSelected: {
-    backgroundColor: Colors.light.primary,
-    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primarySoft,
   },
   cityChipText: {
-    fontFamily: Fonts.medium,
+    fontFamily: Fonts.regular,
     fontSize: 13,
-    color: Colors.light.text,
+    color: Colors.light.textSecondary,
   },
   cityChipTextSelected: {
-    color: '#FFFFFF',
+    fontFamily: Fonts.medium,
+    color: Colors.light.primary,
   },
   featuredCards: {
-    gap: Spacing.sm,
-    paddingRight: Spacing.xs,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: Spacing.md,
+  },
+  featuredCardItem: {
+    width: '48%',
+    minWidth: 0,
   },
   savedHeader: {
     flexDirection: 'row',
