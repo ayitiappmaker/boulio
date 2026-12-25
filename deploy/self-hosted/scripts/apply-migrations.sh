@@ -60,11 +60,29 @@ for migration in "${MIGRATIONS_DIR}"/*.sql; do
   fi
 
   echo "Applying: ${filename}"
+  migration_sql=$(python3 - "${migration}" <<'PYSQL'
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+nonempty = [i for i, line in enumerate(lines) if line.strip()]
+
+if nonempty:
+    first, last = nonempty[0], nonempty[-1]
+    if (lines[first].strip().upper() == "BEGIN;"
+            and lines[last].strip().upper() == "COMMIT;"):
+        del lines[last]
+        del lines[first]
+
+print("\n".join(lines))
+PYSQL
+  )
+
   {
-    cat "${migration}"
+    printf '%s\\n' "${migration_sql}"
     printf "\ninsert into boulio_deploy.schema_migrations (filename, sha256) values ('%s', '%s');\n" \
       "${filename}" "${digest}"
-  } | db_psql --single-transaction
+  } | db_psql --single-transaction --file=-
 done
 
 echo "Boulio migrations: PASS"
