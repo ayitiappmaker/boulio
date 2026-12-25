@@ -278,8 +278,39 @@ check('boolean benefit metadata rejected', c => {
   c.products[0].recipient_benefits[0].additional_information = true;
 });
 
-assert.equal(passed, 42);
+check('unlimited data accepted', c => {
+  c.products[0].product_type = 'data';
+  c.products[0].recipient_benefits = [{
+    type: 'DATA',
+    unit: 'GB',
+    unit_type: 'DATA',
+    amount: {
+      base: -1,
+      promotion_bonus: 0,
+      total_excluding_tax: -1,
+      total_including_tax: -1,
+    },
+    additional_information: null,
+  }];
+}, true);
+
+check('invalid negative data rejected', c => {
+  c.products[0].product_type = 'data';
+  c.products[0].recipient_benefits = [{
+    type: 'DATA',
+    unit: 'GB',
+    unit_type: 'DATA',
+    amount: {
+      base: -2,
+      promotion_bonus: 0,
+      total_excluding_tax: -2,
+      total_including_tax: -2,
+    },
+  }];
+});
+
+assert.equal(passed, 44);
 
 console.log(
-  `FRONTEND_CATALOG_TESTS: ${passed}/42 PASSED`
+  `FRONTEND_CATALOG_TESTS: ${passed}/44 PASSED`
 );
