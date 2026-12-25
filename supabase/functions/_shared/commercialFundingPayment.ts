@@ -1,3 +1,5 @@
+import { stripeKeyMatchesExpectedMode } from './paymentIntegrity.ts';
+
 type FundingPaymentInput = {
   baseUrl: string;
   serviceRoleKey: string;
@@ -37,8 +39,9 @@ export async function prepareCommercialFundingPayment(
       input.environment !== 'test' &&
       input.environment !== 'live'
     ) ||
-    !input.stripeSecretKey.startsWith(
-      input.environment === 'live' ? 'sk_live_' : 'sk_test_'
+    !stripeKeyMatchesExpectedMode(
+      input.stripeSecretKey,
+      input.environment === 'live'
     )
   ) {
     return fail(403, 'COMMERCIAL_FUNDING_NOT_ENABLED');
