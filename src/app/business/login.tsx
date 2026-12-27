@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   Linking,
   Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   saveCommercialRecoveryIntent,
 } from '@/lib/commercialAuthIntent';
@@ -25,7 +25,9 @@ import { BusinessLayout } from '@/components/business/BusinessLayout';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { Radius, Spacing } from '@/constants/theme';
 import {
+  getCurrentSession,
   signInWithEmailPassword,
+  signUpWithEmailPassword,
   sendPasswordResetEmail,
   resendSignupConfirmation,
 } from '@/lib/auth';
@@ -37,9 +39,13 @@ import {
   clearRegistrationDraft,
 } from '@/lib/commercialRegistrationDraft';
 import { createLoginSubmissionGate } from '@/lib/loginSubmissionGate';
+import { getAgentInvitationToken } from '@/lib/commercialAgentInvitationIntent';
 
 export default function BusinessLoginScreen() {
   const router = useRouter();
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
+  const agentInvitation = Platform.OS === 'web' && Boolean(getAgentInvitationToken());
+  const agentSignup = agentInvitation && mode === 'signUp';
   const copy = useCommercialCopy();
 
   const [email, setEmail] = useState('');
@@ -51,6 +57,51 @@ export default function BusinessLoginScreen() {
   const [message, setMessage] = useState('');
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const submissionGate = useRef(createLoginSubmissionGate());
+
+  const [checkingSession, setCheckingSession] = useState(
+    Platform.OS === 'web'
+  );
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+
+    let active = true;
+
+    void getCurrentSession()
+      .then(async (session) => {
+        if (!active) return;
+
+        if (session) {
+          if (getAgentInvitationToken()) {
+            router.replace('/business/invite');
+            return;
+          }
+
+          if (session.user.email) {
+            const draft = await getRegistrationDraft(session.user.email);
+
+            if (!active) return;
+
+            if (draft) {
+              await registerCommercialAccount(draft);
+              await clearRegistrationDraft(session.user.email);
+            }
+          }
+
+          if (active) router.replace('/business');
+          return;
+        }
+
+        setCheckingSession(false);
+      })
+      .catch(() => {
+        if (active) setCheckingSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const handleResend = async () => {
     if (loading || !needsConfirmation) return;
@@ -84,6 +135,24 @@ export default function BusinessLoginScreen() {
         return;
       }
 
+      if (agentSignup) {
+        const session = await signUpWithEmailPassword(
+          normalizedEmail,
+          password,
+          'commercial'
+        );
+
+        setPassword('');
+
+        if (session) {
+          router.replace('/business/invite');
+        } else {
+          setMessage(copy.verifyEmail);
+          setNeedsConfirmation(true);
+        }
+        return;
+      }
+
       const session = await signInWithEmailPassword(
         normalizedEmail,
         password
@@ -95,6 +164,11 @@ export default function BusinessLoginScreen() {
         throw new Error('Unable to sign in.');
       }
 
+      if (Platform.OS === 'web' && getAgentInvitationToken()) {
+        router.replace('/business/invite');
+        return;
+      }
+
       const draft = await getRegistrationDraft(
         session.user.email
       );
@@ -104,7 +178,11 @@ export default function BusinessLoginScreen() {
         await clearRegistrationDraft(session.user.email);
       }
 
-      router.replace('/business');
+      router.replace(
+        Platform.OS === 'web' && getAgentInvitationToken()
+          ? '/business/invite'
+          : '/business'
+      );
 
     } catch (nextError) {
       if (
@@ -136,13 +214,21 @@ export default function BusinessLoginScreen() {
     setNeedsConfirmation(false);
   };
 
+  if (checkingSession) {
+    return (
+      <BusinessLayout contentContainerStyle={styles.container}>
+        <Text>{copy.pleaseWait}</Text>
+      </BusinessLayout>
+    );
+  }
+
   return (
     <BusinessLayout contentContainerStyle={styles.container}>
       <View style={styles.sheet}>
         <Text style={styles.eyebrow}>{copy.business}</Text>
 
         <Text style={styles.title}>
-          {resetMode ? copy.resetPassword : copy.welcomeBack}
+          {resetMode ? copy.resetPassword : agentSignup ? copy.createAccount : copy.welcomeBack}
         </Text>
 
         <Text style={styles.subtitle}>
@@ -232,7 +318,7 @@ export default function BusinessLoginScreen() {
               ? copy.pleaseWait
               : resetMode
                 ? copy.sendResetLink
-                : copy.signIn
+                : agentSignup ? copy.createAccount : copy.signIn
           }
           onPress={() => void handleSubmit()}
           disabled={
@@ -256,11 +342,20 @@ export default function BusinessLoginScreen() {
           <Pressable
             accessibilityRole="button"
             disabled={loading}
-            onPress={() => router.replace('/business/register')}
+            onPress={() => {
+              if (agentInvitation) {
+                router.replace({
+                  pathname: '/business/login',
+                  params: { mode: agentSignup ? 'signIn' : 'signUp' },
+                });
+              } else {
+                router.replace('/business/register');
+              }
+            }}
           >
             <View style={BusinessStyles.secondaryButton}>
               <Text style={BusinessStyles.secondaryButtonText}>
-                {copy.createAccount}
+                {agentSignup ? copy.signIn : copy.createAccount}
               </Text>
             </View>
           </Pressable>
