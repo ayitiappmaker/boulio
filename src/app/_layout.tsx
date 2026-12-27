@@ -12,7 +12,7 @@ import {
   type ColorValue,
   type TextProps,
 } from 'react-native';
-import { Tabs, usePathname, useRouter, type ErrorBoundaryProps } from 'expo-router';
+import { Tabs, usePathname, useRouter, useRootNavigationState, type ErrorBoundaryProps } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -48,6 +48,7 @@ import {
 } from '@/lib/commercialCallbackPresentation';
 
 import { useCommunityAccess } from '@/lib/communityAccess';
+import { getWebRouteRedirect } from '@/lib/webRoutePolicy';
 import '@/global.css';
 
 const ApplicationText = Text as typeof Text & { defaultProps?: TextProps };
@@ -64,6 +65,10 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 export default function RootLayout() {
   const router = useRouter();
   const pathname = usePathname();
+  const navigationState = useRootNavigationState();
+  const webRedirect = Platform.OS === 'web'
+    ? getWebRouteRedirect(pathname)
+    : null;
   const communityAccess = useCommunityAccess();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -78,12 +83,12 @@ export default function RootLayout() {
       commercialCallback
     );
   const isAuthenticationScreen = isAuthenticationScreenPath(pathname);
-  const hideTabs = pathname === '/business' || pathname.startsWith('/business/') || pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
+  const hideTabs = Platform.OS === 'web' || pathname === '/business' || pathname.startsWith('/business/') || pathname === '/login' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/') || pathname === '/checkout-success';
   const mobileConsumerHeader =
     !isAuthenticationScreen &&
     !isBusinessRoute &&
     !hideTabs &&
-    (Platform.OS !== 'web' || width < Layout.desktopBreakpoint);
+    Platform.OS !== 'web';
 
   const hideProfileHeader =
     mobileConsumerHeader &&
@@ -174,6 +179,20 @@ export default function RootLayout() {
       }
     };
   }, [pathname, router]);
+
+  useEffect(() => {
+    if (!navigationState?.key || !webRedirect) return;
+
+    if (
+      typeof window !== 'undefined' &&
+      hasAuthPayload(window.location.href) &&
+      !isStripePaymentReturnUrl(window.location.href)
+    ) {
+      return;
+    }
+
+    router.replace(webRedirect as '/business' | '/business/login');
+  }, [navigationState?.key, webRedirect, router]);
 
   const currentLanguage = supportedLanguages.find((language) => language.code === languageCode) ?? supportedLanguages[0];
   const compactHeader = width < 420;
@@ -287,7 +306,7 @@ export default function RootLayout() {
               </Text>
               <Text style={styles.languageChevron}>⌄</Text>
             </Pressable>
-            {!isBusinessRoute && !isAuthenticationScreen && (
+            {Platform.OS !== 'web' && !isBusinessRoute && !isAuthenticationScreen && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t('account')}
