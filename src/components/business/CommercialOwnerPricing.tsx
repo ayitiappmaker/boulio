@@ -15,6 +15,8 @@ import {
   setOwnerMarkup,
   removeOwnerOverride,
   parseOwnerMarkup,
+  parseOwnerFixedPrice,
+  setOwnerFixedPrice,
   type OwnerPricing
 } from '@/lib/commercialOwnerPricing';
 
@@ -28,7 +30,9 @@ const translations = {
     title: 'Pricing & Profit',
     description: 'Manage your customer selling prices.',
     markup: 'Default markup (%)',
-    override: 'Product markup (%)',
+    override: 'Fixed selling price (USD)',
+    invalidPrice: 'Enter a valid selling price.',
+    belowCost: 'Selling price cannot be below purchase cost.',
     purchase: 'Purchase price',
     selling: 'Selling price',
     profit: 'Gross profit',
@@ -49,7 +53,9 @@ const translations = {
     title: 'Pri ak pwofi',
     description: 'Jere pri ou vann bay kliyan yo.',
     markup: 'Maj pa defo (%)',
-    override: 'Maj pwodwi (%)',
+    override: 'Pri vant fiks (USD)',
+    invalidPrice: 'Antre yon pri vant ki valab.',
+    belowCost: 'Pri vant lan pa ka pi ba pase pri acha a.',
     purchase: 'Pri acha',
     selling: 'Pri vant',
     profit: 'Pwofi brit',
@@ -70,7 +76,9 @@ const translations = {
     title: 'Prix et bénéfices',
     description: 'Gérez vos prix de vente.',
     markup: 'Majoration par défaut (%)',
-    override: 'Majoration du produit (%)',
+    override: 'Prix de vente fixe (USD)',
+    invalidPrice: 'Saisissez un prix de vente valide.',
+    belowCost: 'Le prix de vente ne peut pas être inférieur au prix d’achat.',
     purchase: "Prix d’achat",
     selling: 'Prix de vente',
     profit: 'Bénéfice brut',
@@ -91,7 +99,9 @@ const translations = {
     title: 'Precios y ganancias',
     description: 'Gestiona tus precios de venta.',
     markup: 'Recargo predeterminado (%)',
-    override: 'Recargo del producto (%)',
+    override: 'Precio de venta fijo (USD)',
+    invalidPrice: 'Introduce un precio de venta válido.',
+    belowCost: 'El precio de venta no puede ser inferior al precio de compra.',
     purchase: 'Precio de compra',
     selling: 'Precio de venta',
     profit: 'Ganancia bruta',
@@ -112,7 +122,9 @@ const translations = {
     title: 'Preços e lucros',
     description: 'Gerencie seus preços de venda.',
     markup: 'Acréscimo padrão (%)',
-    override: 'Acréscimo do produto (%)',
+    override: 'Preço de venda fixo (USD)',
+    invalidPrice: 'Informe um preço de venda válido.',
+    belowCost: 'O preço de venda não pode ser inferior ao preço de compra.',
     purchase: 'Preço de compra',
     selling: 'Preço de venda',
     profit: 'Lucro bruto',
@@ -182,15 +194,20 @@ export function CommercialOwnerPricing({
     );
 
     setDrafts(Object.fromEntries(
-      result.rules
-        .filter(r =>
-          r.supplier_product_id !== null &&
-          r.pricing_method === 'percentage_markup'
-        )
-        .map(r => [
-          r.supplier_product_id!,
-          String(r.pricing_value)
-        ])
+      result.products.map(product => {
+        const rule = result.rules.find(
+          r => r.supplier_product_id === product.product_id
+        );
+
+        const price = rule?.pricing_method === 'fixed_price'
+          ? rule.pricing_value
+          : product.selling_price_usd;
+
+        return [
+          product.product_id,
+          price === null ? '' : price.toFixed(2)
+        ];
+      })
     ));
   }, [accountId]);
 
@@ -220,13 +237,16 @@ export function CommercialOwnerPricing({
         e instanceof Error &&
         e.message === 'DEFAULT_PRICING_REQUIRED'
           ? d.defaultRequired
-          : d.error
+          : e instanceof Error &&
+              e.message === 'PRICE_BELOW_COST'
+            ? d.belowCost
+            : d.error
       );
     } finally {
       lock.current = false;
       setBusy(false);
     }
-  }, [refresh, d.saved, d.error, d.defaultRequired]);
+  }, [refresh, d.saved, d.error, d.defaultRequired, d.belowCost]);
 
   useEffect(() => {
     void run();
@@ -247,6 +267,40 @@ export function CommercialOwnerPricing({
 
     void run(() =>
       setOwnerMarkup(accountId, productId, markup)
+    );
+  };
+
+  const saveFixedPrice = (
+    productId: string,
+    input: string,
+    purchasePrice: number | null
+  ) => {
+    if (lock.current) return;
+
+    let price: number;
+
+    try {
+      price = parseOwnerFixedPrice(input);
+    } catch {
+      setError(d.invalidPrice);
+      setMessage('');
+      return;
+    }
+
+    if (purchasePrice === null) {
+      setError(d.error);
+      setMessage('');
+      return;
+    }
+
+    if (price < purchasePrice) {
+      setError(d.belowCost);
+      setMessage('');
+      return;
+    }
+
+    void run(() =>
+      setOwnerFixedPrice(accountId, productId, price)
     );
   };
 
@@ -368,7 +422,7 @@ export function CommercialOwnerPricing({
                 </Text>
               ))}
               <Text style={[styles.label, styles.actionsCell]}>
-                {labels.markup}
+                {d.override}
               </Text>
             </View>
           )}
@@ -446,7 +500,7 @@ export function CommercialOwnerPricing({
 
                     <TextInput
                       accessibilityLabel={`${product.product_name} ${d.override}`}
-                      placeholder="%"
+                      placeholder="0.00"
                       value={drafts[product.product_id] ?? ''}
                       onChangeText={value => setDrafts(previous => ({
                         ...previous,
@@ -460,9 +514,10 @@ export function CommercialOwnerPricing({
                     <Pressable
                       disabled={busy}
                       accessibilityRole="button"
-                      onPress={() => save(
+                      onPress={() => saveFixedPrice(
                         product.product_id,
-                        drafts[product.product_id] ?? ''
+                        drafts[product.product_id] ?? '',
+                        product.purchase_price_usd
                       )}
                       style={styles.primary}
                     >

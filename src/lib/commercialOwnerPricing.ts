@@ -254,3 +254,71 @@ export async function setAgentProfitVisibility(
 
   return data.show_operator_profit_to_agents;
 }
+
+export function parseOwnerFixedPrice(input: string): number {
+  const normalized = input.trim().replace(',', '.');
+
+  if (!/^\d{1,8}(\.\d{1,2})?$/.test(normalized)) {
+    throw new Error('INVALID_FIXED_PRICE');
+  }
+
+  const value = Number(normalized);
+
+  if (
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > 99999999.99
+  ) {
+    throw new Error('INVALID_FIXED_PRICE');
+  }
+
+  return value;
+}
+
+export async function setOwnerFixedPrice(
+  accountId: string,
+  productId: string,
+  price: number
+): Promise<void> {
+  const client = await requireClient(accountId);
+
+  if (!UUID.test(productId)) {
+    throw new Error('INVALID_SUPPLIER_PRODUCT');
+  }
+
+  parseOwnerFixedPrice(String(price));
+
+  const { data, error } = await client.rpc(
+    'commercial_set_owner_fixed_price',
+    {
+      p_account_id: accountId,
+      p_product_id: productId,
+      p_price: price
+    }
+  );
+
+  if (error) {
+    if (error.message === 'PRICE_BELOW_COST') {
+      throw new Error('PRICE_BELOW_COST');
+    }
+
+    if (error.message === 'INVALID_FIXED_PRICE') {
+      throw new Error('INVALID_FIXED_PRICE');
+    }
+
+    throw new Error('OWNER_FIXED_PRICE_UPDATE_FAILED');
+  }
+
+  if (
+    !data ||
+    !UUID.test(data.id) ||
+    data.account_id !== accountId ||
+    data.supplier_product_id !== productId ||
+    data.pricing_scope !== 'customer_sale' ||
+    data.pricing_method !== 'fixed_price' ||
+    data.pricing_value !== price ||
+    data.active !== true
+  ) {
+    throw new Error('OWNER_FIXED_PRICE_UNCONFIRMED');
+  }
+}
