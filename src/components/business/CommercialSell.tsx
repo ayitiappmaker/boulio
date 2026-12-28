@@ -11,6 +11,9 @@ import {
 
 import { useEffect, useRef, useState } from 'react';
 import { getCurrentSession } from '@/lib/auth';
+import { useLanguage } from '@/lib/i18n';
+import { getCommercialReceipt, type CommercialReceipt } from '@/lib/commercialReceipt';
+import { printCommercialReceipt, type ReceiptPaperWidth } from '@/lib/commercialReceiptPrint';
 import {
   createSaleRequestId,
   executeCommercialSale,
@@ -55,6 +58,14 @@ import {
   formatCommercialCredit,
   type CommercialWalletBalance,
 } from '@/lib/commercialFunding';
+
+const salePrintCopy = {
+  en: { print: 'Print receipt', title: 'Receipt', reference: 'Reference', date: 'Date and time', operator: 'Operator', product: 'Product', recipient: 'Recipient', status: 'Status', completed: 'Completed', total: 'Total', error: 'Receipt unavailable.', retry: 'Retry' },
+  ht: { print: 'Enprime resi', title: 'Resi', reference: 'Referans', date: 'Dat ak lè', operator: 'Operatè', product: 'Pwodwi', recipient: 'Moun k ap resevwa', status: 'Estati', completed: 'Fini', total: 'Total', error: 'Resi a pa disponib.', retry: 'Eseye ankò' },
+  fr: { print: 'Imprimer le reçu', title: 'Reçu', reference: 'Référence', date: 'Date et heure', operator: 'Opérateur', product: 'Produit', recipient: 'Destinataire', status: 'Statut', completed: 'Terminée', total: 'Total', error: 'Reçu indisponible.', retry: 'Réessayer' },
+  es: { print: 'Imprimir recibo', title: 'Recibo', reference: 'Referencia', date: 'Fecha y hora', operator: 'Operador', product: 'Producto', recipient: 'Destinatario', status: 'Estado', completed: 'Completada', total: 'Total', error: 'Recibo no disponible.', retry: 'Reintentar' },
+  pt: { print: 'Imprimir recibo', title: 'Recibo', reference: 'Referência', date: 'Data e hora', operator: 'Operadora', product: 'Produto', recipient: 'Destinatário', status: 'Status', completed: 'Concluída', total: 'Total', error: 'Recibo indisponível.', retry: 'Tentar novamente' },
+};
 
 type Props = {
   account: CommercialAccount;
@@ -151,6 +162,63 @@ function SellWorkspace({
 
   const [saleResult, setSaleResult] =
     useState<CommercialSaleResult | null>(null);
+
+  const printLanguage = useLanguage();
+  const printLocale = printLanguage in salePrintCopy
+    ? printLanguage as keyof typeof salePrintCopy
+    : 'ht';
+  const printLabels = salePrintCopy[printLocale];
+
+  const [paperWidth, setPaperWidth] =
+    useState<ReceiptPaperWidth>(58);
+  const [printableReceipt, setPrintableReceipt] =
+    useState<CommercialReceipt | null>(null);
+  const [receiptError, setReceiptError] = useState(false);
+  const [receiptRetry, setReceiptRetry] = useState(0);
+
+  const completedTransactionId =
+    saleResult?.status === 'completed'
+      ? saleResult.transaction_id
+      : null;
+
+  useEffect(() => {
+    let active = true;
+    setPrintableReceipt(null);
+    setReceiptError(false);
+
+    if (completedTransactionId) {
+      getCommercialReceipt(account.id, completedTransactionId)
+        .then(receipt => {
+          if (active) setPrintableReceipt(receipt);
+        })
+        .catch(() => {
+          if (active) setReceiptError(true);
+        });
+    }
+
+    return () => { active = false; };
+  }, [account.id, completedTransactionId, receiptRetry]);
+
+  const readyReceipt =
+    printableReceipt?.transaction_id === completedTransactionId
+      ? printableReceipt
+      : null;
+
+  const printSuccessfulSale = () => {
+    if (!readyReceipt) return;
+    setReceiptError(false);
+
+    try {
+      printCommercialReceipt(
+        readyReceipt,
+        paperWidth,
+        printLabels,
+        printLocale,
+      );
+    } catch {
+      setReceiptError(true);
+    }
+  };
 
   const [saleError, setSaleError] =
     useState<'disabled' | 'duplicate' | 'uncertain' | null>(null);
@@ -1099,6 +1167,58 @@ function SellWorkspace({
                   </Text>
                 </Pressable>
               )}
+
+            {saleResult?.status === 'completed' && Platform.OS === 'web' && (
+              <View style={s.section}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {([58, 80] as const).map(width => (
+                    <Pressable
+                      key={width}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: paperWidth === width }}
+                      onPress={() => setPaperWidth(width)}
+                      style={[
+                        B.secondaryButton,
+                        { opacity: paperWidth === width ? 1 : 0.55 },
+                      ]}
+                    >
+                      <Text style={B.secondaryButtonText}>{width} mm</Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                {receiptError && (
+                  <View style={s.section}>
+                    <Text style={s.error}>{printLabels.error}</Text>
+                    {!readyReceipt && (
+                      <Pressable
+                        accessibilityRole="button"
+                        style={B.secondaryButton}
+                        onPress={() => setReceiptRetry(value => value + 1)}
+                      >
+                        <Text style={B.secondaryButtonText}>
+                          {printLabels.retry}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={!readyReceipt}
+                  onPress={printSuccessfulSale}
+                  style={[
+                    B.secondaryButton,
+                    { opacity: readyReceipt ? 1 : 0.5 },
+                  ]}
+                >
+                  <Text style={B.secondaryButtonText}>
+                    {printLabels.print}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
 
             {(saleResult || pendingSale) &&
               storageReady &&

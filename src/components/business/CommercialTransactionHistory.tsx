@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getCommercialReceipt, type CommercialReceipt } from '@/lib/commercialReceipt';
+import { printCommercialReceipt, type ReceiptPaperWidth } from '@/lib/commercialReceiptPrint';
 import { useLanguage } from '@/lib/i18n';
 import { formatCommercialCredit } from '@/lib/commercialFunding';
 import { getCommercialTransactionHistory } from '@/lib/commercialTransactionHistory';
@@ -23,6 +24,14 @@ const receiptCopy = {
   pt: { view: 'Ver recibo', title: 'Recibo', close: 'Fechar', error: 'Recibo indisponível.', total: 'Total' },
 };
 
+const printCopy = {
+  en: { print: 'Print receipt', paper: 'Paper width', error: 'Unable to open printing.' },
+  ht: { print: 'Enprime resi', paper: 'Lajè papye', error: 'Enpresyon pa disponib.' },
+  fr: { print: 'Imprimer le reçu', paper: 'Largeur du papier', error: 'Impression indisponible.' },
+  es: { print: 'Imprimir recibo', paper: 'Ancho del papel', error: 'Impresión no disponible.' },
+  pt: { print: 'Imprimir recibo', paper: 'Largura do papel', error: 'Impressão indisponível.' },
+};
+
 const statusCopy: Record<string, Record<string, string>> = {
   en: { reserved: 'Reserved', processing: 'Processing', completed: 'Completed', failed: 'Failed', unresolved: 'Needs review' },
   ht: { reserved: 'Rezève', processing: 'An tretman', completed: 'Fini', failed: 'Echwe', unresolved: 'Bezwen revizyon' },
@@ -36,15 +45,40 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
   const locale = language in copy ? language as keyof typeof copy : 'ht';
   const d = copy[locale];
   const r = receiptCopy[locale];
+  const pr = printCopy[locale];
+  const [paperWidth, setPaperWidth] = useState<ReceiptPaperWidth>(58);
+  const [printError, setPrintError] = useState(false);
   const [receipt, setReceipt] = useState<CommercialReceipt | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState(false);
 
+  const printReceipt = () => {
+    if (!receipt) return;
+    setPrintError(false);
+
+    try {
+      printCommercialReceipt(receipt, paperWidth, {
+        title: r.title,
+        reference: d.reference,
+        date: d.date,
+        operator: d.operator,
+        product: d.product,
+        recipient: d.recipient,
+        status: d.status,
+        completed: statusCopy[locale].completed,
+        total: r.total,
+      }, locale);
+    } catch {
+      setPrintError(true);
+    }
+  };
+
   const openReceipt = async (transactionId: string) => {
     if (receiptLoading) return;
     setReceipt(null);
     setReceiptError(false);
+    setPrintError(false);
     setReceiptLoading(true);
     setReceiptOpen(true);
 
@@ -125,6 +159,35 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
                 </Text>
               </View>
             </ScrollView>
+          ) : null}
+          {!receiptLoading && receipt ? (
+            <View style={{ gap: 10 }}>
+              <Text style={styles.fieldLabel}>{pr.paper}</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {([58, 80] as const).map(width => (
+                  <Pressable
+                    key={width}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: paperWidth === width }}
+                    onPress={() => setPaperWidth(width)}
+                    style={[
+                      styles.button,
+                      paperWidth !== width && styles.disabled,
+                    ]}
+                  >
+                    <Text style={styles.buttonText}>{width} mm</Text>
+                  </Pressable>
+                ))}
+              </View>
+              {printError ? <Text style={styles.muted}>{pr.error}</Text> : null}
+              <Pressable
+                accessibilityRole="button"
+                onPress={printReceipt}
+                style={styles.button}
+              >
+                <Text style={styles.buttonText}>{pr.print}</Text>
+              </Pressable>
+            </View>
           ) : null}
           <Pressable
             accessibilityRole="button"
