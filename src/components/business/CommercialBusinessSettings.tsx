@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 
 import { useLanguage } from '@/lib/i18n';
 import { CommercialOwnerPricing } from './CommercialOwnerPricing';
 import { CommercialAgentWholesalePricing } from './CommercialAgentWholesalePricing';
+import { CommercialAgentRetailPricing } from './CommercialAgentRetailPricing';
 import { CommercialExchangeRates } from './CommercialExchangeRates';
 import { CommercialAgentProfitVisibility } from './CommercialAgentProfitVisibility';
 import { sendPasswordResetEmail } from '@/lib/auth';
@@ -21,7 +22,7 @@ const translations = {
 export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: string; onSaved: (businessName: string) => void }) {
   const language = useLanguage();
   const d = translations[language as keyof typeof translations] ?? translations.ht;
-  const [section, setSection] = useState<'general' | 'pricing' | 'agentWholesale' | 'exchangeRates'>('general');
+  const [section, setSection] = useState<'general' | 'pricing' | 'agentWholesale' | 'agentRetail' | 'exchangeRates'>('general');
   const [profile, setProfile] = useState<CommercialBusinessProfile | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -69,11 +70,11 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
   };
 
   const sectionLabels = {
-    en: { general: 'General', pricing: 'Pricing & Profit', agentWholesale: 'Agent Wholesale', exchangeRates: 'Exchange Rates' },
-    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi', agentWholesale: 'Pri an gwo pou ajan', exchangeRates: 'To echanj' },
-    fr: { general: 'Général', pricing: 'Prix et bénéfices', agentWholesale: 'Prix de gros agents', exchangeRates: 'Taux de change' },
-    es: { general: 'General', pricing: 'Precios y ganancias', agentWholesale: 'Precios mayoristas', exchangeRates: 'Tipos de cambio' },
-    pt: { general: 'Geral', pricing: 'Preços e lucros', agentWholesale: 'Preços de atacado', exchangeRates: 'Taxas de câmbio' }
+    en: { general: 'General', pricing: 'Pricing & Profit', agentWholesale: 'Agent Wholesale', agentRetail: 'Agent Retail', exchangeRates: 'Exchange Rates' },
+    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi', agentWholesale: 'Pri an gwo pou ajan', agentRetail: 'Pri vant ajan', exchangeRates: 'To echanj' },
+    fr: { general: 'Général', pricing: 'Prix et bénéfices', agentWholesale: 'Prix de gros agents', agentRetail: 'Prix de vente agents', exchangeRates: 'Taux de change' },
+    es: { general: 'General', pricing: 'Precios y ganancias', agentWholesale: 'Precios mayoristas', agentRetail: 'Precios de venta', exchangeRates: 'Tipos de cambio' },
+    pt: { general: 'Geral', pricing: 'Preços e lucros', agentWholesale: 'Preços de atacado', agentRetail: 'Preços de venda', exchangeRates: 'Taxas de câmbio' }
   };
 
   const labels = sectionLabels[
@@ -84,9 +85,9 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
     <Text style={styles.title}>{d.title}</Text>
 
     <View style={styles.tabs}>
-      {(['general', 'pricing', 'agentWholesale', 'exchangeRates'] as const)
+      {(['general', 'pricing', 'agentWholesale', 'agentRetail', 'exchangeRates'] as const)
         .filter(item =>
-          (item !== 'exchangeRates' && item !== 'agentWholesale') ||
+          (item !== 'exchangeRates' && item !== 'agentWholesale' && item !== 'agentRetail') ||
           profile?.account_type === 'operator'
         )
         .map(item => (
@@ -115,6 +116,8 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
       <CommercialExchangeRates key={accountId} accountId={accountId} />
     ) : section === 'agentWholesale' && profile?.account_type === 'operator' ? (
       <CommercialAgentWholesalePricing key={accountId} accountId={accountId} />
+    ) : section === 'agentRetail' && profile?.account_type === 'operator' ? (
+      <CommercialAgentRetailPricing key={accountId} accountId={accountId} />
     ) : section === 'pricing' ? (
       <>
         {profile?.account_type === 'operator' && (
