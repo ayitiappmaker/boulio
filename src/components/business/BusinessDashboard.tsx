@@ -1,4 +1,8 @@
 import {
+  getCommercialEffectiveExchangeRate,
+  type CommercialEffectiveExchangeRate,
+} from '@/lib/commercialExchangeRates';
+import {
   View,
   Text,
   Pressable,
@@ -384,6 +388,89 @@ export function BusinessDashboard({
 
   const [creditOpen, setCreditOpen] = useState(false);
 
+  const [exchangeRate, setExchangeRate] =
+    useState<CommercialEffectiveExchangeRate | null>(null);
+
+  useEffect(() => {
+    setExchangeRate(null);
+
+    if (
+      account.membership_role !== 'agent' ||
+      !account.agent_id ||
+      !account.agent_operating_currency ||
+      account.agent_operating_currency === 'USD' ||
+      activeSection !== 'overview'
+    ) return;
+
+    const agentId = account.agent_id;
+    const currency = account.agent_operating_currency;
+
+    let stopped = false;
+    let pending = false;
+
+    const refreshRate = async () => {
+      if (stopped || pending) return;
+
+      if (
+        Platform.OS === 'web' &&
+        typeof document !== 'undefined' &&
+        document.visibilityState !== 'visible'
+      ) return;
+
+      pending = true;
+
+      try {
+        const result = await getCommercialEffectiveExchangeRate(
+          account.id, agentId,
+        );
+
+        if (!stopped) {
+          setExchangeRate(
+            result.currency === currency ? result : null
+          );
+        }
+      } catch {
+        if (!stopped) setExchangeRate(null);
+      } finally {
+        pending = false;
+      }
+    };
+
+    void refreshRate();
+
+    const interval = setInterval(() => {
+      void refreshRate();
+    }, 30000);
+
+    const onVisibilityChange = () => {
+      void refreshRate();
+    };
+
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.addEventListener(
+        'visibilitychange', onVisibilityChange,
+      );
+    }
+
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        document.removeEventListener(
+          'visibilitychange', onVisibilityChange,
+        );
+      }
+    };
+  }, [
+    account.id,
+    account.agent_id,
+    account.agent_operating_currency,
+    account.membership_role,
+    activeSection,
+  ]);
+
+
   const walletRequestVersion = useRef(0);
   const walletPolling = useRef(false);
 
@@ -472,6 +559,37 @@ export function BusinessDashboard({
   const copy = useCommercialCopy();
   const d = labels[language as keyof typeof labels] ?? labels.ht;
   const { width } = useWindowDimensions();
+
+  const localCurrency =
+    account.membership_role === 'agent' &&
+    exchangeRate?.agent_id === account.agent_id &&
+    exchangeRate?.currency === account.agent_operating_currency &&
+    exchangeRate?.currency !== 'USD' &&
+    exchangeRate?.rate != null &&
+    wallet?.account_id === account.id &&
+    wallet?.membership_role === 'agent'
+      ? exchangeRate
+      : null;
+
+  const localBalance = localCurrency && wallet
+    ? new Intl.NumberFormat(
+        ({
+          HTG: 'fr-HT',
+          DOP: 'es-DO',
+          BRL: 'pt-BR',
+          CLP: 'es-CL',
+          CAD: 'en-CA',
+        } as Record<string, string>)[localCurrency.currency] ?? 'en-US',
+        {
+          style: 'currency',
+          currency: localCurrency.currency,
+          currencyDisplay: 'code',
+        },
+      ).format(
+        wallet.available_cents / 100 * localCurrency.rate!
+      )
+    : null;
+
 
   const [range, setRange] =
     useState<DateRange>(() => presetRange('last7'));
@@ -904,10 +1022,23 @@ export function BusinessDashboard({
             <View style={s.balanceBottom}>
               <View>
                 <Text style={s.balanceValue}>
-                  {wallet?.account_id === account.id
-                    ? formatCommercialCredit(wallet.available_cents)
-                    : '—'} {account.currency}
+                  {localBalance
+                    ? `≈ ${localBalance}`
+                    : wallet?.account_id === account.id
+                      ? `${formatCommercialCredit(wallet.available_cents)} ${account.currency}`
+                      : `— ${account.currency}`}
                 </Text>
+
+                {localBalance && localCurrency && wallet && (
+                  <>
+                    <Text style={s.balanceLabel}>
+                      {formatCommercialCredit(wallet.available_cents)} USD
+                    </Text>
+                    <Text style={s.balanceLabel}>
+                      1 USD = {localCurrency.rate} {localCurrency.currency}
+                    </Text>
+                  </>
+                )}
                 {account.membership_role === 'agent' &&
                   account.agent_country &&
                   account.agent_operating_currency && (

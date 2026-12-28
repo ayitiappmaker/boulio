@@ -32,6 +32,7 @@ export type CommercialAccount = {
   status: 'active';
   currency: string;
   membership_role: CommercialMembershipRole;
+  agent_id?: string;
   agent_display_name?: string;
   agent_country?: CommercialAgentCountry;
   agent_operating_currency?: CommercialAgentCurrency;
@@ -129,6 +130,7 @@ export async function getCommercialAccounts():
   }
 
   const agentIdentities = new Map<string, {
+    id: string;
     display_name: string;
     country: CommercialAgentCountry;
     operating_currency: CommercialAgentCurrency;
@@ -141,7 +143,7 @@ export async function getCommercialAccounts():
   if (agentMemberships.length > 0) {
     const { data: agents, error: agentError } = await supabase
       .from('commercial_agents')
-      .select('membership_id, display_name, country, operating_currency')
+      .select('id, membership_id, display_name, country, operating_currency')
       .in('membership_id', agentMemberships.map(m => m.id))
       .eq('status', 'active');
 
@@ -151,6 +153,7 @@ export async function getCommercialAccounts():
 
     for (const agent of agents ?? []) {
       if (
+        typeof agent.id !== 'string' || !agent.id ||
         !isCommercialAgentCountry(agent.country) ||
         agent.operating_currency !== getCommercialAgentCurrency(agent.country)
       ) {
@@ -158,6 +161,7 @@ export async function getCommercialAccounts():
       }
 
       agentIdentities.set(agent.membership_id, {
+        id: agent.id,
         display_name: agent.display_name,
         country: agent.country,
         operating_currency: agent.operating_currency,
@@ -179,6 +183,7 @@ export async function getCommercialAccounts():
     return [{
       ...account,
       membership_role: role,
+      agent_id: identity?.id,
       agent_display_name: identity?.display_name,
       agent_country: identity?.country,
       agent_operating_currency: identity?.operating_currency,

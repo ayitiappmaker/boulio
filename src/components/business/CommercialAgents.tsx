@@ -6,6 +6,7 @@ import type { CommercialAgent } from '@/lib/commercial';
 import { createAgentInvitation } from '@/lib/commercialAgentInvitations';
 import type { CommercialAgentCountry } from '@/lib/commercialAgentCountry';
 import { CommercialAgentCountrySelector } from './CommercialAgentCountrySelector';
+import { CommercialAgentExchangeRate } from './CommercialAgentExchangeRate';
 import { getCommercialAgentWalletBalances } from '@/lib/commercialAgentWallets';
 import type { CommercialAgentWalletBalance } from '@/lib/commercialAgentWallets';
 import { getCommercialWalletBalance, formatCommercialCredit } from '@/lib/commercialFunding';
@@ -261,6 +262,27 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
               </View>
             )}
           </View>
+          {agent.operating_currency !== 'USD' && (
+            <CommercialAgentExchangeRate
+              key={`${accountId}:${agent.id}:${agent.operating_currency}`}
+              accountId={accountId}
+              agentId={agent.id}
+              currency={agent.operating_currency}
+              disabled={
+                submitting ||
+                updatingAgent !== null ||
+                transferringAgent !== null ||
+                editingCountry !== null ||
+                lifecycleBlocked(agent.id)
+              }
+              onBusyChange={busy => {
+                setUpdatingAgent(current =>
+                  busy ? agent.id : current === agent.id ? null : current
+                );
+              }}
+            />
+          )}
+
           <CommercialAgentCreditTransfer
             key={`${accountId}:${agent.id}`}
             accountId={accountId}

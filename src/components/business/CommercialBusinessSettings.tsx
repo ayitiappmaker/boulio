@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLanguage } from '@/lib/i18n';
 import { CommercialOwnerPricing } from './CommercialOwnerPricing';
+import { CommercialExchangeRates } from './CommercialExchangeRates';
 import { CommercialAgentProfitVisibility } from './CommercialAgentProfitVisibility';
 import { sendPasswordResetEmail } from '@/lib/auth';
 import { saveCommercialRecoveryIntent } from '@/lib/commercialAuthIntent';
@@ -19,7 +20,7 @@ const translations = {
 export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: string; onSaved: (businessName: string) => void }) {
   const language = useLanguage();
   const d = translations[language as keyof typeof translations] ?? translations.ht;
-  const [section, setSection] = useState<'general' | 'pricing'>('general');
+  const [section, setSection] = useState<'general' | 'pricing' | 'exchangeRates'>('general');
   const [profile, setProfile] = useState<CommercialBusinessProfile | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -67,11 +68,11 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
   };
 
   const sectionLabels = {
-    en: { general: 'General', pricing: 'Pricing & Profit' },
-    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi' },
-    fr: { general: 'Général', pricing: 'Prix et bénéfices' },
-    es: { general: 'General', pricing: 'Precios y ganancias' },
-    pt: { general: 'Geral', pricing: 'Preços e lucros' }
+    en: { general: 'General', pricing: 'Pricing & Profit', exchangeRates: 'Exchange Rates' },
+    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi', exchangeRates: 'To echanj' },
+    fr: { general: 'Général', pricing: 'Prix et bénéfices', exchangeRates: 'Taux de change' },
+    es: { general: 'General', pricing: 'Precios y ganancias', exchangeRates: 'Tipos de cambio' },
+    pt: { general: 'Geral', pricing: 'Preços e lucros', exchangeRates: 'Taxas de câmbio' }
   };
 
   const labels = sectionLabels[
@@ -82,7 +83,9 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
     <Text style={styles.title}>{d.title}</Text>
 
     <View style={styles.tabs}>
-      {(['general', 'pricing'] as const).map(item => (
+      {(['general', 'pricing', 'exchangeRates'] as const)
+        .filter(item => item !== 'exchangeRates' || profile?.account_type === 'operator')
+        .map(item => (
         <Pressable
           key={item}
           accessibilityRole="tab"
@@ -104,7 +107,9 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
       ))}
     </View>
 
-    {section === 'pricing' ? (
+    {section === 'exchangeRates' && profile?.account_type === 'operator' ? (
+      <CommercialExchangeRates key={accountId} accountId={accountId} />
+    ) : section === 'pricing' ? (
       <>
         {profile?.account_type === 'operator' && (
           <CommercialAgentProfitVisibility
