@@ -1,3 +1,12 @@
+import {
+  isCommercialAgentCountry,
+  getCommercialAgentCurrency,
+} from '@/lib/commercialAgentCountry';
+import type {
+  CommercialAgentCountry,
+  CommercialAgentCurrency,
+} from '@/lib/commercialAgentCountry';
+
 import { validateCommercialCatalog } from './commercialCatalogValidation';
 import { supabase } from '@/lib/supabase';
 import { getCurrentSession } from '@/lib/auth';
@@ -24,6 +33,8 @@ export type CommercialAccount = {
   currency: string;
   membership_role: CommercialMembershipRole;
   agent_display_name?: string;
+  agent_country?: CommercialAgentCountry;
+  agent_operating_currency?: CommercialAgentCurrency;
 };
 
 export function createRegistrationRequestId(): string {
@@ -117,7 +128,11 @@ export async function getCommercialAccounts():
     }
   }
 
-  const agentNames = new Map<string, string>();
+  const agentIdentities = new Map<string, {
+    display_name: string;
+    country: CommercialAgentCountry;
+    operating_currency: CommercialAgentCurrency;
+  }>();
 
   const agentMemberships = (memberships ?? []).filter(
     membership => membership.role === 'agent'
@@ -126,7 +141,7 @@ export async function getCommercialAccounts():
   if (agentMemberships.length > 0) {
     const { data: agents, error: agentError } = await supabase
       .from('commercial_agents')
-      .select('membership_id, display_name')
+      .select('membership_id, display_name, country, operating_currency')
       .in('membership_id', agentMemberships.map(m => m.id))
       .eq('status', 'active');
 
@@ -135,7 +150,18 @@ export async function getCommercialAccounts():
     }
 
     for (const agent of agents ?? []) {
-      agentNames.set(agent.membership_id, agent.display_name);
+      if (
+        !isCommercialAgentCountry(agent.country) ||
+        agent.operating_currency !== getCommercialAgentCurrency(agent.country)
+      ) {
+        throw new Error('COMMERCIAL_AGENT_IDENTITY_UNAVAILABLE');
+      }
+
+      agentIdentities.set(agent.membership_id, {
+        display_name: agent.display_name,
+        country: agent.country,
+        operating_currency: agent.operating_currency,
+      });
     }
   }
 
@@ -144,14 +170,18 @@ export async function getCommercialAccounts():
 
     if (!role) return [];
 
+    const identity = role === 'agent'
+      ? agentIdentities.get(
+          agentMemberships.find(m => m.account_id === account.id)?.id ?? ''
+        )
+      : undefined;
+
     return [{
       ...account,
       membership_role: role,
-      agent_display_name: role === 'agent'
-        ? agentNames.get(
-            agentMemberships.find(m => m.account_id === account.id)?.id ?? ''
-          )
-        : undefined,
+      agent_display_name: identity?.display_name,
+      agent_country: identity?.country,
+      agent_operating_currency: identity?.operating_currency,
     } as CommercialAccount];
   });
 }
@@ -196,9 +226,46 @@ export async function getActiveAgentCount(
 export type CommercialAgent = {
   id: string;
   display_name: string;
+  country: CommercialAgentCountry;
+  operating_currency: CommercialAgentCurrency;
   status: 'active' | 'pending' | 'suspended';
   created_at: string;
 };
+
+export async function setCommercialAgentCountry(
+  accountId: string,
+  agentId: string,
+  country: CommercialAgentCountry,
+): Promise<CommercialAgentCurrency> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  if (!isCommercialAgentCountry(country)) {
+    throw new Error('INVALID_AGENT_COUNTRY');
+  }
+
+  const currency = getCommercialAgentCurrency(country);
+
+  const { data, error } = await supabase.rpc(
+    'commercial_set_agent_country',
+    {
+      p_account_id: accountId,
+      p_agent_id: agentId,
+      p_country: country,
+    },
+  );
+
+  if (
+    error ||
+    !data ||
+    data.agent_id !== agentId ||
+    data.country !== country ||
+    data.operating_currency !== currency
+  ) {
+    throw new Error('AGENT_COUNTRY_UPDATE_FAILED');
+  }
+
+  return currency;
+}
 
 export async function setCommercialAgentStatus(
   accountId: string,
@@ -252,7 +319,7 @@ export async function getCommercialAgents(accountId: string, page: number) {
     base().eq('status', 'pending'),
     base().eq('status', 'suspended'),
     supabase.from('commercial_agents')
-      .select('id, display_name, status, created_at')
+      .select('id, display_name, status, created_at, country, operating_currency')
       .eq('operator_account_id', accountId)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })

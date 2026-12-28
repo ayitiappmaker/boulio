@@ -1,10 +1,16 @@
 import { getCurrentSession } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import type {
+  CommercialAgentCountry,
+  CommercialAgentCurrency,
+} from '@/lib/commercialAgentCountry';
 
 export type AgentInvitation = {
   id: string;
   recipient_email: string;
   display_name: string;
+  country: CommercialAgentCountry;
+  operating_currency: CommercialAgentCurrency;
   created_at: string;
   expires_at: string;
   delivery_status: 'sending' | 'sent' | 'failed' | 'unknown';
@@ -52,8 +58,13 @@ async function invoke(body: Record<string, unknown>) {
   return data;
 }
 
-export async function createAgentInvitation(accountId: string, name: string, email: string) {
-  return invoke({ action: 'create', account_id: accountId, name, email });
+export async function createAgentInvitation(
+  accountId: string,
+  name: string,
+  email: string,
+  country: CommercialAgentCountry = 'US',
+) {
+  return invoke({ action: 'create', account_id: accountId, name, email, country });
 }
 
 export async function acceptAgentInvitation(token: string) {

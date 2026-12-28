@@ -908,6 +908,13 @@ export function BusinessDashboard({
                     ? formatCommercialCredit(wallet.available_cents)
                     : '—'} {account.currency}
                 </Text>
+                {account.membership_role === 'agent' &&
+                  account.agent_country &&
+                  account.agent_operating_currency && (
+                    <Text style={s.balanceLabel}>
+                      {account.agent_country} · {account.agent_operating_currency}
+                    </Text>
+                  )}
                 {wallet?.account_id !== account.id && (
                   <Text style={s.balanceLabel}>{d.unavailable}</Text>
                 )}

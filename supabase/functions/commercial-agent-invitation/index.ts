@@ -94,7 +94,12 @@ Deno.serve(async request => {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { ok: false, code: 'INVALID_REQUEST' });
 
     if (body.action === 'create') {
-      if (Object.keys(body).some(k => !['action','account_id','email','name'].includes(k)) ||
+      const country = body.country === undefined ? 'US' : body.country;
+      if (typeof country !== 'string' ||
+          !['US', 'HT', 'DO', 'BR', 'CL', 'CA'].includes(country)) {
+        return json(400, { ok: false, code: 'INVALID_AGENT_COUNTRY' });
+      }
+      if (Object.keys(body).some(k => !['action','account_id','email','name','country'].includes(k)) ||
           typeof body.account_id !== 'string' || !uuid.test(body.account_id) ||
           typeof body.email !== 'string' || !emailPattern.test(body.email.trim()) || body.email.length > 254 ||
           typeof body.name !== 'string' || !body.name.trim() || body.name.length > 120) {
@@ -106,6 +111,7 @@ Deno.serve(async request => {
       const created = await rpc(base, key, 'commercial_create_agent_invitation', {
         p_owner_id: user.id, p_account_id: body.account_id, p_email: body.email, p_name: body.name,
         p_token_digest: tokenDigest,
+        p_country: country,
       });
       if (!created.ok) return json(created.status === 403 ? 403 : created.status === 409 ? 409 : 400, { ok: false, code: 'INVITATION_UNAVAILABLE' });
       const invitationId = await created.json();
