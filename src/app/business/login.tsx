@@ -43,8 +43,8 @@ import { getAgentInvitationToken } from '@/lib/commercialAgentInvitationIntent';
 
 export default function BusinessLoginScreen() {
   const router = useRouter();
-  const { mode } = useLocalSearchParams<{ mode?: string }>();
-  const agentInvitation = Platform.OS === 'web' && Boolean(getAgentInvitationToken());
+  const { mode, invitation } = useLocalSearchParams<{ mode?: string; invitation?: string }>();
+  const agentInvitation = Platform.OS === 'web' && invitation === '1' && Boolean(getAgentInvitationToken());
   const agentSignup = agentInvitation && mode === 'signUp';
   const copy = useCommercialCopy();
 
@@ -72,7 +72,7 @@ export default function BusinessLoginScreen() {
         if (!active) return;
 
         if (session) {
-          if (getAgentInvitationToken()) {
+          if (agentInvitation && getAgentInvitationToken()) {
             router.replace('/business/invite');
             return;
           }
@@ -101,7 +101,7 @@ export default function BusinessLoginScreen() {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [router, agentInvitation]);
 
   const handleResend = async () => {
     if (loading || !needsConfirmation) return;
@@ -164,7 +164,7 @@ export default function BusinessLoginScreen() {
         throw new Error('Unable to sign in.');
       }
 
-      if (Platform.OS === 'web' && getAgentInvitationToken()) {
+      if (agentInvitation && getAgentInvitationToken()) {
         router.replace('/business/invite');
         return;
       }
@@ -178,11 +178,7 @@ export default function BusinessLoginScreen() {
         await clearRegistrationDraft(session.user.email);
       }
 
-      router.replace(
-        Platform.OS === 'web' && getAgentInvitationToken()
-          ? '/business/invite'
-          : '/business'
-      );
+      router.replace('/business');
 
     } catch (nextError) {
       if (
@@ -346,7 +342,7 @@ export default function BusinessLoginScreen() {
               if (agentInvitation) {
                 router.replace({
                   pathname: '/business/login',
-                  params: { mode: agentSignup ? 'signIn' : 'signUp' },
+                  params: { invitation: '1', mode: agentSignup ? 'signIn' : 'signUp' },
                 });
               } else {
                 router.replace('/business/register');

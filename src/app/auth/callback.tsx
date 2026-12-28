@@ -188,7 +188,7 @@ export default function AuthCallbackScreen() {
 
   const continueAfterAuthentication = async () => {
     if (Platform.OS === 'web' && view.state === 'verified' && getAgentInvitationToken()) {
-      router.replace('/business/login');
+      router.replace({ pathname: '/business/login', params: { invitation: '1' } });
       return;
     }
     if (isCommercial && view.state === 'password-saved') {
