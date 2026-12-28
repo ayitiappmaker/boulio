@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { getCommercialReceipt, type CommercialReceipt } from '@/lib/commercialReceipt';
 import { useLanguage } from '@/lib/i18n';
 import { formatCommercialCredit } from '@/lib/commercialFunding';
 import { getCommercialTransactionHistory } from '@/lib/commercialTransactionHistory';
@@ -14,6 +15,14 @@ const copy = {
   pt: { title: 'Transações', reference: 'Referência', date: 'Data e hora', operator: 'Operadora', product: 'Serviço / produto', recipient: 'Destinatário', amount: 'Valor da venda', status: 'Status', empty: 'Ainda não há transações.', error: 'Histórico de transações indisponível.', retry: 'Tentar novamente', previous: 'Anterior', next: 'Próximo', page: 'Página' },
 };
 
+const receiptCopy = {
+  en: { view: 'View receipt', title: 'Receipt', close: 'Close', error: 'Receipt unavailable.', total: 'Total' },
+  ht: { view: 'Gade resi', title: 'Resi', close: 'Fèmen', error: 'Resi a pa disponib.', total: 'Total' },
+  fr: { view: 'Voir le reçu', title: 'Reçu', close: 'Fermer', error: 'Reçu indisponible.', total: 'Total' },
+  es: { view: 'Ver recibo', title: 'Recibo', close: 'Cerrar', error: 'Recibo no disponible.', total: 'Total' },
+  pt: { view: 'Ver recibo', title: 'Recibo', close: 'Fechar', error: 'Recibo indisponível.', total: 'Total' },
+};
+
 const statusCopy: Record<string, Record<string, string>> = {
   en: { reserved: 'Reserved', processing: 'Processing', completed: 'Completed', failed: 'Failed', unresolved: 'Needs review' },
   ht: { reserved: 'Rezève', processing: 'An tretman', completed: 'Fini', failed: 'Echwe', unresolved: 'Bezwen revizyon' },
@@ -26,6 +35,27 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
   const language = useLanguage();
   const locale = language in copy ? language as keyof typeof copy : 'ht';
   const d = copy[locale];
+  const r = receiptCopy[locale];
+  const [receipt, setReceipt] = useState<CommercialReceipt | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState(false);
+
+  const openReceipt = async (transactionId: string) => {
+    if (receiptLoading) return;
+    setReceipt(null);
+    setReceiptError(false);
+    setReceiptLoading(true);
+    setReceiptOpen(true);
+
+    try {
+      setReceipt(await getCommercialReceipt(accountId, transactionId));
+    } catch {
+      setReceiptError(true);
+    } finally {
+      setReceiptLoading(false);
+    }
+  };
   const [cursors, setCursors] = useState<(TransactionHistoryCursor | null)[]>([null]);
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState<CommercialTransactionHistoryRow[]>([]);
@@ -61,12 +91,57 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
   };
 
   return <View style={styles.container}>
+    <Modal
+      visible={receiptOpen}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setReceiptOpen(false)}
+    >
+      <View style={styles.receiptOverlay}>
+        <View style={styles.receiptPanel}>
+          <Text style={styles.title}>{r.title}</Text>
+          {receiptLoading ? <ActivityIndicator color={C.primary} /> : null}
+          {receiptError ? <Text style={styles.muted}>{r.error}</Text> : null}
+          {!receiptLoading && receipt ? (
+            <ScrollView>
+              <Text style={styles.receiptBusiness}>{receipt.business_name}</Text>
+              {([
+                [d.reference, String(receipt.transaction_reference)],
+                [d.date, new Date(receipt.completed_at).toLocaleString(locale)],
+                [d.operator, receipt.carrier],
+                [d.product, receipt.product_name],
+                [d.recipient, receipt.recipient_phone],
+                [d.status, statusCopy[locale].completed],
+              ] as [string, string][]).map(([label, value]) => (
+                <View key={label} style={styles.receiptField}>
+                  <Text style={styles.fieldLabel}>{label}</Text>
+                  <Text style={styles.fieldValue}>{value}</Text>
+                </View>
+              ))}
+              <View style={styles.receiptTotal}>
+                <Text style={styles.fieldLabel}>{r.total}</Text>
+                <Text style={styles.receiptAmount}>
+                  {receipt.currency} {receipt.selling_amount.toFixed(2)}
+                </Text>
+              </View>
+            </ScrollView>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setReceiptOpen(false)}
+            style={styles.button}
+          >
+            <Text style={styles.buttonText}>{r.close}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
     <Text style={styles.title}>{d.title}</Text>
     {loading ? <ActivityIndicator accessibilityLabel={d.title} color={C.primary} /> : null}
     {!loading && error ? <View style={styles.message}><Text style={styles.muted}>{d.error}</Text><Pressable onPress={() => void load(cursors[page])} accessibilityRole="button" style={styles.button}><Text style={styles.buttonText}>{d.retry}</Text></Pressable></View> : null}
     {!loading && !error && rows.length === 0 ? <Text style={styles.muted}>{d.empty}</Text> : null}
     {!loading && !error && rows.map(row => <View key={row.transaction_id} style={styles.card}>
-      <Text style={styles.reference}>{d.reference}: {row.transaction_id}</Text>
+      <Text style={styles.reference}>{d.reference}: {row.transaction_reference}</Text>
       <View style={styles.fields}>
         {([
           [d.date, new Date(row.created_at).toLocaleString(locale)],
@@ -77,6 +152,16 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
           [d.status, statusCopy[locale][row.status] ?? row.status],
         ] as [string, string][]).map(([label, value]) => <View key={label} style={styles.field}><Text style={styles.fieldLabel}>{label}</Text><Text style={styles.fieldValue}>{value}</Text></View>)}
       </View>
+      {row.status === 'completed' ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={receiptLoading}
+          onPress={() => void openReceipt(row.transaction_id)}
+          style={[styles.button, { alignSelf: 'flex-start' }]}
+        >
+          <Text style={styles.buttonText}>{r.view}</Text>
+        </Pressable>
+      ) : null}
     </View>)}
     {!loading && !error && (page > 0 || nextCursor) ? <View style={styles.pagination}>
       <Pressable onPress={() => changePage(-1)} disabled={page === 0} accessibilityRole="button" style={[styles.button, page === 0 && styles.disabled]}><Text style={styles.buttonText}>{d.previous}</Text></Pressable>
@@ -87,6 +172,12 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
 }
 
 const styles = StyleSheet.create({
+  receiptOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  receiptPanel: { width: '100%', maxWidth: 440, maxHeight: '90%', backgroundColor: C.white, borderRadius: 18, padding: 24, gap: 18 },
+  receiptBusiness: { color: C.ink, fontFamily: F.semiBold, fontSize: 20, marginBottom: 16 },
+  receiptField: { gap: 4, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.border },
+  receiptTotal: { paddingVertical: 20, gap: 6 },
+  receiptAmount: { color: C.ink, fontFamily: F.semiBold, fontSize: 30 },
   container: { flex: 1, paddingVertical: 24, gap: 18 },
   title: { color: C.ink, fontFamily: F.semiBold, fontSize: 28 },
   muted: { color: C.muted, fontFamily: F.regular, fontSize: 15 },

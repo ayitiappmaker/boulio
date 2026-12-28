@@ -2,6 +2,7 @@ export const TRANSACTION_HISTORY_PAGE_SIZE = 20;
 
 export type CommercialTransactionHistoryRow = {
   transaction_id: string;
+  transaction_reference: number;
   created_at: string;
   carrier: 'Digicel' | 'Natcom';
   product_name: string;
@@ -18,6 +19,8 @@ export type TransactionHistoryCursor = {
 export function parseTransactionHistoryPage(input: unknown) {
   if (!Array.isArray(input) || input.some(row =>
     !row || typeof row.transaction_id !== 'string' ||
+    !Number.isSafeInteger(row.transaction_reference) ||
+    !/^\d{12}$/.test(String(row.transaction_reference)) ||
     typeof row.created_at !== 'string' ||
     !['Digicel', 'Natcom'].includes(row.carrier) ||
     typeof row.product_name !== 'string' ||
