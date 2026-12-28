@@ -8,6 +8,7 @@ DECLARE
     v_account uuid := gen_random_uuid();
     v_other_account uuid := gen_random_uuid();
     v_wallet uuid := gen_random_uuid();
+    v_agent_wallet uuid;
     v_membership uuid;
     v_agent uuid;
     v_product uuid;
@@ -21,8 +22,8 @@ DECLARE
     v_case integer;
     v_balance jsonb;
 BEGIN
-    IF current_database() <> 'b2b_h11_invite' THEN
-        RAISE EXCEPTION 'isolated H11 database required';
+    IF current_database() <> 'b2b_agent_wallet_validation' THEN
+        RAISE EXCEPTION 'isolated agent wallet database required';
     END IF;
 
     UPDATE public.commercial_activation_controls
@@ -140,7 +141,7 @@ BEGIN
 
     RAISE NOTICE 'PASS: Owner and active agent reach product validation';
 
-    -- Owner and agent see the same available credit.
+    -- Owner retains credit; unfunded agent starts at zero.
     FOR v_case IN 1..2 LOOP
         v_seller := CASE
             WHEN v_case = 1 THEN v_owner
@@ -155,7 +156,10 @@ BEGIN
             public.commercial_get_wallet_balance(v_account);
 
         IF (v_balance->>'available_cents')::bigint
-                IS DISTINCT FROM 5000::bigint
+                IS DISTINCT FROM (CASE
+                    WHEN v_case = 1 THEN 5000::bigint
+                    ELSE 0::bigint
+                END)
            OR (v_balance->>'spending_restricted')::boolean
                 IS DISTINCT FROM false
            OR (v_balance->>'membership_role')
@@ -167,11 +171,11 @@ BEGIN
                (v_balance->>'can_fund')::boolean
                    IS DISTINCT FROM false)
         THEN
-            RAISE EXCEPTION 'incorrect shared wallet: %',v_balance;
+            RAISE EXCEPTION 'incorrect isolated wallet: %',v_balance;
         END IF;
     END LOOP;
 
-    RAISE NOTICE 'PASS: Owner and agent share available credit';
+    RAISE NOTICE 'PASS: Owner and unfunded agent balances isolated';
     RAISE NOTICE 'PASS: Agent funding permission denied';
 
     BEGIN
@@ -306,6 +310,99 @@ BEGIN
         v_account,v_agent,'active'
     );
 
+    -- Unfunded agent must not use operator credit.
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    BEGIN
+        PERFORM public.commercial_reserve_transaction(
+            v_account,gen_random_uuid(),v_product,
+            '+50912345678',150,250
+        );
+
+        RAISE EXCEPTION 'unfunded agent sale accepted';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM <> 'COMMERCIAL_WALLET_NOT_FOUND' THEN
+            RAISE;
+        END IF;
+    END;
+
+    RAISE NOTICE 'PASS: Agent without wallet cannot sell';
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_owner::text,true
+    );
+
+    -- Allocate insufficient credit.
+    PERFORM public.commercial_transfer_agent_credit(
+        v_account,v_agent,gen_random_uuid(),
+        'allocate',100
+    );
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    BEGIN
+        PERFORM public.commercial_reserve_transaction(
+            v_account,gen_random_uuid(),v_product,
+            '+50912345678',150,250
+        );
+
+        RAISE EXCEPTION 'insufficient agent credit accepted';
+    EXCEPTION WHEN OTHERS THEN
+        IF SQLERRM <> 'INSUFFICIENT_AVAILABLE_CREDIT' THEN
+            RAISE;
+        END IF;
+    END;
+
+    RAISE NOTICE 'PASS: Insufficient agent credit rejected';
+
+    IF EXISTS (
+        SELECT 1
+        FROM public.commercial_transactions
+        WHERE account_id = v_account
+    ) OR NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_wallets
+        WHERE id = v_wallet
+          AND available_cents = 4900
+          AND reserved_cents = 0
+    ) OR NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_wallets
+        WHERE account_id = v_account
+          AND agent_id = v_agent
+          AND available_cents = 100
+          AND reserved_cents = 0
+    ) THEN
+        RAISE EXCEPTION 'rejected sale mutated financial state';
+    END IF;
+
+    RAISE NOTICE 'PASS: Rejected sales caused no financial mutation';
+
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_owner::text,true
+    );
+
+    PERFORM public.commercial_transfer_agent_credit(
+        v_account,v_agent,gen_random_uuid(),
+        'reclaim',100
+    );
+
+    -- Allocate $20 from operator to agent.
+    PERFORM public.commercial_transfer_agent_credit(
+        v_account,v_agent,gen_random_uuid(),
+        'allocate',2000
+    );
+
+    SELECT id INTO STRICT v_agent_wallet
+    FROM public.commercial_wallets
+    WHERE account_id = v_account
+      AND agent_id = v_agent
+      AND wallet_type = 'agent';
+
     -- Validate successful reservation.
     PERFORM set_config(
         'request.jwt.claim.sub',v_agent_user::text,true
@@ -321,7 +418,7 @@ BEGIN
         WHERE id = v_transaction
           AND account_id = v_account
           AND created_by = v_agent_user
-          AND wallet_id = v_wallet
+          AND wallet_id = v_agent_wallet
           AND purchase_cents = 150
           AND selling_cents = 250
           AND status = 'reserved'
@@ -333,24 +430,24 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM public.commercial_wallets
-        WHERE id = v_wallet
-          AND available_cents = 4850
+        WHERE id = v_agent_wallet
+          AND available_cents = 1850
           AND reserved_cents = 150
           AND deficit_cents = 0
     ) THEN
         RAISE EXCEPTION 'incorrect wallet reservation';
     END IF;
 
-    RAISE NOTICE 'PASS: Operator wallet reserved correctly';
+    RAISE NOTICE 'PASS: Agent wallet reserved correctly';
 
-    -- Agent sees updated credit but not reserved funds.
+    -- Agent sees own available and reserved funds.
     v_balance :=
         public.commercial_get_wallet_balance(v_account);
 
     IF (v_balance->>'available_cents')::bigint
-            IS DISTINCT FROM 4850::bigint
+            IS DISTINCT FROM 1850::bigint
        OR (v_balance->>'reserved_cents')::bigint
-            IS DISTINCT FROM 0::bigint
+            IS DISTINCT FROM 150::bigint
        OR (v_balance->>'deficit_cents')::bigint
             IS DISTINCT FROM 0::bigint
     THEN
@@ -365,9 +462,9 @@ BEGIN
         public.commercial_get_wallet_balance(v_account);
 
     IF (v_balance->>'available_cents')::bigint
-            IS DISTINCT FROM 4850::bigint
+            IS DISTINCT FROM 3000::bigint
        OR (v_balance->>'reserved_cents')::bigint
-            IS DISTINCT FROM 150::bigint
+            IS DISTINCT FROM 0::bigint
     THEN
         RAISE EXCEPTION 'owner wallet regression: %',v_balance;
     END IF;
@@ -376,9 +473,9 @@ BEGIN
         'request.jwt.claim.sub',v_agent_user::text,true
     );
 
-    RAISE NOTICE 'PASS: Shared credit updated after reservation';
-    RAISE NOTICE 'PASS: Agent reserved funds masked';
-    RAISE NOTICE 'PASS: Owner reserved funds preserved';
+    RAISE NOTICE 'PASS: Agent credit updated after reservation';
+    RAISE NOTICE 'PASS: Agent reserved funds visible';
+    RAISE NOTICE 'PASS: Operator balance unaffected';
 
 
     -- Repeat identical request.
@@ -391,7 +488,7 @@ BEGIN
 
     IF (
         SELECT count(*) FROM public.commercial_credit_ledger
-        WHERE wallet_id = v_wallet
+        WHERE wallet_id = v_agent_wallet
           AND entry_type = 'reserve'
     ) <> 1 THEN
         RAISE EXCEPTION 'duplicate reservation ledger';
@@ -437,20 +534,224 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM public.commercial_wallets
-        WHERE id = v_wallet
-          AND available_cents = 4850
+        WHERE id = v_agent_wallet
+          AND available_cents = 1850
           AND reserved_cents = 150
           AND deficit_cents = 0
     ) OR (
         SELECT count(*)
         FROM public.commercial_credit_ledger
-        WHERE wallet_id = v_wallet
+        WHERE wallet_id = v_agent_wallet
           AND entry_type = 'reserve'
     ) <> 1 THEN
         RAISE EXCEPTION 'preparation duplicated reservation';
     END IF;
 
     RAISE NOTICE 'PASS: Agent sale preparation without duplicate reservation';
+
+    -- Simulate supplier confirmation for the synthetic sale.
+    UPDATE public.commercial_transactions
+    SET supplier_transaction_id = 'synthetic-' || v_transaction::text
+    WHERE id = v_transaction;
+
+    PERFORM public.commercial_settle_transaction(
+        v_transaction,'completed',NULL
+    );
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_wallets
+        WHERE id = v_agent_wallet
+          AND available_cents = 1850
+          AND reserved_cents = 0
+    ) OR NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_transactions t
+        JOIN public.commercial_credit_ledger l
+          ON l.id = t.settlement_ledger_id
+        WHERE t.id = v_transaction
+          AND t.status = 'completed'
+          AND l.wallet_id = v_agent_wallet
+          AND l.entry_type = 'capture'
+          AND l.reserved_delta_cents = -150
+    ) THEN
+        RAISE EXCEPTION 'agent capture isolation failed';
+    END IF;
+
+    RAISE NOTICE 'PASS: Agent settlement captured original wallet';
+
+    PERFORM public.commercial_settle_transaction(
+        v_transaction,'completed',NULL
+    );
+
+    IF (
+        SELECT count(*)
+        FROM public.commercial_credit_ledger
+        WHERE wallet_id = v_agent_wallet
+          AND entry_type = 'capture'
+    ) <> 1 THEN
+        RAISE EXCEPTION 'duplicate agent capture';
+    END IF;
+
+    RAISE NOTICE 'PASS: Agent capture idempotency preserved';
+
+    -- Reserve another sale for failure testing.
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_agent_user::text,true
+    );
+
+    v_transaction := public.commercial_reserve_transaction(
+        v_account,gen_random_uuid(),v_product,
+        '+50912345678',150,250
+    );
+
+    -- Suspend agent before settling the outstanding reservation.
+    PERFORM set_config(
+        'request.jwt.claim.sub',v_owner::text,true
+    );
+
+    PERFORM public.commercial_set_agent_status(
+        v_account,v_agent,'suspended'
+    );
+
+    UPDATE public.commercial_transactions
+    SET supplier_transaction_id = 'synthetic-' || v_transaction::text
+    WHERE id = v_transaction;
+
+    PERFORM public.commercial_settle_transaction(
+        v_transaction,'failed','SUPPLIER_REJECTED'
+    );
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_wallets
+        WHERE id = v_agent_wallet
+          AND available_cents = 1850
+          AND reserved_cents = 0
+    ) OR NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_transactions t
+        JOIN public.commercial_credit_ledger l
+          ON l.id = t.settlement_ledger_id
+        WHERE t.id = v_transaction
+          AND t.status = 'failed'
+          AND l.wallet_id = v_agent_wallet
+          AND l.entry_type = 'release'
+          AND l.available_delta_cents = 150
+    ) THEN
+        RAISE EXCEPTION 'agent release isolation failed';
+    END IF;
+
+    RAISE NOTICE 'PASS: Failed sale released original agent funds';
+    RAISE NOTICE 'PASS: Settlement permitted after agent suspension';
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.commercial_wallets
+        WHERE id = v_wallet
+          AND available_cents = 3000
+          AND reserved_cents = 0
+          AND deficit_cents = 0
+    ) THEN
+        RAISE EXCEPTION 'settlement affected operator wallet';
+    END IF;
+
+    RAISE NOTICE 'PASS: Operator unaffected by agent settlement';
+
+    PERFORM public.commercial_set_agent_status(
+        v_account,v_agent,'active'
+    );
+
+    -- Validate agent reprocessing against original wallet.
+    DECLARE
+        v_retry_request uuid := gen_random_uuid();
+        v_retry_result jsonb;
+        v_replay_result jsonb;
+        v_replacement_id uuid;
+        v_supplier_id text;
+        v_external_reference uuid;
+    BEGIN
+        SELECT supplier_transaction_id,
+               supplier_external_reference
+        INTO STRICT v_supplier_id,v_external_reference
+        FROM public.commercial_transactions
+        WHERE id = v_transaction;
+
+        v_retry_result := public.commercial_prepare_reprocessing(
+            v_owner,v_transaction,v_retry_request,
+            'Synthetic reprocessing validation',
+            v_supplier_id,v_external_reference
+        );
+
+        v_replacement_id :=
+            (v_retry_result->>'transaction_id')::uuid;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM public.commercial_transactions
+            WHERE id = v_replacement_id
+              AND wallet_id = v_agent_wallet
+              AND status = 'processing'
+        ) OR NOT EXISTS (
+            SELECT 1
+            FROM public.commercial_wallets
+            WHERE id = v_agent_wallet
+              AND available_cents = 1700
+              AND reserved_cents = 150
+        ) THEN
+            RAISE EXCEPTION 'agent reprocessing isolation failed';
+        END IF;
+
+        RAISE NOTICE 'PASS: Reprocessing reserved original agent wallet';
+
+        v_replay_result := public.commercial_prepare_reprocessing(
+            v_owner,v_transaction,v_retry_request,
+            'Synthetic reprocessing validation',
+            v_supplier_id,v_external_reference
+        );
+
+        IF (v_replay_result->>'transaction_id')::uuid
+                IS DISTINCT FROM v_replacement_id
+           OR (v_replay_result->>'idempotent')::boolean
+                IS DISTINCT FROM true
+           OR (v_replay_result->>'submission_authorized')::boolean
+                IS DISTINCT FROM false
+           OR NOT EXISTS (
+                SELECT 1
+                FROM public.commercial_wallets
+                WHERE id = v_agent_wallet
+                  AND available_cents = 1700
+                  AND reserved_cents = 150
+           )
+        THEN
+            RAISE EXCEPTION 'reprocessing replay failed';
+        END IF;
+
+        RAISE NOTICE 'PASS: Reprocessing replay prevented duplicate reservation';
+
+        PERFORM public.commercial_settle_transaction(
+            v_replacement_id,'failed','SYNTHETIC_TEST_FAILURE'
+        );
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM public.commercial_wallets
+            WHERE id = v_agent_wallet
+              AND available_cents = 1850
+              AND reserved_cents = 0
+        ) OR NOT EXISTS (
+            SELECT 1
+            FROM public.commercial_wallets
+            WHERE id = v_wallet
+              AND available_cents = 3000
+              AND reserved_cents = 0
+        ) THEN
+            RAISE EXCEPTION 'reprocessing settlement isolation failed';
+        END IF;
+
+        RAISE NOTICE 'PASS: Reprocessing release restored agent credit';
+        RAISE NOTICE 'PASS: Reprocessing preserved operator balance';
+    END;
 
     -- Existing owner sale workflow must remain functional.
     INSERT INTO public.commercial_wallets(
@@ -556,15 +857,15 @@ BEGIN
         SELECT 1
         FROM public.commercial_wallets
         WHERE id = v_wallet
-          AND available_cents = 4850
-          AND reserved_cents = 150
+          AND available_cents = 3000
+          AND reserved_cents = 0
           AND deficit_cents = 100
     ) OR (
         SELECT count(*)
         FROM public.commercial_credit_ledger
         WHERE wallet_id = v_wallet
           AND entry_type = 'reserve'
-    ) <> 1 THEN
+    ) <> 0 THEN
         RAISE EXCEPTION 'restricted sale mutated wallet';
     END IF;
 
