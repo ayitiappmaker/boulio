@@ -310,6 +310,20 @@ BEGIN
         v_account,v_agent,'active'
     );
 
+    -- Preserve original economics under agent-specific pricing.
+    INSERT INTO public.commercial_account_pricing_rules(
+        account_id,supplier_environment,supplier_product_id,
+        agent_id,pricing_scope,pricing_method,pricing_value,active
+    ) VALUES
+        (
+            v_account,'production',v_product,v_agent,
+            'agent_purchase','fixed_price',1.50,true
+        ),
+        (
+            v_account,'production',v_product,v_agent,
+            'agent_customer_sale','fixed_price',2.50,true
+        );
+
     -- Unfunded agent must not use operator credit.
     PERFORM set_config(
         'request.jwt.claim.sub',v_agent_user::text,true

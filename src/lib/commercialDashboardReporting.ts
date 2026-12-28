@@ -32,6 +32,7 @@ export async function getCommercialDashboardReport(
   accountId: string,
   startDate: string,
   endDate: string,
+  role: 'owner' | 'agent' = 'owner',
 ): Promise<CommercialDashboardReport> {
   if (!supabase || !await getCurrentSession()) {
     throw new Error('AUTHENTICATION_REQUIRED');
@@ -50,7 +51,9 @@ export async function getCommercialDashboardReport(
   }
 
   const { data, error } = await supabase.rpc(
-    'commercial_dashboard_reporting',
+    role === 'agent'
+      ? 'commercial_agent_dashboard_reporting'
+      : 'commercial_dashboard_reporting',
     {
       p_account_id: accountId,
       p_start_at: start.toISOString(),
