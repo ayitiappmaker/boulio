@@ -38,6 +38,7 @@ import {
   createElement,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -383,14 +384,22 @@ export function BusinessDashboard({
 
   const [creditOpen, setCreditOpen] = useState(false);
 
-  const refreshWallet = useCallback(async () => {
-    try {
-      const balance =
-        await getCommercialWalletBalance(account.id);
+  const walletRequestVersion = useRef(0);
+  const walletPolling = useRef(false);
 
-      setWallet(balance);
+  const refreshWallet = useCallback(async () => {
+    const version = ++walletRequestVersion.current;
+
+    try {
+      const balance = await getCommercialWalletBalance(account.id);
+
+      if (version === walletRequestVersion.current) {
+        setWallet(balance);
+      }
     } catch {
-      setWallet(null);
+      if (version === walletRequestVersion.current) {
+        setWallet(null);
+      }
     }
   }, [account.id]);
 
@@ -398,7 +407,66 @@ export function BusinessDashboard({
     setWallet(null);
     setCreditOpen(false);
     void refreshWallet();
+
+    return () => {
+      walletRequestVersion.current += 1;
+    };
   }, [refreshWallet]);
+
+  useEffect(() => {
+    if (
+      Platform.OS !== 'web' ||
+      account.membership_role !== 'agent' ||
+      typeof document === 'undefined' ||
+      !['overview', 'sell'].includes(activeSection)
+    ) return;
+
+    let stopped = false;
+
+    const refreshVisibleWallet = async () => {
+      if (
+        stopped ||
+        document.visibilityState !== 'visible' ||
+        walletPolling.current
+      ) return;
+
+      walletPolling.current = true;
+
+      try {
+        await refreshWallet();
+      } finally {
+        walletPolling.current = false;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshVisibleWallet();
+      }
+    };
+
+    const interval = setInterval(() => {
+      void refreshVisibleWallet();
+    }, 10000);
+
+    document.addEventListener(
+      'visibilitychange',
+      onVisibilityChange
+    );
+
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+      document.removeEventListener(
+        'visibilitychange',
+        onVisibilityChange
+      );
+    };
+  }, [
+    account.membership_role,
+    activeSection,
+    refreshWallet,
+  ]);
 
   const language = useLanguage();
   const copy = useCommercialCopy();

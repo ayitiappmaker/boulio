@@ -4,6 +4,12 @@ import { useLanguage } from '@/lib/i18n';
 import { getCommercialAgents, setCommercialAgentStatus } from '@/lib/commercial';
 import type { CommercialAgent } from '@/lib/commercial';
 import { createAgentInvitation } from '@/lib/commercialAgentInvitations';
+import { getCommercialAgentWalletBalances } from '@/lib/commercialAgentWallets';
+import type { CommercialAgentWalletBalance } from '@/lib/commercialAgentWallets';
+import { getCommercialWalletBalance, formatCommercialCredit } from '@/lib/commercialFunding';
+import type { CommercialWalletBalance } from '@/lib/commercialFunding';
+import { CommercialAgentCreditTransfer } from './CommercialAgentCreditTransfer';
+import { readPendingAgentCredit } from '@/lib/commercialAgentCreditRecovery';
 import { BusinessColors as C, BusinessFonts as F } from './businessTheme';
 
 const copy = {
@@ -22,14 +28,27 @@ const lifecycleCopy = {
   pt: { activate: 'Ativar', suspend: 'Suspender', reactivate: 'Reativar', updated: 'Estado do agente atualizado.', failed: 'Não foi possível atualizar o estado.' },
 };
 
-type AgentPage = Awaited<ReturnType<typeof getCommercialAgents>>;
+const walletCopy = {
+  en: { operator: 'Operator balance', available: 'Available credit', reserved: 'Reserved credit', deficit: 'Outstanding deficit' },
+  ht: { operator: 'Balans operatè', available: 'Kredi disponib', reserved: 'Kredi rezève', deficit: 'Defisi' },
+  fr: { operator: 'Solde opérateur', available: 'Crédit disponible', reserved: 'Crédit réservé', deficit: 'Déficit' },
+  es: { operator: 'Saldo del operador', available: 'Crédito disponible', reserved: 'Crédito reservado', deficit: 'Déficit pendiente' },
+  pt: { operator: 'Saldo do operador', available: 'Crédito disponível', reserved: 'Crédito reservado', deficit: 'Déficit pendente' },
+};
+
+type AgentPage = Awaited<ReturnType<typeof getCommercialAgents>> & {
+  operatorWallet: CommercialWalletBalance;
+  agentWallets: CommercialAgentWalletBalance[];
+};
 
 export function CommercialAgents({ accountId }: { accountId: string }) {
   const language = useLanguage();
   const locale = language in copy ? language as keyof typeof copy : 'ht';
   const d = copy[locale];
   const lifecycle = lifecycleCopy[locale];
+  const wallet = walletCopy[locale];
   const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
+  const [transferringAgent, setTransferringAgent] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [result, setResult] = useState<AgentPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,7 +62,19 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     setError(false);
-    try { setResult(await getCommercialAgents(accountId, page)); }
+    try {
+      const agents = await getCommercialAgents(accountId, page);
+      const [operatorWallet, agentWallets] = await Promise.all([
+        getCommercialWalletBalance(accountId),
+        getCommercialAgentWalletBalances(
+          accountId, agents.items.map(agent => agent.id)
+        ),
+      ]);
+      if (operatorWallet.membership_role !== 'owner') {
+        throw new Error('COMMERCIAL_ACCESS_DENIED');
+      }
+      setResult({ ...agents, operatorWallet, agentWallets });
+    }
     catch { setResult(null); setError(true); }
     finally { setLoading(false); }
   }, [accountId, page]);
@@ -51,8 +82,21 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
 
   const statusLabel = (status: CommercialAgent['status']) => d[status];
 
+  const lifecycleBlocked = (agentId: string): boolean => {
+    try {
+      return readPendingAgentCredit(accountId, agentId) !== null;
+    } catch {
+      return true;
+    }
+  };
+
   const updateAgent = async (agent: CommercialAgent) => {
-    if (updatingAgent || submitting) return;
+    if (
+      updatingAgent ||
+      submitting ||
+      transferringAgent ||
+      lifecycleBlocked(agent.id)
+    ) return;
 
     const target = agent.status === 'active' ? 'suspended' : 'active';
     setUpdatingAgent(agent.id);
@@ -70,7 +114,7 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
   };
 
   const submit = async () => {
-    if (submitting || updatingAgent) return;
+    if (submitting || updatingAgent || transferringAgent) return;
     if (!name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setNotice(d.invalid); return; }
     setSubmitting(true); setNotice('');
     try {
@@ -97,24 +141,89 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
       <Pressable accessibilityRole="button" onPress={() => void load()} style={s.button}><Text style={s.buttonText}>{d.retry}</Text></Pressable>
     </View>}
     {!loading && result && <>
+      <View style={s.agentCard}>
+        <Text style={s.name}>{wallet.operator}</Text>
+        <Text style={s.countValue}>
+          {formatCommercialCredit(result.operatorWallet.available_cents)}
+        </Text>
+        <Text style={s.muted}>{wallet.available}</Text>
+      </View>
       <View style={s.counts}>
         {([[d.total, result.total + result.pendingInvitationCount], [d.active, result.active], [d.pending, result.pending + result.pendingInvitationCount], [d.suspended, result.suspended]] as const).map(([label, value]) =>
           <View key={label} style={s.countCard}><Text style={s.muted}>{label}</Text><Text style={s.countValue}>{value}</Text></View>)}
       </View>
       {result.items.length === 0 && <Text style={s.muted}>{d.empty}</Text>}
-      {result.items.map(agent => <View key={agent.id} style={s.agentCard}>
+      {result.items.map(agent => {
+        const balance = result.agentWallets.find(
+          item => item.agent_id === agent.id
+        )!;
+        return <View key={agent.id} style={s.agentCard}>
         <Text style={s.name}>{agent.display_name}</Text>
         <Text style={s.muted}>{statusLabel(agent.status)}</Text>
+          <View style={s.counts}>
+            <View style={s.countCard}>
+              <Text style={s.muted}>{wallet.available}</Text>
+              <Text style={s.countValue}>
+                {formatCommercialCredit(balance.available_cents)}
+              </Text>
+            </View>
+            {balance.reserved_cents > 0 && (
+              <View style={s.countCard}>
+                <Text style={s.muted}>{wallet.reserved}</Text>
+                <Text style={s.countValue}>
+                  {formatCommercialCredit(balance.reserved_cents)}
+                </Text>
+              </View>
+            )}
+          </View>
+          <CommercialAgentCreditTransfer
+            key={`${accountId}:${agent.id}`}
+            accountId={accountId}
+            agentId={agent.id}
+            agentStatus={agent.status}
+            operatorAvailableCents={result.operatorWallet.available_cents}
+            operatorDeficitCents={result.operatorWallet.deficit_cents}
+            balance={balance}
+            disabled={
+              submitting ||
+              updatingAgent !== null ||
+              (transferringAgent !== null && transferringAgent !== agent.id)
+            }
+            onBusyChange={busy => {
+              setTransferringAgent(current =>
+                busy ? agent.id : current === agent.id ? null : current
+              );
+            }}
+            onComplete={async message => {
+              setNotice(message);
+              await load();
+            }}
+          />
+          {balance.deficit_cents > 0 &&
+            <Text style={s.deficit}>
+              {wallet.deficit}: {formatCommercialCredit(balance.deficit_cents)}
+            </Text>
+          }
         <Text style={s.muted}>{d.created}: {new Date(agent.created_at).toLocaleDateString(locale)}</Text>
         <Pressable
           accessibilityRole="button"
-          disabled={updatingAgent !== null || submitting}
+          disabled={
+            updatingAgent !== null ||
+            submitting ||
+            transferringAgent !== null ||
+            lifecycleBlocked(agent.id)
+          }
           onPress={() => void updateAgent(agent)}
           style={[
             s.button,
             s.lifecycleButton,
             agent.status === 'active' && s.suspendButton,
-            (updatingAgent !== null || submitting) && s.disabled,
+            (
+              updatingAgent !== null ||
+              submitting ||
+              transferringAgent !== null ||
+              lifecycleBlocked(agent.id)
+            ) && s.disabled,
           ]}
         >
           {updatingAgent === agent.id
@@ -125,7 +234,8 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
                   : lifecycle.reactivate}
               </Text>}
         </Pressable>
-      </View>)}
+      </View>;
+      })}
       {result.invitations.map(invitation => <View key={invitation.id} style={s.agentCard}>
         <Text style={s.name}>{invitation.display_name}</Text>
         <Text style={s.muted}>{invitation.recipient_email}</Text>
@@ -133,9 +243,9 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
         <Text style={s.muted}>{d.expires}: {new Date(invitation.expires_at).toLocaleDateString(locale)}</Text>
       </View>)}
       {(page > 0 || (page + 1) * 25 < result.total) && <View style={s.pagination}>
-        <Pressable accessibilityRole="button" disabled={page === 0} onPress={() => setPage(page - 1)} style={[s.button, page === 0 && s.disabled]}><Text style={s.buttonText}>{d.previous}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={page === 0 || transferringAgent !== null} onPress={() => setPage(page - 1)} style={[s.button, page === 0 && s.disabled]}><Text style={s.buttonText}>{d.previous}</Text></Pressable>
         <Text style={s.muted}>{d.page} {page + 1}</Text>
-        <Pressable accessibilityRole="button" disabled={(page + 1) * 25 >= result.total} onPress={() => setPage(page + 1)} style={[s.button, (page + 1) * 25 >= result.total && s.disabled]}><Text style={s.buttonText}>{d.next}</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={(page + 1) * 25 >= result.total || transferringAgent !== null} onPress={() => setPage(page + 1)} style={[s.button, (page + 1) * 25 >= result.total && s.disabled]}><Text style={s.buttonText}>{d.next}</Text></Pressable>
       </View>}
     </>}
   </View>;
@@ -156,6 +266,7 @@ const s = StyleSheet.create({
   buttonText: { color: C.white, fontFamily: F.medium, fontSize: 14 },
   lifecycleButton: { alignSelf: 'flex-start', marginTop: 8 },
   suspendButton: { backgroundColor: '#B91C1C' },
+  deficit: { color: '#B91C1C', fontFamily: F.medium, fontSize: 14 },
   disabled: { opacity: 0.5 },
   input: { minHeight: 48, borderWidth: 1, borderColor: C.border, borderRadius: 10, paddingHorizontal: 12, color: C.ink },
 });
