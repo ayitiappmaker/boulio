@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLanguage } from '@/lib/i18n';
-import { getCommercialAgents, setCommercialAgentStatus } from '@/lib/commercial';
+import { getCommercialAgents, setCommercialAgentStatus, setCommercialAgentCountry } from '@/lib/commercial';
 import type { CommercialAgent } from '@/lib/commercial';
 import { createAgentInvitation } from '@/lib/commercialAgentInvitations';
+import type { CommercialAgentCountry } from '@/lib/commercialAgentCountry';
+import { CommercialAgentCountrySelector } from './CommercialAgentCountrySelector';
 import { getCommercialAgentWalletBalances } from '@/lib/commercialAgentWallets';
 import type { CommercialAgentWalletBalance } from '@/lib/commercialAgentWallets';
 import { getCommercialWalletBalance, formatCommercialCredit } from '@/lib/commercialFunding';
@@ -28,6 +30,14 @@ const lifecycleCopy = {
   pt: { activate: 'Ativar', suspend: 'Suspender', reactivate: 'Reativar', updated: 'Estado do agente atualizado.', failed: 'Não foi possível atualizar o estado.' },
 };
 
+const countryCopy = {
+  en: { edit: 'Change country', save: 'Save', updated: 'Agent country updated.', failed: 'Could not update agent country.' },
+  ht: { edit: 'Chanje peyi', save: 'Anrejistre', updated: 'Peyi ajan an mete ajou.', failed: 'Pa kapab mete peyi ajan an ajou.' },
+  fr: { edit: 'Changer le pays', save: 'Enregistrer', updated: 'Pays de l’agent mis à jour.', failed: 'Impossible de modifier le pays.' },
+  es: { edit: 'Cambiar país', save: 'Guardar', updated: 'País del agente actualizado.', failed: 'No se pudo actualizar el país.' },
+  pt: { edit: 'Alterar país', save: 'Salvar', updated: 'País do agente atualizado.', failed: 'Não foi possível atualizar o país.' },
+};
+
 const walletCopy = {
   en: { operator: 'Operator balance', available: 'Available credit', reserved: 'Reserved credit', deficit: 'Outstanding deficit' },
   ht: { operator: 'Balans operatè', available: 'Kredi disponib', reserved: 'Kredi rezève', deficit: 'Defisi' },
@@ -47,6 +57,9 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
   const d = copy[locale];
   const lifecycle = lifecycleCopy[locale];
   const wallet = walletCopy[locale];
+  const countryText = countryCopy[locale];
+  const [editingCountry, setEditingCountry] = useState<string | null>(null);
+  const [draftCountry, setDraftCountry] = useState<CommercialAgentCountry>('US');
   const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
   const [transferringAgent, setTransferringAgent] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -56,6 +69,7 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [country, setCountry] = useState<CommercialAgentCountry>('US');
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -113,13 +127,38 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
     }
   };
 
+  const saveAgentCountry = async (agent: CommercialAgent) => {
+    if (
+      updatingAgent ||
+      submitting ||
+      transferringAgent ||
+      lifecycleBlocked(agent.id) ||
+      editingCountry !== agent.id ||
+      draftCountry === agent.country
+    ) return;
+
+    setUpdatingAgent(agent.id);
+    setNotice('');
+
+    try {
+      await setCommercialAgentCountry(accountId, agent.id, draftCountry);
+      setEditingCountry(null);
+      setNotice(countryText.updated);
+    } catch {
+      setNotice(countryText.failed);
+    } finally {
+      await load();
+      setUpdatingAgent(null);
+    }
+  };
+
   const submit = async () => {
     if (submitting || updatingAgent || transferringAgent) return;
     if (!name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setNotice(d.invalid); return; }
     setSubmitting(true); setNotice('');
     try {
-      await createAgentInvitation(accountId, name.trim(), email.trim().toLowerCase());
-      setNotice(d.sent); setFormOpen(false); setName(''); setEmail('');
+      await createAgentInvitation(accountId, name.trim(), email.trim().toLowerCase(), country);
+      setNotice(d.sent); setFormOpen(false); setName(''); setEmail(''); setCountry('US');
     } catch (failure) {
       setNotice(failure instanceof Error && failure.message === 'DELIVERY_UNKNOWN' ? d.unknown
         : failure instanceof Error && failure.message === 'DELIVERY_FAILED' ? d.failed : d.error);
@@ -132,6 +171,11 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
     {formOpen && <View style={s.agentCard}>
       <Text style={s.muted}>{d.name}</Text><TextInput accessibilityLabel={d.name} value={name} onChangeText={setName} editable={!submitting} style={s.input} />
       <Text style={s.muted}>{d.email}</Text><TextInput accessibilityLabel={d.email} value={email} onChangeText={setEmail} editable={!submitting} autoCapitalize="none" keyboardType="email-address" style={s.input} />
+      <CommercialAgentCountrySelector
+        value={country}
+        onChange={setCountry}
+        disabled={submitting}
+      />
       <Pressable accessibilityRole="button" disabled={submitting} onPress={() => void submit()} style={[s.button, submitting && s.disabled]}><Text style={s.buttonText}>{d.send}</Text></Pressable>
     </View>}
     {!!notice && <Text accessibilityRole="alert" style={s.muted}>{notice}</Text>}
@@ -160,6 +204,47 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
         return <View key={agent.id} style={s.agentCard}>
         <Text style={s.name}>{agent.display_name}</Text>
         <Text style={s.muted}>{statusLabel(agent.status)}</Text>
+          <Text style={s.muted}>{agent.country} · {agent.operating_currency}</Text>
+          {editingCountry === agent.id ? (
+            <View style={{ gap: 8 }}>
+              <CommercialAgentCountrySelector
+                value={draftCountry}
+                onChange={setDraftCountry}
+                disabled={updatingAgent !== null || submitting || transferringAgent !== null}
+              />
+              <View style={s.counts}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={updatingAgent !== null || submitting || transferringAgent !== null || lifecycleBlocked(agent.id) || draftCountry === agent.country}
+                  onPress={() => void saveAgentCountry(agent)}
+                  style={[s.button, (updatingAgent !== null || submitting || transferringAgent !== null || lifecycleBlocked(agent.id) || draftCountry === agent.country) && s.disabled]}
+                >
+                  <Text style={s.buttonText}>{countryText.save}</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={updatingAgent !== null}
+                  onPress={() => setEditingCountry(null)}
+                  style={[s.button, updatingAgent !== null && s.disabled]}
+                >
+                  <Text style={s.buttonText}>{d.cancel}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              disabled={updatingAgent !== null || submitting || transferringAgent !== null || lifecycleBlocked(agent.id)}
+              onPress={() => {
+                setDraftCountry(agent.country);
+                setEditingCountry(agent.id);
+                setNotice('');
+              }}
+              style={[s.button, s.lifecycleButton, (updatingAgent !== null || submitting || transferringAgent !== null || lifecycleBlocked(agent.id)) && s.disabled]}
+            >
+              <Text style={s.buttonText}>{countryText.edit}</Text>
+            </Pressable>
+          )}
           <View style={s.counts}>
             <View style={s.countCard}>
               <Text style={s.muted}>{wallet.available}</Text>
@@ -239,6 +324,7 @@ export function CommercialAgents({ accountId }: { accountId: string }) {
       {result.invitations.map(invitation => <View key={invitation.id} style={s.agentCard}>
         <Text style={s.name}>{invitation.display_name}</Text>
         <Text style={s.muted}>{invitation.recipient_email}</Text>
+        <Text style={s.muted}>{invitation.country} · {invitation.operating_currency}</Text>
         <Text style={s.muted}>{d.invitation}: {invitation.delivery_status === 'sent' ? d.invited : invitation.delivery_status === 'sending' ? d.sending : invitation.delivery_status === 'unknown' ? d.deliveryUnknown : d.deliveryFailed}</Text>
         <Text style={s.muted}>{d.expires}: {new Date(invitation.expires_at).toLocaleDateString(locale)}</Text>
       </View>)}
