@@ -23,6 +23,7 @@ export type CommercialAccount = {
   status: 'active';
   currency: string;
   membership_role: CommercialMembershipRole;
+  agent_display_name?: string;
 };
 
 export function createRegistrationRequestId(): string {
@@ -97,7 +98,7 @@ export async function getCommercialAccounts():
   const { data: memberships, error: membershipError } =
     await supabase
       .from('commercial_memberships')
-      .select('account_id, role')
+      .select('id, account_id, role')
       .eq('user_id', session.user.id)
       .eq('status', 'active');
 
@@ -116,6 +117,28 @@ export async function getCommercialAccounts():
     }
   }
 
+  const agentNames = new Map<string, string>();
+
+  const agentMemberships = (memberships ?? []).filter(
+    membership => membership.role === 'agent'
+  );
+
+  if (agentMemberships.length > 0) {
+    const { data: agents, error: agentError } = await supabase
+      .from('commercial_agents')
+      .select('membership_id, display_name')
+      .in('membership_id', agentMemberships.map(m => m.id))
+      .eq('status', 'active');
+
+    if (agentError) {
+      throw new Error('COMMERCIAL_AGENT_IDENTITY_UNAVAILABLE');
+    }
+
+    for (const agent of agents ?? []) {
+      agentNames.set(agent.membership_id, agent.display_name);
+    }
+  }
+
   return (data ?? []).flatMap((account) => {
     const role = roles.get(account.id);
 
@@ -124,6 +147,11 @@ export async function getCommercialAccounts():
     return [{
       ...account,
       membership_role: role,
+      agent_display_name: role === 'agent'
+        ? agentNames.get(
+            agentMemberships.find(m => m.account_id === account.id)?.id ?? ''
+          )
+        : undefined,
     } as CommercialAccount];
   });
 }

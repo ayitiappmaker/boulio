@@ -53,8 +53,8 @@ export default function BusinessInviteScreen() {
       {!checking && token && result !== 'pending' && <>
         <Text style={s.text}>{d.intro}</Text>
         {!signedIn ? <View style={s.actions}>
-          <Pressable accessibilityRole="button" onPress={() => router.push('/business/login')} style={s.button}><Text style={s.buttonText}>{d.signIn}</Text></Pressable>
-          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/business/login', params: { mode: 'signUp' } })} style={s.button}><Text style={s.buttonText}>{d.create}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/business/login', params: { invitation: '1' } })} style={s.button}><Text style={s.buttonText}>{d.signIn}</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/business/login', params: { invitation: '1', mode: 'signUp' } })} style={s.button}><Text style={s.buttonText}>{d.create}</Text></Pressable>
         </View> : <Pressable accessibilityRole="button" disabled={submitting} onPress={() => void accept()} style={s.button}><Text style={s.buttonText}>{result === 'error' ? d.retry : d.accept}</Text></Pressable>}
         {result === 'error' && <Text accessibilityRole="alert" style={s.error}>{d.error}</Text>}
       </>}

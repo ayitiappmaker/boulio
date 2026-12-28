@@ -617,14 +617,21 @@ export function BusinessDashboard({
         ]}>
           <View style={s.identity}>
             <Text style={s.businessName}>
-              {account.business_name}
+              {account.agent_display_name || account.business_name}
             </Text>
 
             <Text style={s.muted}>
-              {account.account_type === 'retailer'
-                ? copy.reseller
-                : copy.operator}
+              {account.membership_role === 'agent'
+                ? copy.agentRole
+                : account.account_type === 'retailer'
+                  ? copy.reseller
+                  : copy.operator}
             </Text>
+            {account.membership_role === 'agent' && (
+              <Text style={s.muted}>
+                {account.business_name}
+              </Text>
+            )}
           </View>
 
           <View style={[
@@ -787,7 +794,7 @@ export function BusinessDashboard({
             <>
           <View style={s.heading}>
             <Text style={s.title}>
-              {d.welcome}, {account.business_name}
+              {d.welcome}, {account.agent_display_name || account.business_name}
             </Text>
 
             <Text style={s.muted}>
