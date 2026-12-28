@@ -66,6 +66,7 @@ const businessErrors: Record<string, number> = {
   OUTSTANDING_BUSINESS_DEFICIT: 409,
   TRANSACTION_IDEMPOTENCY_CONFLICT: 409,
   COMMERCIAL_UNRESOLVED_SALE_EXISTS: 409,
+  COMMERCIAL_DUPLICATE_PENDING_PURCHASE: 409,
   COMMERCIAL_SALES_NOT_ENABLED: 503,
 };
 
@@ -177,6 +178,18 @@ Deno.serve(async (request) => {
         ) {
           throw new RpcError(
             "COMMERCIAL_UNRESOLVED_SALE_EXISTS",
+          );
+        }
+
+        if (
+          failure?.code === "23505" &&
+          typeof failure?.message === "string" &&
+          failure.message.includes(
+            '"commercial_one_pending_purchase_per_wallet"'
+          )
+        ) {
+          throw new RpcError(
+            "COMMERCIAL_DUPLICATE_PENDING_PURCHASE",
           );
         }
 

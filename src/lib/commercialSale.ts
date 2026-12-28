@@ -112,6 +112,116 @@ export async function loadPendingSale(
   return request;
 }
 
+function recoveryStorageKey(
+  userId: string,
+  accountId: string
+): string {
+  return `${storageKey(userId, accountId)}:recovery`;
+}
+
+async function loadDeferredSales(
+  userId: string,
+  accountId: string
+): Promise<CommercialSaleRequest[]> {
+  const raw = await AsyncStorage.getItem(
+    recoveryStorageKey(userId, accountId)
+  );
+
+  if (raw === null) return [];
+
+  const requests: unknown = JSON.parse(raw);
+
+  if (
+    !Array.isArray(requests) ||
+    !requests.every(
+      request =>
+        validateSaleRequest(request) &&
+        request.account_id === accountId
+    )
+  ) {
+    throw new Error('INVALID_RECOVERY_STORAGE');
+  }
+
+  return requests as CommercialSaleRequest[];
+}
+
+export async function deferUnconfirmedSale(
+  userId: string,
+  request: CommercialSaleRequest
+): Promise<void> {
+  const session = await getCurrentSession();
+
+  if (!session || session.user.id !== userId) {
+    throw new Error('AUTHENTICATION_REQUIRED');
+  }
+
+  const key = storageKey(userId, request.account_id);
+
+  if (activeSubmissions.has(key)) {
+    throw new Error('OUTSTANDING_SALE_EXISTS');
+  }
+
+  activeSubmissions.add(key);
+
+  try {
+    const existing = await loadPendingSale(
+      userId, request.account_id
+    );
+
+    if (
+      !existing ||
+      JSON.stringify(existing) !== JSON.stringify(request)
+    ) {
+      throw new Error('SALE_STORAGE_CONFLICT');
+    }
+
+    const deferred = await loadDeferredSales(
+      userId, request.account_id
+    );
+
+    const previous = deferred.find(
+      item => item.request_id === request.request_id
+    );
+
+    if (
+      previous &&
+      JSON.stringify(previous) !== JSON.stringify(request)
+    ) {
+      throw new Error('SALE_STORAGE_CONFLICT');
+    }
+
+    if (!previous) deferred.push(request);
+
+    const recoveryKey = recoveryStorageKey(
+      userId, request.account_id
+    );
+
+    const serialized = JSON.stringify(deferred);
+
+    await AsyncStorage.setItem(recoveryKey, serialized);
+
+    if (
+      await AsyncStorage.getItem(recoveryKey) !== serialized
+    ) {
+      throw new Error('SALE_PERSISTENCE_UNCONFIRMED');
+    }
+
+    if (
+      await AsyncStorage.getItem(key) !== JSON.stringify(request)
+    ) {
+      throw new Error('SALE_STORAGE_CONFLICT');
+    }
+
+    await AsyncStorage.removeItem(key);
+
+    if (await AsyncStorage.getItem(key) !== null) {
+      throw new Error('SALE_STORAGE_CONFLICT');
+    }
+  } finally {
+    activeSubmissions.delete(key);
+  }
+}
+
 export async function persistPendingSale(
   userId: string,
   request: CommercialSaleRequest
@@ -168,6 +278,23 @@ async function executeCommercialSaleInternal(
     throw new Error('OUTSTANDING_SALE_EXISTS');
   }
 
+  const deferred = await loadDeferredSales(
+    userId, request.account_id
+  );
+
+  if (
+    deferred.some(
+      item =>
+        item.request_id === request.request_id ||
+        (
+          item.recipient_phone === request.recipient_phone &&
+          item.product_id === request.product_id
+        )
+    )
+  ) {
+    throw new Error('COMMERCIAL_DUPLICATE_PENDING_PURCHASE');
+  }
+
   await persistPendingSale(userId, request);
 
   const { data, error } = await supabase.functions.invoke(
@@ -187,21 +314,29 @@ async function executeCommercialSaleInternal(
 
     if (
       response instanceof Response &&
-      response.status === 503
+      (response.status === 503 || response.status === 409)
     ) {
-      let disabled = false;
+      let rejectionCode: string | null = null;
 
       try {
         const body = await response.clone().json();
 
-        disabled =
+        if (
           body?.ok === false &&
-          body?.code === 'COMMERCIAL_SALES_NOT_ENABLED';
+          (
+            (response.status === 503 &&
+              body?.code === 'COMMERCIAL_SALES_NOT_ENABLED') ||
+            (response.status === 409 &&
+              body?.code === 'COMMERCIAL_DUPLICATE_PENDING_PURCHASE')
+          )
+        ) {
+          rejectionCode = body.code;
+        }
       } catch {
         // Unknown response: preserve the pending request.
       }
 
-      if (disabled) {
+      if (rejectionCode) {
         // This attempt started without an outstanding request.
         // The backend explicitly rejected it before execution.
         const existing = await loadPendingSale(
@@ -224,7 +359,7 @@ async function executeCommercialSaleInternal(
           throw new Error('SALE_STORAGE_CONFLICT');
         }
 
-        throw new Error('COMMERCIAL_SALES_NOT_ENABLED');
+        throw new Error(rejectionCode);
       }
     }
 
@@ -332,6 +467,7 @@ export type CommercialRecoveredSale = CommercialSaleResult & {
   request_id: string;
   product_id: string;
   product_name: string;
+  recipient_phone: string;
   carrier: 'Digicel' | 'Natcom';
   product_type: 'airtime' | 'data';
   recipient_benefits: unknown[];
@@ -363,6 +499,8 @@ function validateRecoveredSale(
     typeof r.product_id !== 'string' ||
     !UUID.test(r.product_id) ||
     typeof r.product_name !== 'string' ||
+    typeof r.recipient_phone !== 'string' ||
+    !/^\+509[0-9]{8}$/.test(r.recipient_phone) ||
     !['Digicel', 'Natcom'].includes(r.carrier) ||
     !['airtime', 'data'].includes(r.product_type) ||
     !Array.isArray(r.recipient_benefits) ||
@@ -468,6 +606,7 @@ export async function restoreCommercialSale(
   if (localRequest && localResult) {
     if (
       localResult.product_id !== localRequest.product_id ||
+      localResult.recipient_phone !== localRequest.recipient_phone ||
       localResult.carrier !== localRequest.confirmed_carrier ||
       (
         localResult.purchase_cents !== null &&
@@ -482,25 +621,10 @@ export async function restoreCommercialSale(
     }
   }
 
-  const serverPending = await getPendingServerSale(accountId);
-
-  if (
-    localRequest &&
-    serverPending &&
-    serverPending.request_id !== localRequest.request_id &&
-    (!localResult || localResult.reconciliation_required)
-  ) {
-    throw new Error('SALE_RECOVERY_REQUEST_CONFLICT');
-  }
-
   return {
     localRequest,
-    recoveredSale: serverPending ?? localResult,
-    outstanding: Boolean(
-      (localRequest && !localResult) ||
-      serverPending ||
-      localResult?.reconciliation_required
-    ),
+    recoveredSale: localResult,
+    outstanding: Boolean(localRequest && !localResult),
   };
 }
 
@@ -521,8 +645,8 @@ export async function acknowledgeRecoveredSale(
 
   if (
     !result ||
-    result.reconciliation_required ||
     result.product_id !== request.product_id ||
+    result.recipient_phone !== request.recipient_phone ||
     result.carrier !== request.confirmed_carrier ||
     (
       result.purchase_cents !== null &&
@@ -534,7 +658,21 @@ export async function acknowledgeRecoveredSale(
     throw new Error('SALE_RECOVERY_UNCONFIRMED');
   }
 
-  await clearTerminalSale(userId, request, result);
+  const existing = await loadPendingSale(
+    userId,
+    request.account_id
+  );
+
+  if (
+    !existing ||
+    JSON.stringify(existing) !== JSON.stringify(request)
+  ) {
+    throw new Error('SALE_STORAGE_CONFLICT');
+  }
+
+  await AsyncStorage.removeItem(
+    storageKey(userId, request.account_id)
+  );
 
   if (await loadPendingSale(userId, request.account_id)) {
     throw new Error('SALE_STORAGE_CONFLICT');

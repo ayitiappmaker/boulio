@@ -17,6 +17,7 @@ import {
   loadPendingSale,
   restoreCommercialSale,
   acknowledgeRecoveredSale,
+  deferUnconfirmedSale,
   type CommercialRecoveredSale,
   usdToCents,
   type CommercialSaleRequest,
@@ -152,7 +153,7 @@ function SellWorkspace({
     useState<CommercialSaleResult | null>(null);
 
   const [saleError, setSaleError] =
-    useState<'disabled' | 'uncertain' | null>(null);
+    useState<'disabled' | 'duplicate' | 'uncertain' | null>(null);
 
   const [submittedSale, setSubmittedSale] =
     useState<CommercialSaleRequest | null>(null);
@@ -451,7 +452,14 @@ function SellWorkspace({
         error instanceof Error &&
         error.message === 'COMMERCIAL_SALES_NOT_ENABLED';
 
-      setSaleError(disabled ? 'disabled' : 'uncertain');
+      const duplicate =
+        error instanceof Error &&
+        error.message === 'COMMERCIAL_DUPLICATE_PENDING_PURCHASE';
+
+      setSaleError(
+        disabled ? 'disabled' :
+        duplicate ? 'duplicate' : 'uncertain'
+      );
 
       try {
         const outstanding = await loadPendingSale(
@@ -459,7 +467,7 @@ function SellWorkspace({
           account.id
         );
 
-        if (disabled && !outstanding) {
+        if ((disabled || duplicate) && !outstanding) {
           // Verified rejection before execution.
           setPendingSale(null);
           setConfirmed(false);
@@ -490,8 +498,7 @@ function SellWorkspace({
       submissionLock.current ||
       storageError ||
       !storageReady ||
-      !saleResult ||
-      saleResult.reconciliation_required ||
+      (!saleResult && !pendingSale) ||
       !saleUserId
     ) {
       return;
@@ -502,10 +509,17 @@ function SellWorkspace({
 
     try {
       if (pendingSale) {
-        await acknowledgeRecoveredSale(
-          saleUserId,
-          pendingSale
-        );
+        if (saleResult) {
+          await acknowledgeRecoveredSale(
+            saleUserId,
+            pendingSale
+          );
+        } else {
+          await deferUnconfirmedSale(
+            saleUserId,
+            pendingSale
+          );
+        }
       }
 
       setPendingSale(null);
@@ -928,7 +942,9 @@ function SellWorkspace({
                     ? t.saleFailed
                     : saleError === 'disabled'
                       ? t.salesDisabled
-                      : t.salePending}
+                      : saleError === 'duplicate'
+                        ? t.duplicatePendingPurchase
+                        : t.salePending}
               </Text>
 
               {(saleResult
@@ -1066,7 +1082,7 @@ function SellWorkspace({
               )}
             </View>
 
-            {saleError === 'disabled' &&
+            {(saleError === 'disabled' || saleError === 'duplicate') &&
               !pendingSale &&
               !storageError && (
                 <Pressable
@@ -1084,8 +1100,7 @@ function SellWorkspace({
                 </Pressable>
               )}
 
-            {saleResult &&
-              !saleResult.reconciliation_required &&
+            {(saleResult || pendingSale) &&
               storageReady &&
               !storageError && (
                 <Pressable

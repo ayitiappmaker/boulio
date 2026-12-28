@@ -665,6 +665,8 @@ export function BusinessDashboard({
   const compact = width < 800;
   const wideCharts = width >= 1200;
   const owner = account.membership_role === 'owner';
+  const agent = account.membership_role === 'agent';
+  const canViewReport = owner || agent;
 
   const operatorOwner =
     owner && account.account_type === 'operator';
@@ -704,21 +706,29 @@ export function BusinessDashboard({
       ? agentCount.value
       : null;
 
-  const [report, setReport] =
-    useState<CommercialDashboardReport | null>(null);
+  const reportScope = JSON.stringify([
+    account.id,
+    account.membership_role,
+    account.agent_id ?? null,
+  ]);
+  const [report, setReport] = useState<{
+    scope: string;
+    data: CommercialDashboardReport;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
     setReport(null);
 
-    if (owner && activeSection === 'overview') {
+    if (canViewReport && activeSection === 'overview') {
       void getCommercialDashboardReport(
         account.id,
         range.start,
         range.end,
+        agent ? 'agent' : 'owner',
       )
         .then(value => {
-          if (active) setReport(value);
+          if (active) setReport({ scope: reportScope, data: value });
         })
         .catch(() => {
           if (active) setReport(null);
@@ -728,11 +738,13 @@ export function BusinessDashboard({
     return () => {
       active = false;
     };
-  }, [account.id, owner, activeSection, range.start, range.end]);
+  }, [account.id, reportScope, canViewReport, agent, activeSection, range.start, range.end]);
 
   const currentReport =
-    owner && report?.account_id === account.id
-      ? report
+    canViewReport &&
+    report?.scope === reportScope &&
+    report.data.account_id === account.id
+      ? report.data
       : null;
 
   const salesSeries = currentReport?.sales_series ?? [];
