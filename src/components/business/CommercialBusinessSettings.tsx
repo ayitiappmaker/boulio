@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLanguage } from '@/lib/i18n';
+import { CommercialStoreSettings } from './CommercialStoreSettings';
 import { CommercialOwnerPricing } from './CommercialOwnerPricing';
 import { CommercialAgentWholesalePricing } from './CommercialAgentWholesalePricing';
 import { CommercialAgentRetailPricing } from './CommercialAgentRetailPricing';
@@ -22,7 +23,7 @@ const translations = {
 export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: string; onSaved: (businessName: string) => void }) {
   const language = useLanguage();
   const d = translations[language as keyof typeof translations] ?? translations.ht;
-  const [section, setSection] = useState<'general' | 'pricing' | 'agentWholesale' | 'agentRetail' | 'exchangeRates'>('general');
+  const [section, setSection] = useState<'general' | 'pricing' | 'agentWholesale' | 'agentRetail' | 'exchangeRates' | 'store'>('general');
   const [profile, setProfile] = useState<CommercialBusinessProfile | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -70,11 +71,11 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
   };
 
   const sectionLabels = {
-    en: { general: 'General', pricing: 'Pricing & Profit', agentWholesale: 'Agent Wholesale', agentRetail: 'Agent Retail', exchangeRates: 'Exchange Rates' },
-    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi', agentWholesale: 'Pri an gwo pou ajan', agentRetail: 'Pri vant ajan', exchangeRates: 'To echanj' },
-    fr: { general: 'Général', pricing: 'Prix et bénéfices', agentWholesale: 'Prix de gros agents', agentRetail: 'Prix de vente agents', exchangeRates: 'Taux de change' },
-    es: { general: 'General', pricing: 'Precios y ganancias', agentWholesale: 'Precios mayoristas', agentRetail: 'Precios de venta', exchangeRates: 'Tipos de cambio' },
-    pt: { general: 'Geral', pricing: 'Preços e lucros', agentWholesale: 'Preços de atacado', agentRetail: 'Preços de venda', exchangeRates: 'Taxas de câmbio' }
+    en: { general: 'General', pricing: 'Pricing & Profit', agentWholesale: 'Agent Wholesale', agentRetail: 'Agent Retail', exchangeRates: 'Exchange Rates', store: 'Store' },
+    ht: { general: 'Jeneral', pricing: 'Pri ak pwofi', agentWholesale: 'Pri an gwo pou ajan', agentRetail: 'Pri vant ajan', exchangeRates: 'To echanj', store: 'Boutik' },
+    fr: { general: 'Général', pricing: 'Prix et bénéfices', agentWholesale: 'Prix de gros agents', agentRetail: 'Prix de vente agents', exchangeRates: 'Taux de change', store: 'Boutique' },
+    es: { general: 'General', pricing: 'Precios y ganancias', agentWholesale: 'Precios mayoristas', agentRetail: 'Precios de venta', exchangeRates: 'Tipos de cambio', store: 'Tienda' },
+    pt: { general: 'Geral', pricing: 'Preços e lucros', agentWholesale: 'Preços de atacado', agentRetail: 'Preços de venda', exchangeRates: 'Taxas de câmbio', store: 'Loja' }
   };
 
   const labels = sectionLabels[
@@ -85,10 +86,10 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
     <Text style={styles.title}>{d.title}</Text>
 
     <View style={styles.tabs}>
-      {(['general', 'pricing', 'agentWholesale', 'agentRetail', 'exchangeRates'] as const)
+      {(['general', 'pricing', 'agentWholesale', 'agentRetail', 'exchangeRates', 'store'] as const)
         .filter(item =>
-          (item !== 'exchangeRates' && item !== 'agentWholesale' && item !== 'agentRetail') ||
-          profile?.account_type === 'operator'
+          (item !== 'store' && item !== 'exchangeRates' && item !== 'agentWholesale' && item !== 'agentRetail') ||
+          profile?.account_type === 'operator' && (item !== 'store' || Platform.OS === 'web')
         )
         .map(item => (
         <Pressable
@@ -112,7 +113,9 @@ export function CommercialBusinessSettings({ accountId, onSaved }: { accountId: 
       ))}
     </View>
 
-    {section === 'exchangeRates' && profile?.account_type === 'operator' ? (
+    {section === 'store' && Platform.OS === 'web' && profile?.account_type === 'operator' ? (
+      <CommercialStoreSettings accountId={accountId} businessName={profile.business_name} />
+    ) : section === 'exchangeRates' && profile?.account_type === 'operator' ? (
       <CommercialExchangeRates key={accountId} accountId={accountId} />
     ) : section === 'agentWholesale' && profile?.account_type === 'operator' ? (
       <CommercialAgentWholesalePricing key={accountId} accountId={accountId} />
