@@ -3,6 +3,7 @@ export function getWebRouteRedirect(pathname: string): string | null {
 
   if (
     path === '/business' ||
+    /^\/store\/[^/]+$/.test(path) ||
     path.startsWith('/business/') ||
     path === '/auth/callback' ||
     path.startsWith('/admin/') ||

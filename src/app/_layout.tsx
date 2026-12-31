@@ -33,6 +33,8 @@ import {
   Outfit_700Bold,
 } from '@expo-google-fonts/outfit';
 
+import Storefront from './store/[slug]';
+import { storeSlugFromHostname } from '@/lib/commercialStore';
 import { AppStripeProvider } from '@/components/AppStripeProvider';
 import { BrandLogo } from '@/components/BrandLogo';
 import { SymbolView } from 'expo-symbols';
@@ -66,7 +68,7 @@ export default function RootLayout() {
   const router = useRouter();
   const pathname = usePathname();
   const navigationState = useRootNavigationState();
-  const webRedirect = Platform.OS === 'web'
+  const webRedirect = Platform.OS === 'web' && !(typeof window !== 'undefined' && storeSlugFromHostname(window.location.hostname))
     ? getWebRouteRedirect(pathname)
     : null;
   const communityAccess = useCommunityAccess();
@@ -213,6 +215,8 @@ export default function RootLayout() {
     ...ApplicationText.defaultProps,
     style: [inheritedTextStyle, { fontFamily: fontsLoaded ? Fonts.regular : Fonts.fallback }],
   };
+
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && storeSlugFromHostname(window.location.hostname)) return <Storefront />;
 
   return (
     <AppStripeProvider>
@@ -442,6 +446,7 @@ export default function RootLayout() {
               ),
             }}
           />
+          <Tabs.Screen name="store/[slug]" options={{ href: null }} />
           <Tabs.Screen name="admin/fulfillment" options={{ href: null }} />
           <Tabs.Screen name="checkout-success" options={{ href: null }} />
           <Tabs.Screen name="notifications" options={{ href: null }} />
