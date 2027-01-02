@@ -137,7 +137,71 @@ def map_product(raw, fetched_at):
 
     if raw.get("type") == "RANGED_VALUE_RECHARGE":
         valid_ranged_product(raw)
-        return None, "ranged recharge requires amount-aware pricing and execution"
+
+        allowed = {"Digicel": 42439, "Natcom": 11213}
+
+        if product_id != allowed.get(carrier) or subservice["id"] != 11:
+            return None, "unsupported ranged airtime product"
+
+        name = raw.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("missing ranged product name")
+
+        benefits = raw["benefits"]
+
+        if len(benefits) != 1 or (
+            benefits[0].get("type") != "CREDITS"
+            or benefits[0].get("unit") != "HTG"
+            or benefits[0].get("unit_type") != "CURRENCY"
+        ):
+            raise ValueError("invalid ranged HTG airtime benefit")
+
+        for key in ("base", "total_excluding_tax", "total_including_tax"):
+            valid_range(benefits[0]["amount"].get(key), key)
+
+        wholesale = raw["prices"]["wholesale"]
+        retail = raw["prices"].get("retail")
+        source = raw["source"]["amount"]
+
+        if not isinstance(retail, dict) or (
+            retail.get("unit") != "USD"
+            or retail.get("unit_type") != "CURRENCY"
+        ):
+            raise ValueError("ranged retail currency is not USD")
+
+        valid_range(retail.get("amount"), "ranged retail price")
+
+        digest = hashlib.sha256(
+            json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+        return {
+            "supplier_product_id": str(product_id),
+            "carrier": carrier,
+            "product_type": "airtime",
+            "product_name": name.strip(),
+            "fulfillment_mode": "ranged_source_amount",
+            "source_min_usd": str(source["min"]),
+            "source_max_usd": str(source["max"]),
+            "wholesale_min_usd": money(
+                wholesale["amount"]["min"], "wholesale minimum"
+            ),
+            "wholesale_max_usd": money(
+                wholesale["amount"]["max"], "wholesale maximum"
+            ),
+            "retail_min_usd": money(
+                retail["amount"]["min"], "retail minimum"
+            ),
+            "retail_max_usd": money(
+                retail["amount"]["max"], "retail maximum"
+            ),
+            "supplier_fee_usd": money(
+                wholesale["fee"], "supplier fee", allow_zero=True
+            ),
+            "recipient_benefits": benefits,
+            "source_fetched_at": fetched_at,
+            "verification_reference": f"dtone:production:sha256:{digest}",
+        }, None
     if raw.get("type") != "FIXED_VALUE_RECHARGE":
         return None, "unsupported DT One product type"
 
@@ -301,6 +365,132 @@ COMMIT;
 """
 
 
+
+def ranged_import_sql(rows):
+    expected = {("Digicel", "42439"), ("Natcom", "11213")}
+    identities = {
+        (row["carrier"], row["supplier_product_id"])
+        for row in rows
+    }
+
+    if len(rows) != 2 or identities != expected or any(
+        row.get("fulfillment_mode") != "ranged_source_amount"
+        for row in rows
+    ):
+        raise ValueError("Invalid ranged-only import selection")
+
+    payload = json.dumps(rows, separators=(",", ":")).encode().hex()
+
+    return f"""BEGIN;
+
+DO $$ BEGIN
+    IF current_database() = 'boulio_sandbox' THEN
+        RAISE EXCEPTION 'PRODUCTION_CATALOG_IMPORT_BLOCKED';
+    END IF;
+END $$;
+
+CREATE TEMP TABLE ranged_catalog_stage ON COMMIT DROP AS
+SELECT *
+FROM jsonb_to_recordset(
+    convert_from(decode('{payload}', 'hex'), 'UTF8')::jsonb
+) AS x(
+    supplier_product_id text,
+    carrier text,
+    product_name text,
+    source_min_usd numeric,
+    source_max_usd numeric,
+    wholesale_min_usd numeric,
+    wholesale_max_usd numeric,
+    retail_min_usd numeric,
+    retail_max_usd numeric,
+    supplier_fee_usd numeric,
+    recipient_benefits jsonb,
+    source_fetched_at timestamptz,
+    verification_reference text
+);
+
+INSERT INTO public.commercial_supplier_ranged_products AS p (
+    supplier,
+    supplier_environment,
+    supplier_product_id,
+    country_code,
+    carrier,
+    product_name,
+    source_min_usd,
+    source_max_usd,
+    wholesale_min_usd,
+    wholesale_max_usd,
+    retail_min_usd,
+    retail_max_usd,
+    supplier_fee_usd,
+    recipient_benefits,
+    active,
+    source_fetched_at,
+    verified_at,
+    verification_reference
+)
+SELECT
+    'dtone',
+    'production',
+    supplier_product_id,
+    'HTI',
+    carrier,
+    product_name,
+    source_min_usd,
+    source_max_usd,
+    wholesale_min_usd,
+    wholesale_max_usd,
+    retail_min_usd,
+    retail_max_usd,
+    supplier_fee_usd,
+    recipient_benefits,
+    false,
+    source_fetched_at,
+    source_fetched_at,
+    verification_reference
+FROM ranged_catalog_stage
+ON CONFLICT (
+    supplier,
+    supplier_environment,
+    supplier_product_id
+)
+DO UPDATE SET
+    carrier = EXCLUDED.carrier,
+    product_name = EXCLUDED.product_name,
+    source_min_usd = EXCLUDED.source_min_usd,
+    source_max_usd = EXCLUDED.source_max_usd,
+    wholesale_min_usd = EXCLUDED.wholesale_min_usd,
+    wholesale_max_usd = EXCLUDED.wholesale_max_usd,
+    retail_min_usd = EXCLUDED.retail_min_usd,
+    retail_max_usd = EXCLUDED.retail_max_usd,
+    supplier_fee_usd = EXCLUDED.supplier_fee_usd,
+    recipient_benefits = EXCLUDED.recipient_benefits,
+    active = false,
+    source_fetched_at = EXCLUDED.source_fetched_at,
+    verified_at = EXCLUDED.verified_at,
+    verification_reference = EXCLUDED.verification_reference,
+    updated_at = now()
+WHERE EXCLUDED.source_fetched_at >= p.source_fetched_at;
+
+DO $$ BEGIN
+    IF (
+        SELECT count(*)
+        FROM public.commercial_supplier_ranged_products AS p
+        JOIN ranged_catalog_stage AS s USING (supplier_product_id)
+        WHERE p.supplier = 'dtone'
+          AND p.supplier_environment = 'production'
+          AND p.active = false
+          AND p.verification_reference = s.verification_reference
+          AND p.source_fetched_at = s.source_fetched_at
+    ) <> 2 THEN
+        RAISE EXCEPTION 'RANGED_CATALOG_IMPORT_VERIFICATION_FAILED';
+    END IF;
+END $$;
+
+COMMIT;
+"""
+
+
 def deployment_config():
     deploy = Path(__file__).resolve().parents[1] / "deploy" / "self-hosted"
     env_file = deploy / ".env"
@@ -321,6 +511,11 @@ def deployment_config():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="write inactive verified rows after dry-run review")
+    parser.add_argument(
+        "--ranged-only",
+        action="store_true",
+        help="import only inactive ranged airtime products",
+    )
     parser.add_argument("--expected-digicel", type=int, default=36)
     parser.add_argument("--expected-natcom", type=int, default=35)
     args = parser.parse_args()
@@ -336,26 +531,49 @@ def main():
     fetched_at = datetime.now(timezone.utc).isoformat()
     products = retrieve_catalog(PRODUCTION_BASE, username, password)
     supported, unsupported, invalid, counts = plan_import(products, fetched_at)
+    ranged = [
+        row for row in supported
+        if row.get("fulfillment_mode") == "ranged_source_amount"
+    ]
+    fixed = [
+        row for row in supported
+        if row.get("fulfillment_mode") != "ranged_source_amount"
+    ]
+    selected = ranged if args.ranged_only else fixed
+
     report = {
         "retrieved": len(products), "target_counts": counts,
-        "supported_inactive": len(supported), "unsupported": unsupported,
+        "fixed_supported": len(fixed),
+        "ranged_supported": len(ranged),
+        "mode": "ranged-only" if args.ranged_only else "fixed-only",
+        "supported_inactive": len(selected), "unsupported": unsupported,
         "invalid": invalid, "applied": False,
     }
     print(json.dumps(report, indent=2))
     if invalid or counts != {"Digicel": args.expected_digicel, "Natcom": args.expected_natcom}:
         raise SystemExit("Catalog validation failed; no import applied")
+    if args.ranged_only:
+        if len(ranged) != 2 or {
+            (row["carrier"], row["supplier_product_id"])
+            for row in ranged
+        } != {("Digicel", "42439"), ("Natcom", "11213")}:
+            raise SystemExit("Expected ranged products missing; no import applied")
+
     if not args.apply:
         return
-    if not supported:
+
+    if not selected:
         raise SystemExit("No supported products; no import applied")
+
+    sql = ranged_import_sql(selected) if args.ranged_only else import_sql(selected)
     command = base_command + ["exec", "-T",
                "db", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
                "-d", database.get("POSTGRES_DB", "postgres")]
-    result = subprocess.run(command, input=import_sql(supported), text=True,
+    result = subprocess.run(command, input=sql, text=True,
                             capture_output=True, cwd=deploy, check=False)
     if result.returncode:
         raise SystemExit(f"Catalog database import failed: {result.stderr[-500:]}")
-    print(json.dumps({"applied_inactive_verified": len(supported)}))
+    print(json.dumps({"applied_inactive_verified": len(selected)}))
 
 
 if __name__ == "__main__":
