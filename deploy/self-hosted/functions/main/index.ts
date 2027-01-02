@@ -73,6 +73,15 @@ const FUNCTION_ENV_ALLOWLIST: Record<string, readonly string[]> = {
     'DTONE_TRANSACTIONS_PATH',
     'DTONE_TRANSACTION_LOOKUP_PATH',
   ],
+  'commercial-ranged-sale': [
+    ...COMMON_FUNCTION_ENV,
+    'COMMERCIAL_SANDBOX_SALES_ENABLED',
+    'DTONE_API_BASE_URL',
+    'DTONE_API_USERNAME',
+    'DTONE_API_PASSWORD',
+    'DTONE_TRANSACTIONS_PATH',
+    'DTONE_TRANSACTION_LOOKUP_PATH',
+  ],
   'commercial-reconcile-sale': [
     ...COMMON_FUNCTION_ENV,
     'COMMERCIAL_SANDBOX_RECOVERY_ENABLED',
