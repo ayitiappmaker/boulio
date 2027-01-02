@@ -32,6 +32,47 @@ def fixed_product(product_id, operator):
     }
 
 
+
+def ranged_product(carrier):
+    product_id, operator, minimum, maximum = {
+        "Digicel": (42439, "Digicel Haiti", 83, 7300),
+        "Natcom": (11213, "Natcom Haiti", 30, 7000),
+    }[carrier]
+
+    product = fixed_product(product_id, operator)
+    product["type"] = "RANGED_VALUE_RECHARGE"
+    product["name"] = "Open_Range"
+    product["service"]["subservice"]["id"] = 11
+
+    product["source"]["amount"] = {
+        "min": 0.583587014435823,
+        "max": 51.32753259495792,
+    }
+
+    product["prices"]["wholesale"]["amount"] = {
+        "min": 0.59, "max": 51.33,
+    }
+    product["prices"]["wholesale"]["fee"] = 0
+
+    product["prices"]["retail"]["amount"] = {
+        "min": 0.66, "max": 57.04,
+    }
+
+    product["benefits"] = [{
+        "type": "CREDITS",
+        "unit": "HTG",
+        "unit_type": "CURRENCY",
+        "amount": {
+            "base": {"min": minimum, "max": maximum},
+            "promotion_bonus": {"min": 0, "max": 0},
+            "total_excluding_tax": {"min": minimum, "max": maximum},
+            "total_including_tax": {"min": minimum, "max": maximum},
+        },
+    }]
+
+    return product
+
+
 class MockResponse(io.BytesIO):
     def __init__(self, rows, total):
         super().__init__(json.dumps(rows).encode())
@@ -84,6 +125,83 @@ class CatalogImportTests(unittest.TestCase):
         self.assertIn("ranged", unsupported[0]["reason"])
         self.assertEqual(rejected[0]["id"], 100)
         self.assertIn("currency", rejected[0]["reason"])
+
+
+    def test_supported_ranged_airtime_products(self):
+        rows, unsupported, invalid, counts = catalog.plan_import(
+            [ranged_product("Digicel"), ranged_product("Natcom")],
+            "2027-01-02T00:00:00+00:00",
+        )
+
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((unsupported, invalid), ([], []))
+        self.assertEqual(counts, {"Digicel": 1, "Natcom": 1})
+        self.assertEqual(
+            rows[0]["source_max_usd"], "51.32753259495792"
+        )
+        self.assertEqual(rows[0]["wholesale_max_usd"], "51.33")
+        self.assertEqual(
+            rows[0]["fulfillment_mode"], "ranged_source_amount"
+        )
+        self.assertEqual(
+            rows[0]["recipient_benefits"][0]["amount"]
+            ["total_including_tax"]["max"], 7300
+        )
+        self.assertNotIn("supplier_cost_usd", rows[0])
+
+    def test_invalid_ranged_metadata_rejected(self):
+        for field in ("source", "retail", "benefit", "range"):
+            with self.subTest(field=field):
+                product = ranged_product("Digicel")
+
+                if field == "source":
+                    product["source"]["unit"] = "HTG"
+                elif field == "retail":
+                    product["prices"]["retail"]["unit"] = "HTG"
+                elif field == "benefit":
+                    product["benefits"][0]["unit"] = "USD"
+                else:
+                    product["source"]["amount"]["max"] = 0
+
+                rows, unsupported, invalid, _ = catalog.plan_import(
+                    [product], "2027-01-02T00:00:00+00:00"
+                )
+
+                self.assertEqual(rows, [])
+                self.assertEqual(unsupported, [])
+                self.assertEqual(len(invalid), 1)
+
+    def test_ranged_import_sql_isolated(self):
+        rows, _, _, _ = catalog.plan_import(
+            [ranged_product("Digicel"), ranged_product("Natcom")],
+            "2027-01-02T00:00:00+00:00",
+        )
+
+        sql = catalog.ranged_import_sql(rows)
+
+        self.assertIn(
+            "public.commercial_supplier_ranged_products", sql
+        )
+        self.assertNotIn(
+            "public.commercial_supplier_products", sql
+        )
+        self.assertIn("active = false", sql)
+        self.assertIn("PRODUCTION_CATALOG_IMPORT_BLOCKED", sql)
+        self.assertIn("RANGED_CATALOG_IMPORT_VERIFICATION_FAILED", sql)
+
+    def test_ranged_import_rejects_incomplete_or_mixed_selection(self):
+        rows, _, _, _ = catalog.plan_import(
+            [
+                ranged_product("Digicel"),
+                ranged_product("Natcom"),
+                fixed_product(123, "Digicel Haiti"),
+            ],
+            "2027-01-02T00:00:00+00:00",
+        )
+
+        for selection in ([], rows[:1], rows, [rows[0], rows[2]]):
+            with self.assertRaises(ValueError):
+                catalog.ranged_import_sql(selection)
 
     def test_duplicate_page_id_fails(self):
         product = fixed_product(1, "Digicel Haiti")
