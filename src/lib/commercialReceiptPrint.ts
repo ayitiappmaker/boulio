@@ -1,4 +1,7 @@
-import type { CommercialReceipt } from './commercialReceipt';
+import {
+  getCommercialReceiptProductLabel,
+  type CommercialReceipt,
+} from './commercialReceipt';
 
 export type ReceiptPaperWidth = 58 | 80;
 
@@ -41,7 +44,7 @@ export function printCommercialReceipt(
     [labels.reference, receipt.transaction_reference],
     [labels.date, new Date(receipt.completed_at).toLocaleString(locale)],
     [labels.operator, receipt.carrier],
-    [labels.product, receipt.product_name],
+    [labels.product, getCommercialReceiptProductLabel(receipt, locale)],
     [labels.recipient, receipt.recipient_phone],
     [labels.status, labels.completed],
   ];

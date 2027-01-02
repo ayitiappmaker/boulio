@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { getCommercialReceipt, type CommercialReceipt } from '@/lib/commercialReceipt';
+import {
+  getCommercialReceipt,
+  getCommercialReceiptProductLabel,
+  type CommercialReceipt,
+} from '@/lib/commercialReceipt';
 import { printCommercialReceipt, type ReceiptPaperWidth } from '@/lib/commercialReceiptPrint';
 import { useLanguage } from '@/lib/i18n';
 import { formatCommercialCredit } from '@/lib/commercialFunding';
@@ -143,7 +147,7 @@ export function CommercialTransactionHistory({ accountId }: { accountId: string 
                 [d.reference, String(receipt.transaction_reference)],
                 [d.date, new Date(receipt.completed_at).toLocaleString(locale)],
                 [d.operator, receipt.carrier],
-                [d.product, receipt.product_name],
+                [d.product, getCommercialReceiptProductLabel(receipt, locale)],
                 [d.recipient, receipt.recipient_phone],
                 [d.status, statusCopy[locale].completed],
               ] as [string, string][]).map(([label, value]) => (

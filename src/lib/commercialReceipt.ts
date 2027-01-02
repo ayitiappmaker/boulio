@@ -7,6 +7,7 @@ export type CommercialReceipt = {
   business_name: string;
   completed_at: string;
   product_name: string;
+  recipient_benefits?: unknown[] | null;
   carrier: string;
   recipient_phone: string;
   selling_cents: number;
@@ -47,4 +48,50 @@ export async function getCommercialReceipt(
   }
 
   return data as CommercialReceipt;
+}
+
+
+export function getCommercialReceiptProductLabel(
+  receipt: Pick<CommercialReceipt, 'product_name' | 'recipient_benefits'>,
+  locale?: string,
+): string {
+  if (!Array.isArray(receipt.recipient_benefits)) {
+    return receipt.product_name;
+  }
+
+  if (receipt.recipient_benefits.length !== 1) {
+    return receipt.product_name;
+  }
+
+  const benefit = receipt.recipient_benefits[0];
+
+  if (!benefit || typeof benefit !== 'object') {
+    return receipt.product_name;
+  }
+
+  const record = benefit as Record<string, unknown>;
+
+  if (
+    record.type !== 'CREDITS' ||
+    record.unit !== 'HTG' ||
+    record.unit_type !== 'CURRENCY' ||
+    !record.amount ||
+    typeof record.amount !== 'object'
+  ) {
+    return receipt.product_name;
+  }
+
+  const amount = (
+    record.amount as Record<string, unknown>
+  ).total_including_tax;
+
+  if (
+    typeof amount !== 'number' ||
+    !Number.isFinite(amount) ||
+    amount <= 0
+  ) {
+    return receipt.product_name;
+  }
+
+  return `${amount.toLocaleString(locale)} HTG`;
 }
