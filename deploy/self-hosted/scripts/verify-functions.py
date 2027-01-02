@@ -26,6 +26,7 @@ FUNCTIONS = (
     "kontak-lottery-results",
     "commercial-registration",
     "commercial-execute-sale",
+    "commercial-ranged-sale",
     "commercial-reconcile-sale",
     "admin-community-action",
     "commercial-agent-invitation",

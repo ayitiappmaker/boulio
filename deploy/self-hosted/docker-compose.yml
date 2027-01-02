@@ -176,6 +176,7 @@ services:
       - ../../supabase/functions/commercial-registration:/home/deno/functions/commercial-registration:ro
       - ../../supabase/functions/commercial-agent-invitation:/home/deno/functions/commercial-agent-invitation:ro
       - ../../supabase/functions/commercial-execute-sale:/home/deno/functions/commercial-execute-sale:ro
+      - ../../supabase/functions/commercial-ranged-sale:/home/deno/functions/commercial-ranged-sale:ro
       - ../../supabase/functions/commercial-reconcile-sale:/home/deno/functions/commercial-reconcile-sale:ro
       - ../../supabase/functions/kontak-lottery-results:/home/deno/functions/kontak-lottery-results:ro
       - deno-cache:/root/.cache/deno
