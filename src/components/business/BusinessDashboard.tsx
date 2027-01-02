@@ -17,6 +17,7 @@ import {
 import { BusinessLayout } from './BusinessLayout';
 import { CommercialSell } from './CommercialSell';
 import { CommercialBusinessSettings } from './CommercialBusinessSettings';
+import { CommercialStoreProducts } from './CommercialStoreProducts';
 import { CommercialTransactionHistory } from './CommercialTransactionHistory';
 import { CommercialAgents } from './CommercialAgents';
 import { CommercialAddCredit } from './CommercialAddCredit';
@@ -85,7 +86,7 @@ const labels = {
     sell: 'Sell',
     transactions: 'Transactions',
     agents: 'Agents',
-    settings: 'Settings',
+    settings: 'Settings', products: 'Products',
     welcome: 'Welcome',
     summary: 'Here is your business activity overview.',
     credit: 'Available credit',
@@ -134,7 +135,7 @@ const labels = {
     sell: 'Vann',
     transactions: 'Tranzaksyon',
     agents: 'Ajan',
-    settings: 'Paramèt',
+    settings: 'Paramèt', products: 'Pwodwi',
     welcome: 'Byenveni',
     summary: 'Men rezime aktivite biznis ou.',
     credit: 'Kredi disponib',
@@ -183,7 +184,7 @@ const labels = {
     sell: 'Vendre',
     transactions: 'Transactions',
     agents: 'Agents',
-    settings: 'Paramètres',
+    settings: 'Paramètres', products: 'Produits',
     welcome: 'Bienvenue',
     summary: 'Voici un aperçu de votre activité.',
     credit: 'Crédit disponible',
@@ -232,7 +233,7 @@ const labels = {
     sell: 'Vender',
     transactions: 'Transacciones',
     agents: 'Agentes',
-    settings: 'Configuración',
+    settings: 'Configuración', products: 'Productos',
     welcome: 'Bienvenido',
     summary: 'Este es el resumen de tu negocio.',
     credit: 'Crédito disponible',
@@ -281,7 +282,7 @@ const labels = {
     sell: 'Vender',
     transactions: 'Transações',
     agents: 'Agentes',
-    settings: 'Configurações',
+    settings: 'Configurações', products: 'Produtos',
     welcome: 'Bem-vindo',
     summary: 'Veja o resumo das atividades do seu negócio.',
     credit: 'Crédito disponível',
@@ -381,7 +382,7 @@ export function BusinessDashboard({
   onBusinessNameChange,
 }: Props) {
   const [activeSection, setActiveSection] =
-    useState<'overview' | 'sell' | 'transactions' | 'agents' | 'settings'>('overview');
+    useState<'overview' | 'sell' | 'transactions' | 'agents' | 'settings' | 'products'>('overview');
 
   const [wallet, setWallet] =
     useState<CommercialWalletBalance | null>(null);
@@ -768,6 +769,7 @@ export function BusinessDashboard({
     { label: d.sell, ios: 'iphone' as const, web: 'smartphone' as const },
     { label: d.transactions, ios: 'receipt' as const, web: 'receipt_long' as const },
     ...(operatorOwner ? [
+      ...(Platform.OS === 'web' ? [{ label: d.products, ios: 'square.grid.2x2' as const, web: 'inventory_2' as const }] : []),
       { label: d.agents, ios: 'person.2' as const, web: 'groups' as const },
     ] : []),
     ...(owner ? [
@@ -873,12 +875,14 @@ export function BusinessDashboard({
             {navigation.map(item => (
               <Pressable
                 key={item.label}
-                disabled={item.label !== d.sell && item.label !== d.transactions && item.label !== d.agents && item.label !== d.settings}
+                disabled={item.label !== d.sell && item.label !== d.transactions && item.label !== d.agents && item.label !== d.settings && item.label !== d.products}
                 onPress={() => {
                   if (item.label === d.sell) {
                     setActiveSection('sell');
                   } else if (item.label === d.transactions) {
                     setActiveSection('transactions');
+                  } else if (item.label === d.products && operatorOwner && Platform.OS === 'web') {
+                    setActiveSection('products');
                   } else if (item.label === d.agents && operatorOwner) {
                     setActiveSection('agents');
                   } else if (item.label === d.settings && owner) {
@@ -887,18 +891,20 @@ export function BusinessDashboard({
                 }}
                 accessibilityRole="button"
                 accessibilityState={{
-                  disabled: item.label !== d.sell && item.label !== d.transactions && item.label !== d.agents && item.label !== d.settings,
+                  disabled: item.label !== d.sell && item.label !== d.transactions && item.label !== d.agents && item.label !== d.settings && item.label !== d.products,
                   selected:
                     (item.label === d.sell && activeSection === 'sell') ||
                     (item.label === d.transactions && activeSection === 'transactions') ||
                     (item.label === d.agents && activeSection === 'agents') ||
-                    (item.label === d.settings && activeSection === 'settings'),
+                    (item.label === d.settings && activeSection === 'settings') ||
+                    (item.label === d.products && activeSection === 'products'),
                 }}
                 style={
                   (item.label === d.sell && activeSection === 'sell') ||
                   (item.label === d.transactions && activeSection === 'transactions') ||
                   (item.label === d.agents && activeSection === 'agents') ||
-                  (item.label === d.settings && activeSection === 'settings')
+                  (item.label === d.settings && activeSection === 'settings') ||
+                    (item.label === d.products && activeSection === 'products')
                     ? s.activeNav
                     : s.navItem
                 }
@@ -914,7 +920,8 @@ export function BusinessDashboard({
                     (item.label === d.sell && activeSection === 'sell') ||
                     (item.label === d.transactions && activeSection === 'transactions') ||
                     (item.label === d.agents && activeSection === 'agents') ||
-                    (item.label === d.settings && activeSection === 'settings')
+                    (item.label === d.settings && activeSection === 'settings') ||
+                    (item.label === d.products && activeSection === 'products')
                       ? C.primary
                       : C.muted
                   }
@@ -923,7 +930,8 @@ export function BusinessDashboard({
                   (item.label === d.sell && activeSection === 'sell') ||
                   (item.label === d.transactions && activeSection === 'transactions') ||
                   (item.label === d.agents && activeSection === 'agents') ||
-                  (item.label === d.settings && activeSection === 'settings')
+                  (item.label === d.settings && activeSection === 'settings') ||
+                    (item.label === d.products && activeSection === 'products')
                     ? s.activeNavText
                     : s.navText
                 }>
@@ -986,6 +994,8 @@ export function BusinessDashboard({
             <CommercialTransactionHistory key={account.id} accountId={account.id} />
           ) : activeSection === 'agents' && operatorOwner ? (
             <CommercialAgents key={account.id} accountId={account.id} />
+          ) : activeSection === 'products' && operatorOwner && Platform.OS === 'web' ? (
+            <CommercialStoreProducts key={account.id} accountId={account.id} />
           ) : activeSection === 'settings' && owner ? (
             <CommercialBusinessSettings key={account.id} accountId={account.id} onSaved={onBusinessNameChange} />
           ) : (
