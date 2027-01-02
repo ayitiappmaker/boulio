@@ -151,6 +151,61 @@ static_resources:
                                   numerator: 100
                                   denominator: HUNDRED
 
+                        # Only the canonical POST checkout RPC reaches PostgREST.
+                        # Lua validates the path and trusted client IP first; this
+                        # route then applies process-wide aggregate and per-IP quotas.
+                        - name: store-checkout
+                          match:
+                            path: /rest/v1/rpc/commercial_create_store_order
+                            headers:
+                              - name: ":method"
+                                string_match:
+                                  exact: POST
+                          route:
+                            cluster: rest
+                            prefix_rewrite: /rpc/commercial_create_store_order
+                            timeout: 30s
+                            rate_limits:
+                              - actions:
+                                  - request_headers:
+                                      header_name: x-boulio-client-ip
+                                      descriptor_key: checkout_client_ip
+                          typed_per_filter_config:
+                            envoy.filters.http.local_ratelimit:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                              stat_prefix: store_checkout_rate_limit
+                              token_bucket:
+                                max_tokens: 120
+                                tokens_per_fill: 120
+                                fill_interval: 60s
+                              descriptors:
+                                - entries:
+                                    - key: checkout_client_ip
+                                  token_bucket:
+                                    max_tokens: 10
+                                    tokens_per_fill: 10
+                                    fill_interval: 60s
+                              max_dynamic_descriptors: 1024
+                              always_consume_default_token_bucket: true
+                              local_rate_limit_per_downstream_connection: false
+                              response_headers_to_add:
+                                - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                                  header:
+                                    key: x-local-rate-limit
+                                    value: "true"
+                                - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                                  header:
+                                    key: access-control-allow-origin
+                                    value: "*"
+                              filter_enabled:
+                                default_value:
+                                  numerator: 100
+                                  denominator: HUNDRED
+                              filter_enforced:
+                                default_value:
+                                  numerator: 100
+                                  denominator: HUNDRED
+
                         - name: rest-v1-protected
                           match:
                             prefix: /rest/v1/
@@ -246,30 +301,6 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.Cors
 
-                  - name: envoy.filters.http.local_ratelimit
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
-                      stat_prefix: disabled_by_default
-                      token_bucket:
-                        max_tokens: 1000
-                        tokens_per_fill: 1000
-                        fill_interval: 1s
-                      filter_enabled:
-                        default_value:
-                          numerator: 0
-                          denominator: HUNDRED
-                      filter_enforced:
-                        default_value:
-                          numerator: 100
-                          denominator: HUNDRED
-                      response_headers_to_add:
-                        - append_action: OVERWRITE_IF_EXISTS_OR_ADD
-                          header:
-                            key: x-local-rate-limit
-                            value: "true"
-
-                  # Match the official snapshot's legacy apikey behavior for
-                  # Auth and PostgREST. Edge Functions perform their own checks.
                   - name: envoy.filters.http.lua
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
@@ -281,6 +312,7 @@ static_resources:
                           ["rest-v1-openapi-protected"] = true,
                           ["public-data-request-lookup"] = true,
                           ["rest-v1-protected"] = true,
+                          ["store-checkout"] = true,
                         }
                         local CLIENT_IP_HEADER = "x-boulio-client-ip"
                         local SPOOFABLE_IP_HEADERS = {
@@ -367,10 +399,47 @@ static_resources:
                           headers:replace(CLIENT_IP_HEADER, client)
                         end
 
+                        local CHECKOUT_PATH = "/rest/v1/rpc/commercial_create_store_order"
+                        local function checkout_path_variant(path)
+                          local decoded = path
+                          for _ = 1, 3 do
+                            decoded = string.gsub(decoded, "%%(%x%x)", function(hex)
+                              return string.char(tonumber(hex, 16))
+                            end)
+                          end
+                          decoded = string.lower(decoded)
+                          return string.find(decoded, "commercial_create_store_order", 1, true) ~= nil
+                            and string.find(decoded, "/rest/v1/", 1, true) == 1
+                        end
+
                         function envoy_on_request(handle)
                           local route = handle:streamInfo():routeName()
                           local headers = handle:headers()
                           apply_client_ip(handle, headers)
+                          local path = string.match(headers:get(":path") or "", "^[^?]*")
+                          if checkout_path_variant(path) and path ~= CHECKOUT_PATH then
+                            handle:respond(
+                              {
+                                [":status"] = "400",
+                                ["content-type"] = "application/json",
+                                ["access-control-allow-origin"] = "*",
+                              },
+                              '{"message":"Non-canonical checkout path"}'
+                            )
+                            return
+                          end
+                          if path == CHECKOUT_PATH and headers:get(":method") ~= "POST"
+                              and headers:get(":method") ~= "OPTIONS" then
+                            handle:respond(
+                              {
+                                [":status"] = "405",
+                                ["content-type"] = "application/json",
+                                ["access-control-allow-origin"] = "*",
+                              },
+                              '{"message":"Checkout requires POST"}'
+                            )
+                            return
+                          end
                           local key = headers:get("apikey")
 
                           if route == "rest-v1-openapi-protected" and key ~= SERVICE_ROLE_KEY then
@@ -407,6 +476,30 @@ static_resources:
                           end
                         end
 
+                  - name: envoy.filters.http.local_ratelimit
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+                      stat_prefix: disabled_by_default
+                      token_bucket:
+                        max_tokens: 1000
+                        tokens_per_fill: 1000
+                        fill_interval: 1s
+                      filter_enabled:
+                        default_value:
+                          numerator: 0
+                          denominator: HUNDRED
+                      filter_enforced:
+                        default_value:
+                          numerator: 100
+                          denominator: HUNDRED
+                      response_headers_to_add:
+                        - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                          header:
+                            key: x-local-rate-limit
+                            value: "true"
+
+                  # Match the official snapshot's legacy apikey behavior for
+                  # Auth and PostgREST. Edge Functions perform their own checks.
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
